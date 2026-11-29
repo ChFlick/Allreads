@@ -85,7 +85,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The pages Settings opens from its overview. */
 /** The settings pages; other screens can open one directly (the library's getting-started steps). */
 enum class SettingsPage(@StringRes val title: Int) {
     Translation(R.string.translation),
@@ -376,8 +375,7 @@ private fun AppearanceSettings(services: Services) {
     }
 }
 
-/** What Allreads builds on, and under which licence. */
-/** The credits on About, read each time, so they follow the phone's language. */
+/** What Allreads builds on, and under which licence; read each time, so it follows the phone's language. */
 private fun credits() = listOf(
     AppText.get(R.string.literata) to AppText.get(R.string.reading_font_sil_open_font),
     AppText.get(R.string.wiktionary_via_kaikki_org) to AppText.get(R.string.dictionary_data_cc_by_sa),

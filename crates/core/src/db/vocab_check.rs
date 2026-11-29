@@ -3,7 +3,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use super::term::Status;
+use super::term::{Status, NOW_MS};
 use super::{Database, DbError};
 use crate::vocab_check::MarkedWord;
 
@@ -113,7 +113,33 @@ impl Database {
         }
         // Its forms the check marked with it ("lisait" under "lire") go back to
         // new too, unless the reader has touched them: they are listed under
-        // this word, so they would otherwise stay known out of sight.
+        // this word, so they would otherwise stay known out of sight. When the
+        // word itself is forgotten, they are kept with its copy, for Undo.
+        if status.is_none() {
+            self.conn().execute(
+                &format!(
+                    "INSERT OR REPLACE INTO forgotten_term
+                         (language_code, text, term_id, display_text, lemma, status, translation,
+                          notes, parent_id, context_sentence, context_translation, source_book,
+                          source_chapter, imported_from, card_elsewhere, note_id, deck_id,
+                          was_queued, forgotten_at, forms_follow, forgotten_with)
+                     SELECT t.language_code, t.text, t.id, t.display_text, t.lemma, t.status,
+                            t.translation, t.notes, t.parent_id, t.context_sentence,
+                            t.context_translation, t.source_book, t.source_chapter, t.imported_from,
+                            t.card_elsewhere, NULL, NULL, 0, {NOW_MS}, t.forms_follow, ?2
+                     FROM term t
+                     WHERE t.language_code = ?1 AND t.lemma = ?2 AND t.imported_from = ?3
+                       AND t.status = ?4 AND t.translation = '' AND t.notes = ''
+                       AND t.id NOT IN (SELECT term_id FROM anki_link)"
+                ),
+                params![
+                    language_code,
+                    text,
+                    VOCABULARY_CHECK_SOURCE,
+                    Status::WellKnown.code()
+                ],
+            )?;
+        }
         let forms = self.conn().execute(
             "DELETE FROM term
              WHERE language_code = ?1 AND lemma = ?2 AND imported_from = ?3 AND status = ?4
@@ -130,6 +156,42 @@ impl Database {
         if status.is_some() {
             self.conn()
                 .execute("UPDATE term SET imported_from = '' WHERE id = ?1", [id])?;
+        }
+        Ok(())
+    }
+
+    /// Undo of forgetting `key` (restored as `id`): when it was a word the
+    /// check marked, its marked forms kept with it come back, and the
+    /// correction its forgetting counted is taken back.
+    pub(crate) fn restore_check_forms(
+        &self,
+        language_code: &str,
+        key: &str,
+        id: i64,
+    ) -> Result<(), DbError> {
+        let marked_known: bool = self.conn().query_row(
+            "SELECT imported_from = ?2 AND status = ?3 FROM term WHERE id = ?1",
+            params![id, VOCABULARY_CHECK_SOURCE, Status::WellKnown.code()],
+            |row| row.get(0),
+        )?;
+        let forms = self.conn().execute(
+            "INSERT INTO term (language_code, text, display_text, lemma, status, imported_from,
+                               forms_follow)
+             SELECT f.language_code, f.text, f.display_text, f.lemma, f.status, f.imported_from,
+                    f.forms_follow
+             FROM forgotten_term f
+             WHERE f.language_code = ?1 AND f.forgotten_with = ?2
+             ON CONFLICT (language_code, text) DO NOTHING",
+            params![language_code, key],
+        )?;
+        self.conn().execute(
+            "DELETE FROM forgotten_term WHERE language_code = ?1 AND forgotten_with = ?2",
+            params![language_code, key],
+        )?;
+        if marked_known {
+            let corrected = self.counter(&corrected_key(language_code))?;
+            let value = corrected.saturating_sub(1 + forms);
+            self.set_setting(&corrected_key(language_code), &value.to_string())?;
         }
         Ok(())
     }
@@ -161,6 +223,12 @@ impl Database {
                 VOCABULARY_CHECK_SOURCE,
                 Status::WellKnown.code()
             ],
+        )?;
+        // The marked words kept (a meaning, a note or a card was added) are the
+        // reader's own from now on, so nothing later counts against this check.
+        transaction.execute(
+            "UPDATE term SET imported_from = '' WHERE language_code = ?1 AND imported_from = ?2",
+            params![language_code, VOCABULARY_CHECK_SOURCE],
         )?;
         // Starting over: the counts are about marks that no longer exist.
         self.set_setting(&marked_key(language_code), "0")?;
@@ -239,6 +307,57 @@ mod tests {
         assert!(db.find_term("fr", "le").unwrap().is_some());
         // "lire" and "lisait" were set back.
         assert_eq!(db.vocabulary_check_stats("fr").unwrap().corrected, 2);
+    }
+
+    #[test]
+    fn undo_after_forgetting_a_marked_word_brings_back_its_forms_and_counts() {
+        let db = french_db();
+        let word = |key: &str, form: &str| MarkedWord {
+            key: key.into(),
+            dictionary_form: form.into(),
+        };
+        db.mark_known_from_check(
+            "fr",
+            &[
+                word("lire", "lire"),
+                word("lisait", "lire"),
+                word("lu", "lire"),
+            ],
+        )
+        .unwrap();
+        let lire = db.find_term("fr", "lire").unwrap().unwrap().id;
+        db.delete_term(lire).unwrap();
+        assert!(db.find_term("fr", "lisait").unwrap().is_none());
+        assert_eq!(db.vocabulary_check_stats("fr").unwrap().corrected, 3);
+
+        db.restore_forgotten_term("fr", "lire").unwrap().unwrap();
+        let lisait = db.find_term("fr", "lisait").unwrap().unwrap();
+        assert_eq!(lisait.lemma.as_deref(), Some("lire"));
+        assert_eq!(lisait.imported_from, VOCABULARY_CHECK_SOURCE);
+        assert!(db.find_term("fr", "lu").unwrap().is_some());
+        assert_eq!(
+            db.vocabulary_check_stats("fr").unwrap(),
+            VocabCheckStats {
+                marked: 3,
+                corrected: 0
+            }
+        );
+        assert_eq!(db.vocabulary_check_count("fr").unwrap(), 3);
+    }
+
+    #[test]
+    fn words_kept_by_undo_are_the_readers_own() {
+        let db = french_db();
+        db.mark_known_from_check("fr", &keys(&["le", "la"]))
+            .unwrap();
+        let mut la = new_term("la", Status::WellKnown);
+        la.notes = "article".into();
+        db.save_term(&la).unwrap();
+        db.undo_vocabulary_check("fr").unwrap();
+        assert_eq!(db.find_term("fr", "la").unwrap().unwrap().imported_from, "");
+        // Changing it later is no correction of any check.
+        db.set_term_status("fr", "la", Status::Learning(1)).unwrap();
+        assert_eq!(db.vocabulary_check_stats("fr").unwrap().corrected, 0);
     }
 
     #[test]

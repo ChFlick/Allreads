@@ -278,7 +278,11 @@ fun WordSheetContent(
         // One row of levels; a tap saves straight away, "New" forgets a saved word.
         // The line under it confirms what a tap just did.
         var justSaved by remember(word.text) { mutableStateOf<WordStatus?>(null) }
+        // "New" on a form coloured through its word cannot be saved (new is not
+        // stored): it explains where the level comes from instead.
+        var followsHint by remember(word.text) { mutableStateOf(false) }
         val selectLevel: (WordStatus) -> Unit = { choice ->
+            followsHint = choice == WordStatus.New && draft.lastSaved == null && word.follows != null
             draft.status = choice
             if (choice != WordStatus.New || draft.lastSaved != null) {
                 justSaved = choice
@@ -314,6 +318,13 @@ fun WordSheetContent(
                 ?: word.status.takeIf { word.follows != null && justSaved == null },
             onSelect = selectLevel,
         )
+        word.follows?.takeIf { followsHint }?.let { lemma ->
+            Text(
+                stringResource(R.string.follows_hint, lemma),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         justSaved?.let { saved ->
             Text(
                 if (saved == WordStatus.New) AppText.get(R.string.forgotten) else AppText.get(R.string.saved_as, saved.longLabel().lowercase()),

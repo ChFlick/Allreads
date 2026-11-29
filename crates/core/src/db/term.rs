@@ -101,7 +101,7 @@ pub struct Term {
 }
 
 /// The current time in Unix milliseconds, in SQL (as for `anki_suspend.queued_at`).
-const NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+pub(crate) const NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 
 const COLUMNS: &str = "id, language_code, text, lemma, status, translation, notes, parent_id, \
      display_text, context_sentence, context_translation, source_book, source_chapter, imported_from";
@@ -429,11 +429,13 @@ impl Database {
                 "INSERT OR REPLACE INTO forgotten_term
                      (language_code, text, term_id, display_text, lemma, status, translation, notes,
                       parent_id, context_sentence, context_translation, source_book, source_chapter,
-                      imported_from, card_elsewhere, note_id, deck_id, was_queued, forgotten_at)
+                      imported_from, card_elsewhere, note_id, deck_id, was_queued, forgotten_at,
+                      forms_follow)
                  SELECT t.language_code, t.text, t.id, t.display_text, t.lemma, t.status, t.translation,
                         t.notes, t.parent_id, t.context_sentence, t.context_translation, t.source_book,
                         t.source_chapter, t.imported_from, t.card_elsewhere, l.note_id, l.deck_id,
-                        EXISTS (SELECT 1 FROM anki_outbox o WHERE o.term_id = t.id), {NOW_MS}
+                        EXISTS (SELECT 1 FROM anki_outbox o WHERE o.term_id = t.id), {NOW_MS},
+                        t.forms_follow
                  FROM term t LEFT JOIN anki_link l ON l.term_id = t.id
                  WHERE t.id = ?1"
             ),
@@ -487,12 +489,12 @@ impl Database {
             "INSERT INTO term
                  (id, language_code, text, display_text, lemma, status, translation, notes, parent_id,
                   context_sentence, context_translation, source_book, source_chapter, imported_from,
-                  card_elsewhere)
+                  card_elsewhere, forms_follow)
              SELECT CASE WHEN EXISTS (SELECT 1 FROM term WHERE id = f.term_id) THEN NULL ELSE f.term_id END,
                     f.language_code, f.text, f.display_text, f.lemma, f.status, f.translation, f.notes,
                     CASE WHEN EXISTS (SELECT 1 FROM term WHERE id = f.parent_id) THEN f.parent_id END,
                     f.context_sentence, f.context_translation, f.source_book, f.source_chapter,
-                    f.imported_from, f.card_elsewhere
+                    f.imported_from, f.card_elsewhere, f.forms_follow
              FROM forgotten_term f WHERE f.language_code = ?1 AND f.text = ?2
              RETURNING id",
             params![language_code, key],
@@ -508,6 +510,8 @@ impl Database {
         if was_queued {
             self.queue_for_anki(id)?;
         }
+        // A word the vocabulary check marked comes back with the forms it took along.
+        self.restore_check_forms(language_code, &key, id)?;
         self.record_word_counts(None)?;
         transaction.commit()?;
         Ok(Some(id))

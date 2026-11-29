@@ -131,7 +131,8 @@ Core `vocab_check::VocabCheck`. The app drives it as a `VocabCheckSession` one b
 6. **Applying:** the chosen dictionary forms and all their forms are saved as known, with the source "Vocabulary check"; each form keeps its dictionary form as lemma. Words already saved are left as they are. Known words get no Anki cards. The word list shows only the dictionary forms ("lire · and 12 forms"), and counts the words as imported (the Mine / Imported chips).
 7. **After:**
    - **Undo** deletes the marked words nobody has touched since.
-   - A marked word that leaves "known" counts as a correction and becomes the reader's own; its untouched marked forms go back to new with it. Settings shows how many were set back.
+   - A marked word that leaves "known" counts as a correction and becomes the reader's own; its untouched marked forms go back to new with it. Undo of forgetting such a word brings it back with its forms and takes the correction back.
+   - Undo of the whole check deletes the untouched marks; the ones kept (a meaning, a note or a card added) become the reader's own. Settings shows how many were set back.
 
 On simulated readers with real French ranks, the safe choice is 98–99 % right in 40–90 questions; with 25 % guessing it is 97–98 % right.
 
@@ -145,7 +146,7 @@ On simulated readers with real French ranks, the safe choice is 98–99 % right 
 With "lire" saved, "lisait", "lu" and its other forms take its level in the reader without being saved themselves.
 
 - **Where the link comes from:** counting a book stores each word's dictionary form from the offline dictionary (`book_word.lemma_key`). Without a dictionary, or before the book is counted, forms do not follow.
-- **Which level:** a form's own level, if it is saved; else its dictionary form's; else the most recently saved form that names that dictionary form ("lis" with dictionary form "lire"). Core `Database::followed_statuses`, used by `open_chapter`; the token carries `follows` ("lire"), and the drawer says "Level 4 through "lire"".
+- **Which level:** a form's own level, if it is saved; else its dictionary form's; else the best-known saved form that names that dictionary form ("lis" with dictionary form "lire", as typed or in any case). Only learning and known levels pass on: an ignored word keeps its forms as they are. A form coloured this way is not raised by a double tap (it opens the drawer) and is not counted on the chapter-end card. Core `Database::followed_statuses`, used by `open_chapter`; the token carries `follows` ("lire"), and the drawer says "Level 4 through "lire"".
 - **Switches:** Settings → Text & page, "Word forms follow their word" (on by default; kept in the app's settings and passed to the core). Each import has its own checkbox, stored per word (`term.forms_follow`): words imported with it off pass nothing on.
 - **Nothing else changes:** no rows are added, the word list stays as it is, and AnkiDroid gets no cards for forms. A level picked in the drawer saves the form as its own word.
 - **Limit:** a form the dictionary files under one word can belong to another too ("été": "summer", or a form of "être").
