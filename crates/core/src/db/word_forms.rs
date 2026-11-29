@@ -28,10 +28,11 @@ impl Database {
 
     /// The level each dictionary form passes on to its forms, by the
     /// dictionary form's term key. A saved dictionary form ("lire") gives its
-    /// own level; else a saved form that names it as its dictionary form
-    /// ("lis", dictionary form "lire") gives its level, the most recently
-    /// saved one when there are several. Words imported with their forms not
-    /// following (`forms_follow` off) give nothing.
+    /// own level; else the saved forms that name it as their dictionary form
+    /// ("lis", dictionary form "lire") give the best-known of their levels.
+    /// Only learning and known levels pass on: ignoring one form does not
+    /// hide the others. Words imported with their forms not following
+    /// (`forms_follow` off) give nothing.
     ///
     /// # Errors
     /// Returns a database error if the statement fails.
@@ -41,27 +42,37 @@ impl Database {
     ) -> Result<HashMap<String, Status>, DbError> {
         let mut statement = self.conn().prepare(
             "SELECT text, lemma, status FROM term
-             WHERE language_code = ?1 AND forms_follow = 1
-             ORDER BY id",
+             WHERE language_code = ?1 AND forms_follow = 1",
         )?;
-        let rows = statement.query_map([language_code], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        })?;
+        let rows = statement
+            .query_map([language_code], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
         let mut own = HashMap::new();
-        let mut through_forms = HashMap::new();
-        for row in rows {
-            let (text, lemma, code) = row?;
+        let mut through_forms: HashMap<String, Status> = HashMap::new();
+        for (text, lemma, code) in rows {
             let Some(status) = u8::try_from(code).ok().and_then(Status::from_code) else {
                 continue;
             };
-            match lemma.filter(|lemma| !lemma.is_empty() && *lemma != text) {
-                // Later rows overwrite earlier ones: the most recent form wins.
+            if rank(status) == 0 {
+                continue;
+            }
+            // The lemma as typed ("Lire", "Haus") becomes a term key, as the book's words are.
+            let lemma = match lemma.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+                Some(lemma) => self.term_key(language_code, lemma)?,
+                None => None,
+            };
+            match lemma.filter(|lemma| *lemma != text) {
                 Some(lemma) => {
-                    through_forms.insert(lemma, status);
+                    let best = through_forms.get(&lemma).copied();
+                    if best.is_none_or(|best| rank(status) > rank(best)) {
+                        through_forms.insert(lemma, status);
+                    }
                 }
                 None => {
                     own.insert(text, status);
@@ -71,6 +82,16 @@ impl Database {
         // The dictionary form's own level comes first.
         through_forms.extend(own);
         Ok(through_forms)
+    }
+}
+
+/// How well a level is known, for picking the best-known one; 0 for levels
+/// that do not pass on (ignored).
+fn rank(status: Status) -> u8 {
+    match status {
+        Status::Learning(level) => level,
+        Status::WellKnown => 6,
+        Status::Ignored => 0,
     }
 }
 
@@ -106,6 +127,32 @@ mod tests {
         let followed = db.followed_statuses("fr").unwrap();
         assert_eq!(followed.get("lire"), Some(&Status::Learning(2)));
         assert_eq!(followed.get("dormir"), Some(&Status::Learning(4)));
+    }
+
+    #[test]
+    fn the_best_known_form_wins_and_ignored_passes_nothing_on() {
+        let db = french_db();
+        let form = |text: &str, lemma: &str, status| {
+            let mut term = new_term(text, status);
+            term.lemma = Some(lemma.into());
+            term
+        };
+        // Saved in this order: the later, less known one does not win.
+        db.save_term(&form("lis", "lire", Status::WellKnown))
+            .unwrap();
+        db.save_term(&form("lisons", "lire", Status::Learning(1)))
+            .unwrap();
+        // Typed with a capital: still the key "boire".
+        db.save_term(&form("bois", "Boire", Status::Learning(3)))
+            .unwrap();
+        db.save_term(&form("es", "être", Status::Ignored)).unwrap();
+        db.save_term(&new_term("avoir", Status::Ignored)).unwrap();
+
+        let followed = db.followed_statuses("fr").unwrap();
+        assert_eq!(followed.get("lire"), Some(&Status::WellKnown));
+        assert_eq!(followed.get("boire"), Some(&Status::Learning(3)));
+        assert_eq!(followed.get("être"), None);
+        assert_eq!(followed.get("avoir"), None);
     }
 
     #[test]

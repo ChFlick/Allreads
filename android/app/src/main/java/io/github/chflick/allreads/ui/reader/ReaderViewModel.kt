@@ -460,13 +460,19 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /**
      * A double tap on a learning word (or saved phrase) raises it one level,
-     * from 5 to known, without opening the drawer. Other words open the
-     * drawer, as a single tap would.
+     * from 5 to known, without opening the drawer. Other words, and forms whose
+     * level comes from their word, open the drawer, as a single tap would.
      */
     fun raiseLevel(row: ReaderRow, tokenIndex: Int) {
         val token = row.content.tokens.getOrNull(tokenIndex) ?: return
         val phrase = row.content.phraseRange(tokenIndex)
         val text = phrase?.let { row.content.textOf(it) } ?: token.text
+        // A form coloured through its word ("lisait" through "lire") has no level of
+        // its own to raise: it opens the drawer, which says where the level comes from.
+        if (phrase == null && token.follows != null) {
+            select(row, tokenIndex)
+            return
+        }
         val status = token.phrase?.status ?: token.status
         val raised = (status as? WordStatus.Learning)?.let { learning ->
             if (learning.level < 5u) WordStatus.Learning((learning.level + 1u).toUByte()) else WordStatus.WellKnown

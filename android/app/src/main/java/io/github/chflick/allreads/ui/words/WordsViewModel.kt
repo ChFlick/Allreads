@@ -209,7 +209,6 @@ class WordsViewModel(
     /** Switches the "Waiting for AnkiDroid" filter on or off. */
     fun toggleWaiting() = _state.update { it.copy(waitingOnly = !it.waitingOnly) }
 
-    /** Switches the "Imported" filter on or off. */
     /** Chooses Mine or Imported; choosing the chosen one again shows both. */
     fun chooseSource(source: WordSource) =
         _state.update { it.copy(source = if (it.source == source) WordSource.All else source) }

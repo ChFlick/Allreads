@@ -490,7 +490,9 @@ internal data class ChapterSummary(val saved: Int, val raised: Int, val stillNew
 /** Counts each word once, by its term key; names are not words to learn. */
 internal fun chapterSummary(rows: List<ReaderRow>, openStatuses: Map<String, WordStatus>): ChapterSummary {
     val now = rows.flatMap { it.content.tokens }
-        .filter { it.termKey != null && !it.name }
+        // A form coloured through its word changes with that word: it was not
+        // saved or raised itself, so it is left out (its word counts once).
+        .filter { it.termKey != null && !it.name && it.follows == null }
         .associate { it.termKey!! to (it.status ?: WordStatus.New) }
     fun rank(status: WordStatus?) = when (status) {
         is WordStatus.Learning -> status.level.toInt()
