@@ -57,7 +57,6 @@
     <string name="allreads_colours_every_word_by">Allreads colours every word by how well you know it. Three steps to begin:</string>
     <string name="import_a_book">Import a book</string>
     <string name="paste_text">Paste text</string>
-    <string name="open_settings">Open Settings</string>
     <string name="text">%1$s</string>
     <string name="import_a_web_article">Import a web article</string>
     <string name="address">Address</string>
@@ -156,7 +155,7 @@
     <string name="translations_with_your_own_key">translations, with your own key</string>
     <string name="ankidroid_api" translatable="false">AnkiDroid API</string>
     <string name="the_connection_to_ankidroid">the connection to AnkiDroid</string>
-    <string name="android_jetpack_and_compose">Android Jetpack and Compose</string>
+    <string name="android_jetpack_and_compose">Android Jetpack and Compose, OkHttp</string>
     <string name="apache_license_2_0">Apache License 2.0</string>
     <string name="rust_libraries">Rust libraries</string>
     <string name="rusqlite_scraper_rbook_zip_ruzstd" translatable="false">rusqlite, scraper, rbook, zip, ruzstd, encoding_rs, ureq, uniffi · MIT / Apache 2.0</string>
@@ -362,5 +361,86 @@
     <string name="sort_words_now_by">Sort words, now by %1$s</string>
     <string name="waiting_count">Waiting %1$d</string>
     <string name="imported_count">Imported %1$d</string>
+    <string name="mine_count">Mine %1$d</string>
+    <plurals name="and_forms">
+        <item quantity="one">and %1$d form, marked with it</item>
+        <item quantity="other">and %1$d forms, marked with it</item>
+    </plurals>
     <string name="not_in_ankidroid_yet">Not in AnkiDroid yet</string>
+    <string name="lexique_credit" translatable="false">Lexique 3 (New, Pallier et al.)</string>
+    <string name="french_word_frequencies_cc_by_sa">French word frequencies · CC BY-SA 4.0</string>
+    <string name="frequencywords_credit" translatable="false">FrequencyWords (Hermit Dave, OpenSubtitles 2018)</string>
+    <string name="other_word_frequencies_cc_by_sa">word frequencies for other languages · CC BY-SA 4.0</string>
+    <string name="vocabulary_check">Vocabulary check</string>
+    <string name="do_you_know_this_word">Do you know this %1$s word?</string>
+    <string name="only_yes_if_you_know_the_meaning">Only say yes if you know what it means. Some words are made up, to catch guesses.</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+    <string name="vocab_result_explained">Allreads can mark the most common of them as known, so they are not underlined in your books. The fewer it marks, the surer it is.</string>
+    <string name="vocab_result_unsure">Hard to tell this time</string>
+    <string name="vocab_result_unsure_explained">You said yes to several made-up words, so Allreads cannot tell which words you know and marks none. In a retake, say yes only when you know what a word means.</string>
+    <string name="vocab_result_fine_print">Words you said no to stay new. Known words get no Anki cards, and you can undo this in Settings → Dictionaries.</string>
+    <string name="retake_the_check">Retake</string>
+    <string name="about_percent_right">About %1$d %% of them right</string>
+    <string name="recommended">Recommended</string>
+    <string name="check_your_vocabulary">Check your vocabulary</string>
+    <string name="checking_for_new_dictionaries">Checking for new dictionaries…</string>
+    <string name="this_can_take_a_while">The first time can take a while on a slow connection.</string>
+    <string name="still_trying">No answer yet, trying again (%1$d of 3)…</string>
+    <string name="add_the_key">Add the key</string>
+    <string name="download_size">Download (%1$s)</string>
+    <string name="looking_for_an_offline_dictionary">Looking for an offline dictionary…</string>
+    <string name="word_forms_follow_their_word">Word forms follow their word</string>
+    <string name="word_forms_follow_description">With \"lire\" saved, \"lisait\", \"lu\" and its other forms take its level while you read. A form you give a level yourself keeps it. Needs the offline dictionary.</string>
+    <string name="forms_follow_on_import">Word forms follow these words</string>
+    <string name="forms_follow_on_import_text">\"lire\" also colours \"lisait\", \"lu\"… while you read.</string>
+    <string name="level_through">%1$s through \"%2$s\"</string>
+    <string name="getting_started">Getting started</string>
+    <string name="get_the_language_dictionary">Get the %1$s dictionary</string>
+    <string name="setup_dictionary_text">Meanings without a connection, better counts of new words, and the vocabulary check.</string>
+    <string name="hide">Hide</string>
+    <string name="vocab_card_title">Already know some %1$s?</string>
+    <string name="vocab_card_text">A two-minute check marks the common words you know, so your first book is not full of underlines.</string>
+    <string name="start_check">Start</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="vocab_check_settings_explained">Marks the common %1$s words you know as known, from a two-minute yes/no test.</string>
+    <string name="undo_vocabulary_check">Undo the vocabulary check</string>
+    <string name="undo_vocabulary_check_question">Undo the vocabulary check?</string>
+    <string name="undo_vocabulary_check_text">The words it marked go back to new, unless you changed them since.</string>
+    <plurals name="you_know_about_words">
+        <item quantity="one">You know about %1$s common %2$s word</item>
+        <item quantity="other">You know about %1$s common %2$s words</item>
+    </plurals>
+    <plurals name="mark_words_known">
+        <item quantity="one">Mark %1$s word as known</item>
+        <item quantity="other">Mark %1$s words as known</item>
+    </plurals>
+    <plurals name="mark_n_words">
+        <item quantity="one">Mark %1$s word</item>
+        <item quantity="other">Mark %1$s words</item>
+    </plurals>
+    <plurals name="words_marked_known">
+        <item quantity="one">%1$s word marked as known</item>
+        <item quantity="other">%1$s words marked as known</item>
+    </plurals>
+    <plurals name="vocab_done_explained">
+        <item quantity="one">With their other forms, %1$s spelling is no longer underlined in your books, and their share of new words is lower now. While reading, tap any word to set it back.</item>
+        <item quantity="other">With their other forms, %1$s spellings are no longer underlined in your books, and their share of new words is lower now. While reading, tap any word to set it back.</item>
+    </plurals>
+    <plurals name="marked_by_the_check">
+        <item quantity="one">%1$s word form marked by the check</item>
+        <item quantity="other">%1$s word forms marked by the check</item>
+    </plurals>
+    <string name="undo_failed">Undo did not work: %1$s</string>
+    <string name="back_to_previous_word">Back to the previous word</string>
+    <string name="vocab_needs_dictionary_title">First, the %1$s dictionary</string>
+    <string name="vocab_needs_dictionary_text">The check uses the offline %1$s dictionary, which also gives you meanings while reading. It is a %2$s download.</string>
+    <string name="download_and_start">Download and start</string>
+    <string name="downloading_the_dictionary">Downloading the %1$s dictionary…</string>
+    <string name="marked_known_by_the_check">Marked known by the vocabulary check</string>
+    <string name="set_back_to_new">Set back to new</string>
+    <plurals name="check_corrections">
+        <item quantity="one">While reading, you set back %1$s of the %2$s word form it marked.</item>
+        <item quantity="other">While reading, you set back %1$s of the %2$s word forms it marked.</item>
+    </plurals>
 </resources>

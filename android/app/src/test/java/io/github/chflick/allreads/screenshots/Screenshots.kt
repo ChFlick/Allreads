@@ -25,6 +25,8 @@ import io.github.chflick.allreads.data.ThemeMode
 import io.github.chflick.allreads.reader.readerRows
 import io.github.chflick.allreads.ui.library.LibraryContent
 import io.github.chflick.allreads.ui.library.LibraryState
+import io.github.chflick.allreads.ui.library.SetupSteps
+import uniffi.allreads_ffi.AvailableDictionary
 import io.github.chflick.allreads.ui.reader.PhraseChoice
 import io.github.chflick.allreads.ui.reader.ReaderActions
 import io.github.chflick.allreads.ui.reader.ContentsList
@@ -36,9 +38,14 @@ import io.github.chflick.allreads.ui.reader.WordSheetContent
 import io.github.chflick.allreads.ui.theme.AllreadsTheme
 import io.github.chflick.allreads.ui.words.WordsContent
 import io.github.chflick.allreads.ui.words.WordsState
+import io.github.chflick.allreads.ui.words.WordFilter
 import org.junit.After
 import io.github.chflick.allreads.ui.books.FindBooksContent
 import io.github.chflick.allreads.ui.books.FindBooksState
+import io.github.chflick.allreads.ui.vocab.VocabCheckContent
+import io.github.chflick.allreads.ui.vocab.VocabCheckState
+import uniffi.allreads_ffi.VocabChoice
+import uniffi.allreads_ffi.VocabResult
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -123,6 +130,31 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun wordDrawerFollows() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "crois",
+                    sentence = Samples.pierre.sentence,
+                    rowKey = Samples.pierre.rowKey,
+                    status = WordStatus.Learning(4u),
+                    saved = null,
+                    machineTranslation = "believe",
+                    follows = "croire",
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onShowLemma = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+            )
+        }
+    }
+
+    @Test
     fun wordDrawer() = shot {
         Box(Modifier.fillMaxSize()) {
             // The reader dimmed behind the drawer, as on the phone.
@@ -161,6 +193,88 @@ class Screenshots(private val dark: Boolean) {
             onSearch = {},
             onFilter = {},
             onEdit = {},
+        )
+    }
+
+    @Test
+    fun wordsCheckForms() = shot {
+        val check = "Vocabulary check"
+        val marked = listOf(
+            SavedTerm(20, "fr", "lire", "lire", WordStatus.WellKnown, "", "", null, check, false),
+            SavedTerm(21, "fr", "lisait", "lisait", WordStatus.WellKnown, "", "", "lire", check, false),
+            SavedTerm(22, "fr", "lu", "lu", WordStatus.WellKnown, "", "", "lire", check, false),
+        )
+        WordsContent(
+            state = WordsState(languages = listOf("fr"), language = "fr", terms = Samples.terms + marked, filter = WordFilter.Known),
+            snackbar = SnackbarHostState(),
+            onLanguage = {},
+            onSearch = {},
+            onFilter = {},
+            onEdit = {},
+        )
+    }
+
+    @Test
+    fun vocabQuestion() = shot {
+        VocabCheckContent(VocabCheckState.Asking("chuchoter", 0.4f), language = "French")
+    }
+
+    @Test
+    fun vocabResult() = shot {
+        VocabCheckContent(
+            VocabCheckState.Result(
+                VocabResult(
+                    reliable = true,
+                    estimatedKnown = 2_430u,
+                    choices = listOf(VocabChoice(820u, 0.983), VocabChoice(1_570u, 0.952)),
+                ),
+            ),
+            language = "French",
+        )
+    }
+
+    @Test
+    fun vocabNeedsDictionary() = shot {
+        VocabCheckContent(VocabCheckState.NeedsDictionary(11_081_203), language = "French")
+    }
+
+    @Test
+    fun vocabDone() = shot {
+        VocabCheckContent(VocabCheckState.Done(words = 820, forms = 2_950), language = "French")
+    }
+
+    @Test
+    fun libraryVocabCard() = shot {
+        LibraryContent(
+            state = LibraryState(books = Samples.books.take(2), loading = false, vocabCheckOffer = "fr"),
+            snackbar = SnackbarHostState(),
+            onImport = {},
+            onOpen = {},
+            onLongPress = {},
+        )
+    }
+
+    @Test
+    fun librarySetupCard() = shot {
+        LibraryContent(
+            state = LibraryState(
+                books = Samples.books.take(2),
+                loading = false,
+                setup = SetupSteps(
+                    deeplKey = true,
+                    ankiDeck = false,
+                    dictionaryLanguage = "fr",
+                    dictionary = false,
+                    dictionaryOffer = AvailableDictionary(
+                        pair = "fr-en", languageCode = "fr", url = "https://example.org/fr-en.sqlite.gz",
+                        built = "2026-11-28", downloadBytes = 11_200_000u, installedBytes = 43_000_000u, sha256 = "",
+                    ),
+                ),
+            ),
+            snackbar = SnackbarHostState(),
+            onImport = {},
+            onOpen = {},
+            onLongPress = {},
         )
     }
 

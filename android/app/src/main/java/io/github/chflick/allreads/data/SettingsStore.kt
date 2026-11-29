@@ -79,6 +79,14 @@ data class AppSettings(
     val voices: Map<String, String> = emptyMap(),
     val librarySort: BookSort = BookSort.Recent,
     val wordSort: WordSort = WordSort.Recent,
+    /** The library's vocabulary-check card was dismissed. */
+    val vocabCheckDismissed: Boolean = false,
+    /** The library's getting-started card was hidden. */
+    val setupDismissed: Boolean = false,
+    /** Word forms take their word's level in the reader ("lisait" through "lire"). */
+    val formsFollowWord: Boolean = true,
+    /** Languages a vocabulary check was finished in, so the library stops offering it. */
+    val vocabChecked: Set<String> = emptySet(),
 ) {
     companion object {
         /** DeepL target languages offered in Settings. */
@@ -106,6 +114,10 @@ class SettingsStore(context: Context) {
             .putString("reader_page", next.readerPage.name)
             .putString("library_sort", next.librarySort.name)
             .putString("word_sort", next.wordSort.name)
+            .putBoolean("vocab_check_dismissed", next.vocabCheckDismissed)
+            .putBoolean("setup_dismissed", next.setupDismissed)
+            .putBoolean("forms_follow_word", next.formsFollowWord)
+            .putString("vocab_checked", next.vocabChecked.sorted().joinToString(","))
             .putBoolean("wallpaper_colors", next.wallpaperColors)
             .putBoolean("anki_word_card", next.ankiWordCard)
             .putFloat("speech_rate", next.speechRate)
@@ -129,6 +141,11 @@ class SettingsStore(context: Context) {
             wallpaperColors = prefs.getBoolean("wallpaper_colors", defaults.wallpaperColors),
             librarySort = prefs.getEnum("library_sort", defaults.librarySort),
             wordSort = prefs.getEnum("word_sort", defaults.wordSort),
+            vocabCheckDismissed = prefs.getBoolean("vocab_check_dismissed", defaults.vocabCheckDismissed),
+            setupDismissed = prefs.getBoolean("setup_dismissed", defaults.setupDismissed),
+            formsFollowWord = prefs.getBoolean("forms_follow_word", defaults.formsFollowWord),
+            vocabChecked = prefs.getString("vocab_checked", null)?.split(',')?.filter { it.isNotBlank() }?.toSet()
+                ?: defaults.vocabChecked,
             readingFont = prefs.getEnum("reading_font", defaults.readingFont),
             readerPage = prefs.getEnum("reader_page", defaults.readerPage),
             ankiWordCard = prefs.getBoolean("anki_word_card", defaults.ankiWordCard),

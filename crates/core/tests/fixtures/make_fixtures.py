@@ -2,11 +2,13 @@
 
 Run from anywhere: python3 make_fixtures.py
 Outputs: tiny.epub (simple French book), layout.epub (tricky markup, creator
-roles and a cover image), broken.epub (not a zip, for error handling) and
-sample.txt (a plain-text book).
+roles and a cover image), broken.epub (not a zip, for error handling),
+sample.txt (a plain-text book) and frequencies.sqlite (a French dictionary
+of made-up words with word frequencies, for the vocabulary check).
 """
 import base64
 import pathlib
+import sqlite3
 import zipfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -139,6 +141,54 @@ LAYOUT_FILES = {
     "OEBPS/chapter2.xhtml": xhtml("Fin", "  <div>Fin.</div>"),
 }
 
+# The dictionary's frequency tables, as allreads_core::dictionary::FREQUENCY_SCHEMA.
+FREQUENCY_SCHEMA = """
+CREATE TABLE frequency (rank INTEGER PRIMARY KEY, key TEXT NOT NULL, per_million REAL NOT NULL);
+CREATE TABLE frequency_form (rank INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY (rank, key)) WITHOUT ROWID;
+"""
+
+
+def stand_in_words(count):
+    """Made-up French-looking words of two to four random syllables: a sparse
+    sample like a real vocabulary, so the check can splice made-up words from
+    them (as it does from real ones)."""
+    import random
+    onsets = ["b", "d", "f", "g", "l", "m", "n", "p", "r", "s", "t", "v", "ch", "br", "tr", "pl"]
+    vowels = ["a", "e", "i", "o", "u", "ou", "ai"]
+    codas = ["", "", "", "r", "n", "s", "l"]
+    rng = random.Random(2026)
+    words, seen = [], set()
+    while len(words) < count:
+        word = "".join(rng.choice(onsets) + rng.choice(vowels) + rng.choice(codas) for _ in range(rng.randint(2, 4)))
+        if word not in seen:
+            seen.add(word)
+            words.append(word)
+    return words
+
+
+def write_frequency_dictionary(name, words=3000):
+    """A French dictionary (the app's format) of made-up words ranked by
+    frequency; the most common has the extra form "extraform"."""
+    path = HERE / name
+    path.unlink(missing_ok=True)
+    schema = (HERE / "../../src/dictionary/schema.sql").read_text(encoding="utf-8")
+    conn = sqlite3.connect(path)
+    conn.executescript(schema + FREQUENCY_SCHEMA)
+    conn.executemany(
+        "INSERT INTO meta (key, value) VALUES (?, ?)",
+        [("format", "1"), ("pair", "fr-en"), ("built", "2026-11-27"), ("frequency_source", "Test words")],
+    )
+    for rank, key in enumerate(stand_in_words(words)):
+        conn.execute("INSERT INTO entry (key, word, pos, ipa) VALUES (?, ?, 'noun', '')", (key, key))
+        conn.execute("INSERT INTO frequency (rank, key, per_million) VALUES (?, ?, ?)", (rank, key, 1000.0 / (rank + 1)))
+        conn.execute("INSERT INTO frequency_form (rank, key) VALUES (?, ?)", (rank, key))
+    conn.execute("INSERT INTO frequency_form (rank, key) VALUES (0, 'extraform')")
+    conn.execute("CREATE INDEX entry_key ON entry (key)")
+    conn.commit()
+    conn.execute("VACUUM")
+    conn.close()
+
+
 if __name__ == "__main__":
     write_epub("tiny.epub", TINY_FILES)
     write_epub("layout.epub", LAYOUT_FILES)
@@ -148,4 +198,5 @@ if __name__ == "__main__":
         encoding="utf-8",
         newline="",
     )
+    write_frequency_dictionary("frequencies.sqlite")
     print("fixtures written to", HERE)

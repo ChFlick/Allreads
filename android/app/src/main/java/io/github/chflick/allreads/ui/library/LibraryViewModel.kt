@@ -1,5 +1,6 @@
 package io.github.chflick.allreads.ui.library
 
+import io.github.chflick.allreads.data.Dictionaries
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
 import io.github.chflick.allreads.data.BookSort
@@ -22,9 +23,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.BookSummary
+import uniffi.allreads_ffi.AvailableDictionary
+import io.github.chflick.allreads.data.DownloadState
+import uniffi.allreads_ffi.WordStatus
 import uniffi.allreads_ffi.PreparedText
 import uniffi.allreads_ffi.BookDifficulty
 
@@ -47,6 +54,10 @@ data class LibraryState(
     val difficulty: Map<Long, BookDifficulty> = emptyMap(),
     /** True while a web article is being fetched. */
     val fetching: Boolean = false,
+    /** A language to offer the vocabulary check for, or null. */
+    val vocabCheckOffer: String? = null,
+    /** The getting-started steps once books are in, or null when they are all done or hidden. */
+    val setup: SetupSteps? = null,
 ) {
     // Worked out once per state, not on every recomposition.
     val shown: List<BookSummary> by lazy { arrange(books, view) }
@@ -54,10 +65,33 @@ data class LibraryState(
     val languages: List<String> by lazy { books.map { it.languageCode }.distinct().sorted() }
 }
 
+/**
+ * The first steps after the first book: what is done and what is left, so a
+ * new reader still sees them once the empty library's page has gone.
+ */
+data class SetupSteps(
+    val deeplKey: Boolean,
+    val ankiDeck: Boolean,
+    /** The language whose offline dictionary is offered, or null when none is published. */
+    val dictionaryLanguage: String?,
+    val dictionary: Boolean,
+    /** The dictionary to download from the card, while it is not installed. */
+    val dictionaryOffer: AvailableDictionary? = null,
+    val dictionaryDownload: DownloadState? = null,
+    /** True while the dictionary list is still being fetched (the step shows it is looking). */
+    val dictionaryLooking: Boolean = false,
+) {
+    val allDone: Boolean get() = deeplKey && ankiDeck && (dictionaryLanguage == null || dictionary)
+}
+
 class LibraryViewModel(
     private val repository: Repository,
     private val settings: SettingsStore? = null,
     private val fetcher: Fetcher = HttpFetcher(),
+    /** For offering the check when the dictionary is published but not installed yet. */
+    private val dictionaries: Dictionaries? = null,
+    /** Whether a DeepL key is saved, for the getting-started card. */
+    private val hasDeeplKey: () -> Boolean = { false },
 ) : ViewModel() {
     private val savedSort = settings?.settings?.value?.librarySort ?: BookSort.Recent
     private val _state = MutableStateFlow(LibraryState(view = LibraryView(sort = savedSort)))
@@ -65,6 +99,26 @@ class LibraryViewModel(
 
     init {
         refresh()
+        // The dictionary list often arrives after the books (a slow first fetch), and a
+        // download from the card moves on: the cards follow both.
+        dictionaries?.let { dictionaries ->
+            viewModelScope.launch {
+                dictionaries.list.map { Triple(it.available, it.installed, it.listError) }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect { updateCards() }
+            }
+            viewModelScope.launch {
+                // Progress only moves the card's bar; no need to work the cards out again.
+                dictionaries.downloads.collect { downloads ->
+                    _state.update { state ->
+                        val setup = state.setup ?: return@update state
+                        val pair = setup.dictionaryOffer?.pair ?: return@update state
+                        state.copy(setup = setup.copy(dictionaryDownload = downloads[pair]))
+                    }
+                }
+            }
+        }
     }
 
     /** Changes the search or filters. A new sort is remembered for next time. */
@@ -96,7 +150,90 @@ class LibraryViewModel(
                 )
             }
             if (counting?.isActive != true) counting = viewModelScope.launch { countMissing() }
+            // The cards first from what is known now; the list's arrival updates them (see init).
+            updateCards()
+            dictionaries?.let { runCatching { it.ensureListed() } }
         }
+    }
+
+    /** Works out the getting-started and vocabulary-check cards again, from the books and the dictionary list as they are. */
+    private suspend fun updateCards() {
+        val books = _state.value.books
+        val setup = runCatching { setupSteps(books) }.getOrNull()
+        _state.update { it.copy(setup = setup) }
+        val offer = runCatching { vocabCheckOffer(books) }.getOrNull()
+        _state.update { it.copy(vocabCheckOffer = offer) }
+    }
+
+    /** The language the reader reads in: that of the book read last, or of most books before any was read. */
+    private fun mainLanguage(books: List<BookSummary>): String? =
+        books.filter { it.lastReadAt != null }.maxByOrNull { it.lastReadAt ?: 0 }?.languageCode
+            ?: books.groupingBy { it.languageCode }.eachCount().maxByOrNull { it.value }?.key
+
+    /** What is left of getting started; null without books (the empty library shows the steps) or once done or hidden. */
+    private suspend fun setupSteps(books: List<BookSummary>): SetupSteps? {
+        val current = settings?.settings?.value ?: return null
+        if (books.isEmpty() || current.setupDismissed) return null
+        val language = mainLanguage(books)
+        val list = dictionaries?.list?.value
+        val installed = language?.let { code -> list?.installed?.firstOrNull { it.pair.startsWith("$code-") } }
+        val offer = language?.takeIf { installed == null }?.let { dictionaries?.availableFor(it) }
+        // No list yet (a slow first fetch): show the step as looking, not leave it out.
+        val looking = installed == null && list != null && list.available == null && list.listError == null
+        val steps = SetupSteps(
+            deeplKey = hasDeeplKey(),
+            ankiDeck = runCatching { repository.ankiDeckId() }.getOrNull() != null,
+            dictionaryLanguage = language?.takeIf { installed != null || offer != null || looking },
+            dictionary = installed != null,
+            dictionaryOffer = offer,
+            dictionaryDownload = offer?.let { dictionaries?.downloads?.value?.get(it.pair) },
+            dictionaryLooking = looking,
+        )
+        return steps.takeIf { !it.allDone }
+    }
+
+    /** Downloads the language's dictionary from the getting-started card; the card shows the progress. */
+    fun downloadDictionary() {
+        val offer = _state.value.setup?.dictionaryOffer ?: return
+        dictionaries?.download(offer)
+    }
+
+    /** Hides the getting-started card for good. */
+    fun dismissSetup() {
+        settings?.update { it.copy(setupDismissed = true) }
+        _state.update { it.copy(setup = null) }
+    }
+
+    /**
+     * The language to offer the vocabulary check for: that of the book read
+     * last (or most books, before any was read), when its dictionary has word
+     * frequencies, no check was finished there,
+     * few words are known yet, and the card was not dismissed.
+     */
+    private suspend fun vocabCheckOffer(books: List<BookSummary>): String? {
+        val current = settings?.settings?.value ?: return null
+        if (current.vocabCheckDismissed) return null
+        val language = mainLanguage(books) ?: return null
+        if (language in current.vocabChecked) return null
+        if (!repository.vocabularyCheckAvailable(language) && !publishedWithFrequencies(language)) return null
+        if (repository.vocabularyCheckCount(language) > 0) return null
+        val known = repository.listTerms(language).count { it.status == WordStatus.WellKnown }
+        return language.takeIf { known < FEW_KNOWN_WORDS }
+    }
+
+    /** True when the language's published dictionary supports the check (it downloads first). */
+    private fun publishedWithFrequencies(language: String): Boolean =
+        dictionaries?.availableFor(language)?.frequencySource != null
+
+    /** Hides the vocabulary-check card for good (it stays in Settings). */
+    fun dismissVocabCheck() {
+        settings?.update { it.copy(vocabCheckDismissed = true) }
+        _state.update { it.copy(vocabCheckOffer = null) }
+    }
+
+    private companion object {
+        /** Below this many known words, the check is worth offering. */
+        const val FEW_KNOWN_WORDS = 300
     }
 
     /** Counts the listed books without a difficulty, reading the list again after each, so new imports join in. */

@@ -36,6 +36,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -99,6 +102,7 @@ fun AnkiImportScreen(viewModel: AnkiImportViewModel, onClose: () -> Unit) {
                         )
                     }
                     StatusSection(state, onFollow = viewModel::followReviews, onLevel = viewModel::chooseLevel)
+                    FormsFollowRow(state.formsFollow, onChange = viewModel::setFormsFollow)
                     if (state.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Button(onClick = viewModel::import, enabled = state.canImport, modifier = Modifier.fillMaxWidth()) {
                         Text(pluralStringResource(R.plurals.import_notes, state.noteCount, "%,d".format(state.noteCount)))
@@ -187,6 +191,25 @@ private fun GroupCard(
                     )
                 }
             }
+        }
+    }
+}
+
+/** Whether the imported words' forms take their level ("lire" colours "lisait"). */
+@Composable
+private fun FormsFollowRow(checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Column(Modifier.padding(start = 8.dp)) {
+            Text(stringResource(R.string.forms_follow_on_import))
+            Text(
+                stringResource(R.string.forms_follow_on_import_text),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
