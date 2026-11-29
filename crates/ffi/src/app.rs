@@ -485,6 +485,7 @@ impl App {
         from_anki: bool,
         rows: Vec<ImportRow>,
         status: ImportStatus,
+        forms_follow: bool,
     ) -> Result<ImportSummary, AllreadsError> {
         use allreads_core::db::import::ImportedWord;
         use allreads_core::import::{clean_meaning, clean_word, status_for};
@@ -520,9 +521,13 @@ impl App {
                 status,
             });
         }
-        let done = self
-            .db()?
-            .import_words(&language_code, source.trim(), from_anki, &words)?;
+        let done = self.db()?.import_words(
+            &language_code,
+            source.trim(),
+            from_anki,
+            forms_follow,
+            &words,
+        )?;
         Ok(ImportSummary {
             added: done.added,
             upgraded: done.upgraded,
@@ -756,6 +761,12 @@ impl App {
         let row = self.book_row(book_id)?;
         let parsed = self.parsed_chapter(&row, index)?;
         let statuses = self.db()?.term_statuses(&row.language_code)?;
+        // Levels that forms take from their word ("lisait" from "lire"), if switched on.
+        let followed = if self.db()?.forms_follow_word()? {
+            self.db()?.followed_statuses(&row.language_code)?
+        } else {
+            HashMap::new()
+        };
         // From the book's counted words (empty until its difficulty was asked for).
         // Only from a count that is still current: after a dictionary change,
         // names and forms wait for the new count (the reader asks for one).
@@ -772,6 +783,16 @@ impl App {
             statuses
                 .get(key)
                 .map_or(WordStatus::New, |status| (*status).into())
+        };
+        // A word with no level of its own takes its dictionary form's: the
+        // dictionary form, and the level.
+        let follows = |key: &str| -> Option<(String, WordStatus)> {
+            if statuses.contains_key(key) {
+                return None;
+            }
+            let lemma = lemmas.get(key)?;
+            let status = followed.get(lemma)?;
+            Some((lemma.clone(), (*status).into()))
         };
         let mut next_phrase_id = 0;
         let blocks = parsed
@@ -806,20 +827,28 @@ impl App {
                         .tokens
                         .into_iter()
                         .zip(marks)
-                        .map(|(token, phrase)| Token {
-                            status: token.key.as_deref().map(status_of),
-                            name: token.key.as_ref().is_some_and(|k| names.contains(k)),
-                            form_of_saved: token
-                                .key
-                                .as_ref()
-                                .and_then(|k| lemmas.get(k))
-                                .is_some_and(|lemma| statuses.contains_key(lemma)),
-                            text: token.text,
-                            term_key: token.key,
-                            sentence: token.sentence,
-                            italic: token.italic,
-                            bold: token.bold,
-                            phrase,
+                        .map(|(token, phrase)| {
+                            let followed = token.key.as_deref().and_then(follows);
+                            Token {
+                                status: token.key.as_deref().map(|key| {
+                                    followed
+                                        .as_ref()
+                                        .map_or_else(|| status_of(key), |(_, status)| *status)
+                                }),
+                                follows: followed.map(|(lemma, _)| lemma),
+                                name: token.key.as_ref().is_some_and(|k| names.contains(k)),
+                                form_of_saved: token
+                                    .key
+                                    .as_ref()
+                                    .and_then(|k| lemmas.get(k))
+                                    .is_some_and(|lemma| statuses.contains_key(lemma)),
+                                text: token.text,
+                                term_key: token.key,
+                                sentence: token.sentence,
+                                italic: token.italic,
+                                bold: token.bold,
+                                phrase,
+                            }
                         })
                         .collect(),
                 }
@@ -1233,6 +1262,23 @@ impl App {
             let common = common_form(text.trim(), Some(&lookup.kinds()), &language_code);
             DictionaryLookup::new(lookup, common)
         }))
+    }
+
+    /// Whether word forms take their word's level in the reader ("lisait"
+    /// known through "lire"). On by default.
+    ///
+    /// # Errors
+    /// Returns `Database` if the setting cannot be read.
+    pub fn forms_follow_word(&self) -> Result<bool, AllreadsError> {
+        Ok(self.db()?.forms_follow_word()?)
+    }
+
+    /// Turns word forms following their word on or off.
+    ///
+    /// # Errors
+    /// Returns `Database` if the setting cannot be stored.
+    pub fn set_forms_follow_word(&self, on: bool) -> Result<(), AllreadsError> {
+        Ok(self.db()?.set_forms_follow_word(on)?)
     }
 
     /// Deletes a book, its cover, and its file if the file is in app storage.
@@ -1811,6 +1857,7 @@ mod tests {
                 true,
                 rows.clone(),
                 ImportStatus::FollowReviews,
+                true,
             )
             .unwrap();
         assert_eq!((summary.added, summary.skipped), (2, 2));
@@ -1840,6 +1887,7 @@ mod tests {
                 ImportStatus::Fixed {
                     status: WordStatus::Learning { level: 1 },
                 },
+                true,
             )
             .unwrap();
         assert_eq!(
@@ -1854,7 +1902,8 @@ mod tests {
                 Vec::new(),
                 ImportStatus::Fixed {
                     status: WordStatus::New
-                }
+                },
+                true,
             )
             .is_err());
     }
@@ -1946,6 +1995,67 @@ mod tests {
         assert_eq!((found[0].first_word, found[0].last_word), (2, 3));
         assert_eq!(found[0].gloss, "gemstone");
         assert_eq!(found[0].term_key, "pierre précieuse");
+    }
+
+    #[test]
+    fn a_form_takes_its_words_level_unless_switched_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let id = app
+            .import_book(copy_in(&dir, "tiny.epub"), "fr".into())
+            .unwrap()
+            .id;
+        let (gz, sum) = tiny_dictionary_download(dir.path());
+        app.install_dictionary(gz, sum, "fr-en".into()).unwrap();
+        // Counting the book records each word's dictionary form ("lisait" → "lire").
+        app.book_difficulty(id).unwrap();
+        app.save_term(input("lire", WordStatus::Learning { level: 2 }))
+            .unwrap();
+
+        let lisait = |app: &App| {
+            let chapter = app.open_chapter(id, 0).unwrap();
+            let token = chapter
+                .blocks
+                .iter()
+                .flat_map(|b| &b.tokens)
+                .find(|t| t.term_key.as_deref() == Some("lisait"))
+                .cloned()
+                .unwrap();
+            (token.status, token.follows)
+        };
+        assert_eq!(
+            lisait(&app),
+            (Some(WordStatus::Learning { level: 2 }), Some("lire".into()))
+        );
+        // Its own level wins.
+        app.save_term(input("lisait", WordStatus::WellKnown))
+            .unwrap();
+        assert_eq!(lisait(&app), (Some(WordStatus::WellKnown), None));
+        app.forget_term("fr".into(), "lisait".into()).unwrap();
+
+        app.set_forms_follow_word(false).unwrap();
+        assert_eq!(lisait(&app), (Some(WordStatus::New), None));
+        app.set_forms_follow_word(true).unwrap();
+
+        // A word imported with its forms kept apart passes nothing on.
+        app.forget_term("fr".into(), "lire".into()).unwrap();
+        let row = ImportRow {
+            word: "lire".into(),
+            meaning: None,
+            progress: None,
+        };
+        app.import_words(
+            "fr".into(),
+            "List".into(),
+            false,
+            vec![row],
+            ImportStatus::Fixed {
+                status: WordStatus::WellKnown,
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(lisait(&app), (Some(WordStatus::New), None));
     }
 
     /// Step 13's check on the Rust side: saving a word recolours every occurrence.

@@ -361,6 +361,10 @@ pub struct Token {
     /// A form whose dictionary form is saved ("lisait" with "lire" saved):
     /// counted as known in the chapter's share of new words.
     pub form_of_saved: bool,
+    /// The dictionary form this word's level comes from, when it has none of
+    /// its own and word forms follow their word ("lire" for "lisait").
+    #[uniffi(default = None)]
+    pub follows: Option<String>,
 }
 
 /// One occurrence of a saved phrase in a chapter.

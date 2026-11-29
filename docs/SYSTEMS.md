@@ -140,6 +140,16 @@ On simulated readers with real French ranks, the safe choice is 98–99 % right 
 - Settings → Dictionaries, with the counts and Undo.
 - If the dictionary is not installed yet, the check downloads it first.
 
+## Word forms following their word
+
+With "lire" saved, "lisait", "lu" and its other forms take its level in the reader without being saved themselves.
+
+- **Where the link comes from:** counting a book stores each word's dictionary form from the offline dictionary (`book_word.lemma_key`). Without a dictionary, or before the book is counted, forms do not follow.
+- **Which level:** a form's own level, if it is saved; else its dictionary form's; else the most recently saved form that names that dictionary form ("lis" with dictionary form "lire"). Core `Database::followed_statuses`, used by `open_chapter`; the token carries `follows` ("lire"), and the drawer says "Level 4 through "lire"".
+- **Switches:** Settings → Text & page, "Word forms follow their word" (on by default; kept in the app's settings and passed to the core). Each import has its own checkbox, stored per word (`term.forms_follow`): words imported with it off pass nothing on.
+- **Nothing else changes:** no rows are added, the word list stays as it is, and AnkiDroid gets no cards for forms. A level picked in the drawer saves the form as its own word.
+- **Limit:** a form the dictionary files under one word can belong to another too ("été": "summer", or a form of "être").
+
 ## Book difficulty ("% new")
 
 Core `word_tally`.

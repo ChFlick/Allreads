@@ -390,6 +390,11 @@
     <string name="add_the_key">Add the key</string>
     <string name="download_size">Download (%1$s)</string>
     <string name="looking_for_an_offline_dictionary">Looking for an offline dictionary…</string>
+    <string name="word_forms_follow_their_word">Word forms follow their word</string>
+    <string name="word_forms_follow_description">With \"lire\" saved, \"lisait\", \"lu\" and its other forms take its level while you read. A form you give a level yourself keeps it. Needs the offline dictionary.</string>
+    <string name="forms_follow_on_import">Word forms follow these words</string>
+    <string name="forms_follow_on_import_text">\"lire\" also colours \"lisait\", \"lu\"… while you read.</string>
+    <string name="level_through">%1$s through \"%2$s\"</string>
     <string name="getting_started">Getting started</string>
     <string name="get_the_language_dictionary">Get the %1$s dictionary</string>
     <string name="setup_dictionary_text">Meanings without a connection, better counts of new words, and the vocabulary check.</string>

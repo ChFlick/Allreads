@@ -15,6 +15,7 @@ pub mod stats;
 pub mod term;
 pub mod translation_cache;
 pub mod vocab_check;
+pub mod word_forms;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -43,7 +44,7 @@ pub enum DbError {
 }
 
 /// The schema version after all migrations. Bump it with each new migration.
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 /// An open `SQLite` database with the schema applied.
 pub struct Database {

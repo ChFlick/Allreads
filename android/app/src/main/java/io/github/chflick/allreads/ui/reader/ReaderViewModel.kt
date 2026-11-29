@@ -53,6 +53,8 @@ data class SelectedWord(
     val dictionary: DictionaryLookup? = null,
     /** A dictionary that could be downloaded, when none is installed. */
     val dictionaryOffer: AvailableDictionary? = null,
+    /** The word this one's level comes from, when it has none of its own ("lire" for "lisait"). */
+    val follows: String? = null,
     /** True while the list of dictionaries is still being fetched, with none installed. */
     val lookingForDictionary: Boolean = false,
     /** The entry of a dictionary form tapped in the drawer, e.g. "lire" for "lisait". */
@@ -230,7 +232,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             selectRange(row, phrase)
             return
         }
-        open(row, token.text, token.status ?: WordStatus.New, isPhrase = false) { language ->
+        open(row, token.text, token.status ?: WordStatus.New, isPhrase = false, follows = token.follows) { language ->
             suggestPhrases(row, tokenIndex, language)
         }
     }
@@ -253,6 +255,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         text: String,
         status: WordStatus,
         isPhrase: Boolean,
+        follows: String? = null,
         more: suspend (language: String) -> Unit,
     ) {
         val language = _state.value.book?.languageCode ?: return
@@ -268,6 +271,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 saved = saved,
                 dictionaryUrl = dictionaryLink(dictionaryTemplate, text),
                 isPhrase = isPhrase,
+                follows = follows.takeIf { saved == null },
             )
             _state.update { it.copy(selected = selected) }
             if (services.settings.settings.value.speakOnTap) speakWord()

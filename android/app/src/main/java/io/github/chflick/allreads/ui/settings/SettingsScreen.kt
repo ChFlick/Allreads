@@ -349,6 +349,12 @@ fun ReadingSettings(services: Services) {
             checked = settings.doubleTapRaises,
             onCheckedChange = { on -> services.settings.update { it.copy(doubleTapRaises = on) } },
         )
+        SwitchSetting(
+            title = AppText.get(R.string.word_forms_follow_their_word),
+            description = AppText.get(R.string.word_forms_follow_description),
+            checked = settings.formsFollowWord,
+            onCheckedChange = { on -> services.settings.update { it.copy(formsFollowWord = on) } },
+        )
     }
 }
 

@@ -141,3 +141,7 @@ Checked against the real French ranks. One curve for all words stays: cognates (
 ## 2026-11-28: OkHttp for downloads
 
 The dictionary list loaded quickly in the phone's browser but took very long in the app. Android's `HttpURLConnection` tries a server's addresses one after another, so a broken route (most likely IPv6 on that network) cost a full timeout before the next address. OkHttp (Apache 2.0) tries IPv4 and IPv6 at once and uses whichever answers first, so all downloads now go through it (`HttpFetcher`). Version 5.3.2: newer versions need a newer compile SDK than the project uses. Moving the files to other storage (Cloudflare R2, GitHub Pages) was considered and dropped, as the server was never the slow part.
+
+## 2026-11-29: word forms follow their word, without saving them
+
+A word list of dictionary forms coloured few words in books, as every form was new. Instead of saving each form as a word (thousands of rows, a cluttered word list, cards to avoid), the reader gives a form without a level of its own the level of its dictionary form, looked up when a chapter opens. It is on by default and can be switched off in Settings; each import also chooses for its own words (`term.forms_follow`). The vocabulary check still saves forms, grouped under their word in the list.
