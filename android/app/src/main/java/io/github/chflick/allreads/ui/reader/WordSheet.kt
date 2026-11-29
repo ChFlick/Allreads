@@ -299,8 +299,19 @@ fun WordSheetContent(
                 TextButton(onClick = { selectLevel(WordStatus.New) }) { Text(stringResource(R.string.set_back_to_new)) }
             }
         }
+        // Not saved, but coloured through its word ("lisait" through "lire"): say so;
+        // a level picked below gives it its own.
+        word.follows?.takeIf { word.saved == null && justSaved == null }?.let { lemma ->
+            Text(
+                stringResource(R.string.level_through, word.status.longLabel(), lemma),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         LevelBar(
-            selected = draft.status.takeIf { draft.lastSaved != null },
+            // A level taken from its word shows as that level; tapping one saves it as the form's own.
+            selected = draft.status.takeIf { draft.lastSaved != null }
+                ?: word.status.takeIf { word.follows != null && justSaved == null },
             onSelect = selectLevel,
         )
         justSaved?.let { saved ->

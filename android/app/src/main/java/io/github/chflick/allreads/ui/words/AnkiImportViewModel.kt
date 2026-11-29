@@ -51,6 +51,8 @@ data class AnkiImportState(
     val samples: Map<Int, List<Sample>> = emptyMap(),
     val followReviews: Boolean = false,
     val level: WordStatus = WordStatus.WellKnown,
+    /** Whether the words' forms take their level in the reader ("lire" colours "lisait"). */
+    val formsFollow: Boolean = true,
     val reading: Boolean = false,
     val importing: Boolean = false,
     val summary: ImportSummary? = null,
@@ -72,8 +74,10 @@ class AnkiImportViewModel(
     private val anki: AnkiBridge,
     language: String?,
     private val cacheDir: File,
+    /** The switch in Settings, as the checkbox's starting value. */
+    formsFollow: Boolean = true,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(AnkiImportState(language = language))
+    private val _state = MutableStateFlow(AnkiImportState(language = language, formsFollow = formsFollow))
     val state: StateFlow<AnkiImportState> = _state.asStateFlow()
 
     /** The deck or file being read; a newer pick cancels it, so its result never lands. */
@@ -178,6 +182,8 @@ class AnkiImportViewModel(
 
     fun chooseLevel(status: WordStatus) = _state.update { it.copy(level = status, followReviews = false) }
 
+    fun setFormsFollow(on: Boolean) = _state.update { it.copy(formsFollow = on) }
+
     private fun updateChoice(group: Int, change: (FieldChoice) -> FieldChoice) = _state.update { state ->
         state.copy(choices = state.choices.mapIndexed { i, choice -> if (i == group) change(choice) else choice })
     }
@@ -218,7 +224,7 @@ class AnkiImportViewModel(
         _state.update { it.copy(importing = true, error = null) }
         viewModelScope.launch {
             val result = runCatching {
-                repository.importWords(language, state.source ?: AppText.get(R.string.import_label), state.fromAnki, rows, status)
+                repository.importWords(language, state.source ?: AppText.get(R.string.import_label), state.fromAnki, rows, status, state.formsFollow)
             }
             _state.update {
                 it.copy(importing = false, summary = result.getOrNull(), error = result.exceptionOrNull()?.let(::describe))

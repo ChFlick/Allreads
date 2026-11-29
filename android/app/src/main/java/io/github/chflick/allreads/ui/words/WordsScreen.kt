@@ -150,7 +150,13 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         if (services == null) return@AnimatedVisibility
         val context = LocalContext.current
         val importer = viewModel(key = "anki-import-$importOpens") {
-            AnkiImportViewModel(services.repository, services.anki, state.language, context.cacheDir)
+            AnkiImportViewModel(
+                services.repository,
+                services.anki,
+                state.language,
+                context.cacheDir,
+                formsFollow = services.settings.settings.value.formsFollowWord,
+            )
         }
         AnkiImportScreen(importer, onClose = {
             importing = false

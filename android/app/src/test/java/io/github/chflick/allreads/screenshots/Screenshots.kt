@@ -130,6 +130,31 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun wordDrawerFollows() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "crois",
+                    sentence = Samples.pierre.sentence,
+                    rowKey = Samples.pierre.rowKey,
+                    status = WordStatus.Learning(4u),
+                    saved = null,
+                    machineTranslation = "believe",
+                    follows = "croire",
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onShowLemma = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+            )
+        }
+    }
+
+    @Test
     fun wordDrawer() = shot {
         Box(Modifier.fillMaxSize()) {
             // The reader dimmed behind the drawer, as on the phone.

@@ -83,6 +83,8 @@ data class AppSettings(
     val vocabCheckDismissed: Boolean = false,
     /** The library's getting-started card was hidden. */
     val setupDismissed: Boolean = false,
+    /** Word forms take their word's level in the reader ("lisait" through "lire"). */
+    val formsFollowWord: Boolean = true,
     /** Languages a vocabulary check was finished in, so the library stops offering it. */
     val vocabChecked: Set<String> = emptySet(),
 ) {
@@ -114,6 +116,7 @@ class SettingsStore(context: Context) {
             .putString("word_sort", next.wordSort.name)
             .putBoolean("vocab_check_dismissed", next.vocabCheckDismissed)
             .putBoolean("setup_dismissed", next.setupDismissed)
+            .putBoolean("forms_follow_word", next.formsFollowWord)
             .putString("vocab_checked", next.vocabChecked.sorted().joinToString(","))
             .putBoolean("wallpaper_colors", next.wallpaperColors)
             .putBoolean("anki_word_card", next.ankiWordCard)
@@ -140,6 +143,7 @@ class SettingsStore(context: Context) {
             wordSort = prefs.getEnum("word_sort", defaults.wordSort),
             vocabCheckDismissed = prefs.getBoolean("vocab_check_dismissed", defaults.vocabCheckDismissed),
             setupDismissed = prefs.getBoolean("setup_dismissed", defaults.setupDismissed),
+            formsFollowWord = prefs.getBoolean("forms_follow_word", defaults.formsFollowWord),
             vocabChecked = prefs.getString("vocab_checked", null)?.split(',')?.filter { it.isNotBlank() }?.toSet()
                 ?: defaults.vocabChecked,
             readingFont = prefs.getEnum("reading_font", defaults.readingFont),

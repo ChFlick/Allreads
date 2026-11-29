@@ -90,7 +90,11 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
         fromAnki: Boolean,
         rows: List<ImportRow>,
         status: ImportStatus,
-    ): ImportSummary = io { app.importWords(languageCode, source, fromAnki, rows, status) }
+        formsFollow: Boolean,
+    ): ImportSummary = io { app.importWords(languageCode, source, fromAnki, rows, status, formsFollow) }
+
+    /** Tells the core whether word forms take their word's level in the reader. */
+    suspend fun setFormsFollowWord(on: Boolean) = io { app.setFormsFollowWord(on) }
 
     suspend fun countedDifficulties(): List<BookDifficultyOf> = io { app.countedDifficulties() }
 

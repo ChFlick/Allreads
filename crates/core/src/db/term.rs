@@ -1075,7 +1075,7 @@ mod tests {
             meaning: Some("cat".into()),
             status: Status::WellKnown,
         };
-        db.import_words("fr", "Anki · Vocabulaire", true, &[imported])
+        db.import_words("fr", "Anki · Vocabulaire", true, true, &[imported])
             .unwrap();
         let id = db.find_term("fr", "chat").unwrap().unwrap().id;
 

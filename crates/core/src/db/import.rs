@@ -42,6 +42,8 @@ impl Database {
     /// and its meaning only fills an empty translation; nothing is ever
     /// downgraded or removed. With `card_elsewhere` (words from Anki), the
     /// words are never sent to AnkiDroid, so no duplicate card is made.
+    /// `forms_follow` sets whether new words pass their level on to their
+    /// forms in the reader; words saved before keep their setting.
     ///
     /// # Errors
     /// Returns `NotFound` if the language is not stored, and a database error
@@ -51,6 +53,7 @@ impl Database {
         language_code: &str,
         source: &str,
         card_elsewhere: bool,
+        forms_follow: bool,
         words: &[ImportedWord],
     ) -> Result<ImportSummary, DbError> {
         if self.language(language_code)?.is_none() {
@@ -81,8 +84,8 @@ impl Database {
                     summary.added += 1;
                     transaction.query_row(
                         "INSERT INTO term (language_code, text, display_text, status, translation,
-                             imported_from, card_elsewhere)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id",
+                             imported_from, card_elsewhere, forms_follow)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) RETURNING id",
                         params![
                             language_code,
                             key,
@@ -90,7 +93,8 @@ impl Database {
                             word.status.code(),
                             meaning,
                             source,
-                            card_elsewhere
+                            card_elsewhere,
+                            forms_follow
                         ],
                         |row| row.get::<_, i64>(0),
                     )?
@@ -164,6 +168,7 @@ mod tests {
                 "fr",
                 "Anki · Vocabulaire",
                 true,
+                true,
                 &[word("Chat", Some("cat"), Status::WellKnown)],
             )
             .unwrap();
@@ -200,6 +205,7 @@ mod tests {
             .import_words(
                 "fr",
                 "Anki · A",
+                true,
                 true,
                 &[
                     word("chien", Some("hound"), Status::Learning(2)),
@@ -241,6 +247,7 @@ mod tests {
             "fr",
             "Anki · A",
             true,
+            true,
             &[word("chat", None, Status::Learning(2))],
         )
         .unwrap();
@@ -248,6 +255,7 @@ mod tests {
             "fr",
             "CSV · mots.csv",
             false,
+            true,
             &[word("chien", None, Status::Learning(2))],
         )
         .unwrap();
@@ -271,7 +279,13 @@ mod tests {
     fn an_unknown_language_imports_nothing() {
         let db = french_db();
         assert!(matches!(
-            db.import_words("zz", "x", false, &[word("a", None, Status::WellKnown)]),
+            db.import_words(
+                "zz",
+                "x",
+                false,
+                true,
+                &[word("a", None, Status::WellKnown)]
+            ),
             Err(DbError::NotFound { .. })
         ));
     }

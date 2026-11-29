@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** Something shared to the app: a web page's address, or text with an optional title. */
 sealed interface SharedImport {
@@ -73,6 +75,12 @@ class Services(
         // Fetch the dictionary list as the app starts, so the word drawer, the
         // library's cards and Settings rarely have to wait for it.
         scope.launch { runCatching { dictionaries.ensureListed() } }
+        // The core reads this switch when it opens a chapter; the app's settings hold it.
+        scope.launch {
+            settings.settings.map { it.formsFollowWord }.distinctUntilChanged().collect { on ->
+                runCatching { repository.setFormsFollowWord(on) }
+            }
+        }
     }
 
     /** For "Find a book"'s Get, which downloads an EPUB before importing it. */
