@@ -10,6 +10,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import io.github.chflick.allreads.R
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
@@ -128,7 +129,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         onFilter = viewModel::filter,
         onSort = viewModel::sort,
         onToggleWaiting = viewModel::toggleWaiting,
-        onToggleImported = viewModel::toggleImported,
+        onSource = viewModel::chooseSource,
         onEdit = viewModel::edit,
         onRaise = viewModel::raise,
         onForget = viewModel::forget,
@@ -168,7 +169,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
 }
 
 @Composable
-private fun TermRow(term: SavedTerm, onClick: () -> Unit) {
+private fun TermRow(term: SavedTerm, forms: Int, onClick: () -> Unit) {
     val dark = LocalDarkTheme.current
     val edge = term.status.highlight(dark) ?: MaterialTheme.colorScheme.outlineVariant
     ListItem(
@@ -192,6 +193,14 @@ private fun TermRow(term: SavedTerm, onClick: () -> Unit) {
                     })
                 }
                 SourceBadge(term.importedFrom)
+                // The forms the vocabulary check marked with this word, listed under it.
+                if (forms > 0) {
+                    Text(
+                        pluralStringResource(R.plurals.and_forms, forms, forms),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (term.waitingForAnki) SourceBadge(AppText.get(R.string.not_in_ankidroid_yet))
             }
         },
@@ -204,7 +213,7 @@ private fun TermRow(term: SavedTerm, onClick: () -> Unit) {
  * it. Both leave the row in place; the list updates, and Undo is offered.
  */
 @Composable
-private fun SwipeableTermRow(term: SavedTerm, onClick: () -> Unit, onRaise: () -> Unit, onForget: () -> Unit) {
+private fun SwipeableTermRow(term: SavedTerm, forms: Int, onClick: () -> Unit, onRaise: () -> Unit, onForget: () -> Unit) {
     val canRaise = term.status is WordStatus.Learning
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
@@ -255,7 +264,7 @@ private fun SwipeableTermRow(term: SavedTerm, onClick: () -> Unit, onRaise: () -
             }
         },
     ) {
-        Surface(color = MaterialTheme.colorScheme.surface) { TermRow(term, onClick) }
+        Surface(color = MaterialTheme.colorScheme.surface) { TermRow(term, forms, onClick) }
     }
 }
 
@@ -326,7 +335,7 @@ fun WordsContent(
     onEdit: (SavedTerm) -> Unit,
     onSort: (WordSort) -> Unit = {},
     onToggleWaiting: () -> Unit = {},
-    onToggleImported: () -> Unit = {},
+    onSource: (WordSource) -> Unit = {},
     onImport: (() -> Unit)? = null,
     onRaise: (SavedTerm) -> Unit = {},
     onForget: (SavedTerm) -> Unit = {},
@@ -398,10 +407,16 @@ fun WordsContent(
                             label = { Text(stringResource(R.string.waiting_count, state.waitingCount)) },
                         )
                     }
-                    if (state.importedCount > 0 || state.importedOnly) {
+                    // Mine or Imported (Anki, files, the vocabulary check); a second tap shows both again.
+                    if (state.importedCount > 0 || state.source != WordSource.All) {
                         FilterChip(
-                            selected = state.importedOnly,
-                            onClick = onToggleImported,
+                            selected = state.source == WordSource.Mine,
+                            onClick = { onSource(WordSource.Mine) },
+                            label = { Text(stringResource(R.string.mine_count, state.mineCount)) },
+                        )
+                        FilterChip(
+                            selected = state.source == WordSource.Imported,
+                            onClick = { onSource(WordSource.Imported) },
                             label = { Text(stringResource(R.string.imported_count, state.importedCount)) },
                         )
                     }
@@ -429,7 +444,7 @@ fun WordsContent(
                     }
                 }
                 items(visible, key = { it.id }) { term ->
-                    SwipeableTermRow(term, onClick = { onEdit(term) }, onRaise = { onRaise(term) }, onForget = { toForget = term })
+                    SwipeableTermRow(term, state.formCounts[term.termKey] ?: 0, onClick = { onEdit(term) }, onRaise = { onRaise(term) }, onForget = { toForget = term })
                 }
             }
         }

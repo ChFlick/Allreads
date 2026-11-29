@@ -38,6 +38,7 @@ import io.github.chflick.allreads.ui.reader.WordSheetContent
 import io.github.chflick.allreads.ui.theme.AllreadsTheme
 import io.github.chflick.allreads.ui.words.WordsContent
 import io.github.chflick.allreads.ui.words.WordsState
+import io.github.chflick.allreads.ui.words.WordFilter
 import org.junit.After
 import io.github.chflick.allreads.ui.books.FindBooksContent
 import io.github.chflick.allreads.ui.books.FindBooksState
@@ -162,6 +163,24 @@ class Screenshots(private val dark: Boolean) {
     fun words() = shot {
         WordsContent(
             state = WordsState(languages = listOf("fr"), language = "fr", terms = Samples.terms, progress = Samples.progress),
+            snackbar = SnackbarHostState(),
+            onLanguage = {},
+            onSearch = {},
+            onFilter = {},
+            onEdit = {},
+        )
+    }
+
+    @Test
+    fun wordsCheckForms() = shot {
+        val check = "Vocabulary check"
+        val marked = listOf(
+            SavedTerm(20, "fr", "lire", "lire", WordStatus.WellKnown, "", "", null, check, false),
+            SavedTerm(21, "fr", "lisait", "lisait", WordStatus.WellKnown, "", "", "lire", check, false),
+            SavedTerm(22, "fr", "lu", "lu", WordStatus.WellKnown, "", "", "lire", check, false),
+        )
+        WordsContent(
+            state = WordsState(languages = listOf("fr"), language = "fr", terms = Samples.terms + marked, filter = WordFilter.Known),
             snackbar = SnackbarHostState(),
             onLanguage = {},
             onSearch = {},

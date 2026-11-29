@@ -55,6 +55,14 @@ pub struct CheckWord {
     pub rank: Option<usize>,
 }
 
+/// A word form the check marks known, with the dictionary form it belongs
+/// to ("lisait" under "lire"), so the word list can show the forms under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedWord {
+    pub key: String,
+    pub dictionary_form: String,
+}
+
 /// One way to apply the result: mark the words up to a rank.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarkChoice {
@@ -217,18 +225,22 @@ impl VocabCheck {
     /// dictionary lists them), so the reader stops underlining "lisait" once
     /// "lire" is known. A dictionary form without listed forms stands alone.
     #[must_use]
-    pub fn forms_to_mark(&self, choice: &MarkChoice, forms: &[Vec<String>]) -> Vec<String> {
+    pub fn forms_to_mark(&self, choice: &MarkChoice, forms: &[Vec<String>]) -> Vec<MarkedWord> {
         let mut marked = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for rank in self.marked_ranks(choice) {
-            let own = std::slice::from_ref(&self.ranked[rank]);
+            let dictionary_form = &self.ranked[rank];
+            let own = std::slice::from_ref(dictionary_form);
             let words = forms
                 .get(rank)
                 .filter(|f| !f.is_empty())
                 .map_or(own, Vec::as_slice);
             for word in words {
                 if seen.insert(word.as_str()) {
-                    marked.push(word.clone());
+                    marked.push(MarkedWord {
+                        key: word.clone(),
+                        dictionary_form: dictionary_form.clone(),
+                    });
                 }
             }
         }

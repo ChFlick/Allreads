@@ -2,6 +2,7 @@ package io.github.chflick.allreads
 
 import io.github.chflick.allreads.data.WordSort
 import io.github.chflick.allreads.ui.words.WordFilter
+import io.github.chflick.allreads.ui.words.WordSource
 import io.github.chflick.allreads.ui.words.WordsState
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -16,7 +17,8 @@ class WordsStateTest {
         translation: String = "",
         importedFrom: String = "",
         waiting: Boolean = false,
-    ) = SavedTerm(id, "fr", key, key, status, translation, "", null, importedFrom, waiting)
+        lemma: String? = null,
+    ) = SavedTerm(id, "fr", key, key, status, translation, "", lemma, importedFrom, waiting)
 
     private val terms = listOf(
         term(1, "chat", WordStatus.Learning(2u), "cat"),
@@ -74,10 +76,32 @@ class WordsStateTest {
         assertEquals(2, state.waitingCount)
         assertEquals(2, state.importedCount)
         assertEquals(listOf(3L, 1L), state.copy(waitingOnly = true).visible.map { it.id })
-        assertEquals(listOf(3L, 2L), state.copy(importedOnly = true).visible.map { it.id })
-        assertEquals(listOf(3L), state.copy(waitingOnly = true, importedOnly = true).visible.map { it.id })
-        assertEquals(emptyList<Long>(), state.copy(importedOnly = true, filter = WordFilter.Ignored).visible.map { it.id })
+        assertEquals(1, state.mineCount)
+        assertEquals(listOf(3L, 2L), state.copy(source = WordSource.Imported).visible.map { it.id })
+        assertEquals(listOf(1L), state.copy(source = WordSource.Mine).visible.map { it.id })
+        assertEquals(listOf(3L), state.copy(waitingOnly = true, source = WordSource.Imported).visible.map { it.id })
+        assertEquals(emptyList<Long>(), state.copy(source = WordSource.Imported, filter = WordFilter.Ignored).visible.map { it.id })
         assertEquals(true, state.copy(waitingOnly = true).narrowed)
         assertEquals(false, state.narrowed)
+    }
+
+    @Test
+    fun formsTheCheckMarkedAreListedUnderTheirWord() {
+        val check = "Vocabulary check"
+        val words = listOf(
+            term(1, "lire", WordStatus.WellKnown, importedFrom = check),
+            term(2, "lisait", WordStatus.WellKnown, importedFrom = check, lemma = "lire"),
+            term(3, "lu", WordStatus.WellKnown, importedFrom = check, lemma = "lire"),
+            // Its word was set back and is gone: listed on its own.
+            term(4, "dormait", WordStatus.WellKnown, importedFrom = check, lemma = "dormir"),
+            // The reader's own form, with a lemma: listed as always.
+            term(5, "chats", WordStatus.Learning(1u), lemma = "chat"),
+        )
+        val state = WordsState(terms = words)
+        assertEquals(listOf(5L, 4L, 1L), state.visible.map { it.id })
+        assertEquals(mapOf("lire" to 2), state.formCounts)
+        assertEquals(2, state.count(WordFilter.Known))
+        // A search finds a form.
+        assertEquals(listOf(2L), state.copy(query = "lisa").visible.map { it.id })
     }
 }

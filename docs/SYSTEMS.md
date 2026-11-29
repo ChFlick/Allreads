@@ -128,10 +128,10 @@ Core `vocab_check::VocabCheck`. The app drives it as a `VocabCheckSession` one b
    - Words answered "no" are never marked.
    - A "yes" beyond the cut-off counts only when it is at least 90 % likely to be real.
    - With more than 30 % "yes" on made-up words, or no made-up words, nothing is offered.
-6. **Applying:** the chosen dictionary forms and all their forms are saved as known, with the source "Vocabulary check". Words already saved are left as they are. Known words get no Anki cards.
+6. **Applying:** the chosen dictionary forms and all their forms are saved as known, with the source "Vocabulary check"; each form keeps its dictionary form as lemma. Words already saved are left as they are. Known words get no Anki cards. The word list shows only the dictionary forms ("lire · and 12 forms"), and counts the words as imported (the Mine / Imported chips).
 7. **After:**
    - **Undo** deletes the marked words nobody has touched since.
-   - A marked word that leaves "known" counts as a correction and becomes the reader's own. Settings shows how many were set back.
+   - A marked word that leaves "known" counts as a correction and becomes the reader's own; its untouched marked forms go back to new with it. Settings shows how many were set back.
 
 On simulated readers with real French ranks, the safe choice is 98–99 % right in 40–90 questions; with 25 % guessing it is 97–98 % right.
 
