@@ -5,6 +5,7 @@ use rusqlite::{params, OptionalExtension};
 
 use super::term::Status;
 use super::{Database, DbError};
+use crate::vocab_check::MarkedWord;
 
 /// The source marked words carry, shown as their badge and used to undo.
 pub const VOCABULARY_CHECK_SOURCE: &str = "Vocabulary check";
@@ -28,8 +29,9 @@ fn corrected_key(language_code: &str) -> String {
 }
 
 impl Database {
-    /// Saves `keys` (term keys) as known in `language_code`, with the source
-    /// [`VOCABULARY_CHECK_SOURCE`]. Words already saved are left exactly as
+    /// Saves `words` as known in `language_code`, with the source
+    /// [`VOCABULARY_CHECK_SOURCE`] and, for a form, its dictionary form as
+    /// the lemma (so the word list shows "lisait" under "lire"). Words already saved are left exactly as
     /// they are, so a word being learned keeps its level. Known words get no
     /// Anki cards. Returns how many words were added.
     ///
@@ -39,7 +41,7 @@ impl Database {
     pub fn mark_known_from_check(
         &self,
         language_code: &str,
-        keys: &[String],
+        words: &[MarkedWord],
     ) -> Result<usize, DbError> {
         if self.language(language_code)?.is_none() {
             return Err(DbError::NotFound {
@@ -50,14 +52,17 @@ impl Database {
         let mut added = 0;
         {
             let mut insert = transaction.prepare(
-                "INSERT INTO term (language_code, text, display_text, status, imported_from)
-                 VALUES (?1, ?2, ?2, ?3, ?4)
+                "INSERT INTO term (language_code, text, display_text, lemma, status, imported_from)
+                 VALUES (?1, ?2, ?2, ?3, ?4, ?5)
                  ON CONFLICT (language_code, text) DO NOTHING",
             )?;
-            for key in keys.iter().filter(|key| !key.trim().is_empty()) {
+            for word in words.iter().filter(|word| !word.key.trim().is_empty()) {
+                // A dictionary form is its own lemma: stored as none, like a saved word's.
+                let lemma = Some(&word.dictionary_form).filter(|form| **form != word.key);
                 added += insert.execute(params![
                     language_code,
-                    key,
+                    word.key,
+                    lemma,
                     Status::WellKnown.code(),
                     VOCABULARY_CHECK_SOURCE
                 ])?;
@@ -90,15 +95,15 @@ impl Database {
         id: i64,
         status: Option<Status>,
     ) -> Result<(), DbError> {
-        let found: Option<(String, String, i64)> = self
+        let found: Option<(String, String, String, i64)> = self
             .conn()
             .query_row(
-                "SELECT language_code, imported_from, status FROM term WHERE id = ?1",
+                "SELECT language_code, text, imported_from, status FROM term WHERE id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((language_code, source, code)) = found else {
+        let Some((language_code, text, source, code)) = found else {
             return Ok(());
         };
         let marked_known =
@@ -106,7 +111,22 @@ impl Database {
         if !marked_known || status == Some(Status::WellKnown) {
             return Ok(());
         }
-        self.add_to_counter(&corrected_key(&language_code), 1)?;
+        // Its forms the check marked with it ("lisait" under "lire") go back to
+        // new too, unless the reader has touched them: they are listed under
+        // this word, so they would otherwise stay known out of sight.
+        let forms = self.conn().execute(
+            "DELETE FROM term
+             WHERE language_code = ?1 AND lemma = ?2 AND imported_from = ?3 AND status = ?4
+               AND translation = '' AND notes = ''
+               AND id NOT IN (SELECT term_id FROM anki_link)",
+            params![
+                language_code,
+                text,
+                VOCABULARY_CHECK_SOURCE,
+                Status::WellKnown.code()
+            ],
+        )?;
+        self.add_to_counter(&corrected_key(&language_code), 1 + forms)?;
         if status.is_some() {
             self.conn()
                 .execute("UPDATE term SET imported_from = '' WHERE id = ?1", [id])?;
@@ -178,8 +198,67 @@ mod tests {
     use super::*;
     use crate::db::tests_support::{french_db, new_term};
 
-    fn keys(words: &[&str]) -> Vec<String> {
-        words.iter().map(|w| (*w).to_string()).collect()
+    /// Words marked on their own, each its own dictionary form.
+    fn keys(words: &[&str]) -> Vec<MarkedWord> {
+        words
+            .iter()
+            .map(|w| MarkedWord {
+                key: (*w).to_string(),
+                dictionary_form: (*w).to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn setting_a_marked_word_back_takes_its_marked_forms_with_it() {
+        let db = french_db();
+        let word = |key: &str, form: &str| MarkedWord {
+            key: key.into(),
+            dictionary_form: form.into(),
+        };
+        db.mark_known_from_check(
+            "fr",
+            &[
+                word("lire", "lire"),
+                word("lisait", "lire"),
+                word("lu", "lire"),
+                word("le", "le"),
+            ],
+        )
+        .unwrap();
+        // "lu" got a note: the reader's now, it stays.
+        let mut lu = new_term("lu", Status::WellKnown);
+        lu.lemma = Some("lire".into());
+        lu.notes = "past participle".into();
+        db.save_term(&lu).unwrap();
+
+        db.set_term_status("fr", "lire", Status::Learning(1))
+            .unwrap();
+        assert!(db.find_term("fr", "lisait").unwrap().is_none());
+        assert!(db.find_term("fr", "lu").unwrap().is_some());
+        assert!(db.find_term("fr", "le").unwrap().is_some());
+        // "lire" and "lisait" were set back.
+        assert_eq!(db.vocabulary_check_stats("fr").unwrap().corrected, 2);
+    }
+
+    #[test]
+    fn a_marked_form_remembers_its_dictionary_form() {
+        let db = french_db();
+        let word = |key: &str, form: &str| MarkedWord {
+            key: key.into(),
+            dictionary_form: form.into(),
+        };
+        db.mark_known_from_check("fr", &[word("lire", "lire"), word("lisait", "lire")])
+            .unwrap();
+        assert_eq!(db.find_term("fr", "lire").unwrap().unwrap().lemma, None);
+        assert_eq!(
+            db.find_term("fr", "lisait")
+                .unwrap()
+                .unwrap()
+                .lemma
+                .as_deref(),
+            Some("lire")
+        );
     }
 
     #[test]

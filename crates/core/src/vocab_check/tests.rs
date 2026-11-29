@@ -336,16 +336,30 @@ fn marking_includes_every_form_of_each_marked_word() {
     forms[2] = vec!["lire".into(), "lisait".into()];
     // "été" is also its own word further down: listed once.
     forms[3] = vec!["été".into()];
+    // `new` takes `words` (moves it), so keep the two names the asserts need.
+    let (first, third) = (words[0].clone(), words[2].clone());
     let check = VocabCheck::new(words, &|_| false, 6);
     let choice = MarkChoice {
         up_to_rank: 4,
         words: 0,
         expected_accuracy: 1.0,
     };
+    let marked = check.forms_to_mark(&choice, &forms);
+    let keys: Vec<&str> = marked.iter().map(|m| m.key.as_str()).collect();
     assert_eq!(
-        check.forms_to_mark(&choice, &forms),
+        keys,
         ["est", "était", "être", "été", "avoir", "lire", "lisait"]
     );
+    // Each form knows its dictionary form; "été" stays under "être", where it came first.
+    let under = |key: &str| {
+        marked
+            .iter()
+            .find(|m| m.key == key)
+            .map(|m| m.dictionary_form.as_str())
+    };
+    assert_eq!(under("lisait"), Some(third.as_str()));
+    assert_eq!(under("été"), Some(first.as_str()));
+    assert_eq!(under("avoir"), Some("avoir"));
 }
 
 #[test]
