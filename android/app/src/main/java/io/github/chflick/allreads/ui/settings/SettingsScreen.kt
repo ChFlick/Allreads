@@ -86,7 +86,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The pages Settings opens from its overview. */
-private enum class SettingsPage(@StringRes val title: Int) {
+/** The settings pages; other screens can open one directly (the library's getting-started steps). */
+enum class SettingsPage(@StringRes val title: Int) {
     Translation(R.string.translation),
     Anki(R.string.ankidroid),
     Dictionaries(R.string.dictionaries),
@@ -103,15 +104,28 @@ private enum class SettingsPage(@StringRes val title: Int) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(services: Services) {
-    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+fun SettingsScreen(
+    services: Services,
+    onVocabCheck: (String) -> Unit = {},
+    refresh: Int = 0,
+    /** A page another screen asked to open; [onOpened] clears the request. */
+    openPage: SettingsPage? = null,
+    onOpened: () -> Unit = {},
+) {
+    var page by rememberSaveable { mutableStateOf(openPage) }
+    LaunchedEffect(openPage) {
+        if (openPage != null) {
+            page = openPage
+            onOpened()
+        }
+    }
     BackHandler(enabled = page != null) { page = null }
     // A page slides in from the overview and back out to it.
     AnimatedContent(targetState = page, transitionSpec = { sharedAxisX(forward = targetState != null) }, label = "settings") { open ->
         if (open == null) {
             SettingsOverview(services, onOpen = { page = it })
         } else {
-            SettingsPageScreen(services, open, onBack = { page = null })
+            SettingsPageScreen(services, open, onBack = { page = null }, onVocabCheck = onVocabCheck, refresh = refresh)
         }
     }
 }
@@ -119,7 +133,13 @@ fun SettingsScreen(services: Services) {
 /** One settings page, with a back arrow to the overview. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsPageScreen(services: Services, open: SettingsPage, onBack: () -> Unit) {
+private fun SettingsPageScreen(
+    services: Services,
+    open: SettingsPage,
+    onBack: () -> Unit,
+    onVocabCheck: (String) -> Unit,
+    refresh: Int,
+) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -139,7 +159,7 @@ private fun SettingsPageScreen(services: Services, open: SettingsPage, onBack: (
             when (open) {
                 SettingsPage.Translation -> TranslationSettings(services)
                 SettingsPage.Anki -> AnkiSection(services)
-                SettingsPage.Dictionaries -> DictionarySettings(services)
+                SettingsPage.Dictionaries -> DictionarySettings(services, onVocabCheck, refresh)
                 SettingsPage.Text -> ReadingSettings(services)
                 SettingsPage.ReadAloud -> SpeechSection(services)
                 SettingsPage.Appearance -> AppearanceSettings(services)
@@ -250,7 +270,7 @@ private fun TranslationSettings(services: Services) {
 }
 
 @Composable
-private fun DictionarySettings(services: Services) {
+private fun DictionarySettings(services: Services, onVocabCheck: (String) -> Unit, refresh: Int) {
     val settings by services.settings.settings.collectAsStateWithLifecycle()
     DictionarySection(services.dictionaries)
     SwitchSetting(
@@ -259,6 +279,7 @@ private fun DictionarySettings(services: Services) {
         checked = settings.hideTranslations,
         onCheckedChange = { on -> services.settings.update { it.copy(hideTranslations = on) } },
     )
+    VocabCheckSection(services, refresh, onStart = onVocabCheck)
     CatalogSection(services.catalogs)
 }
 
@@ -328,6 +349,12 @@ fun ReadingSettings(services: Services) {
             checked = settings.doubleTapRaises,
             onCheckedChange = { on -> services.settings.update { it.copy(doubleTapRaises = on) } },
         )
+        SwitchSetting(
+            title = AppText.get(R.string.word_forms_follow_their_word),
+            description = AppText.get(R.string.word_forms_follow_description),
+            checked = settings.formsFollowWord,
+            onCheckedChange = { on -> services.settings.update { it.copy(formsFollowWord = on) } },
+        )
     }
 }
 
@@ -350,9 +377,12 @@ private fun AppearanceSettings(services: Services) {
 }
 
 /** What Allreads builds on, and under which licence. */
-private val credits = listOf(
+/** The credits on About, read each time, so they follow the phone's language. */
+private fun credits() = listOf(
     AppText.get(R.string.literata) to AppText.get(R.string.reading_font_sil_open_font),
     AppText.get(R.string.wiktionary_via_kaikki_org) to AppText.get(R.string.dictionary_data_cc_by_sa),
+    AppText.get(R.string.lexique_credit) to AppText.get(R.string.french_word_frequencies_cc_by_sa),
+    AppText.get(R.string.frequencywords_credit) to AppText.get(R.string.other_word_frequencies_cc_by_sa),
     AppText.get(R.string.lukaisu) to AppText.get(R.string.language_rules_mit_unlicense),
     AppText.get(R.string.deepl_2) to AppText.get(R.string.translations_with_your_own_key),
     AppText.get(R.string.ankidroid_api) to AppText.get(R.string.the_connection_to_ankidroid),
@@ -375,7 +405,7 @@ private fun AboutSettings() {
     }
     HorizontalDivider()
     Text(stringResource(R.string.built_with), style = MaterialTheme.typography.titleSmall)
-    credits.forEach { (name, what) ->
+    credits().forEach { (name, what) ->
         Column {
             Text(name, style = MaterialTheme.typography.bodyMedium)
             Text(what, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

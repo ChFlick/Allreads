@@ -18,6 +18,9 @@ import uniffi.allreads_ffi.AvailableDictionary
 import uniffi.allreads_ffi.CatalogBook
 import uniffi.allreads_ffi.CatalogWord
 import uniffi.allreads_ffi.InstalledCatalog
+import uniffi.allreads_ffi.VocabApplied
+import uniffi.allreads_ffi.VocabCheckSession
+import uniffi.allreads_ffi.VocabStats
 import uniffi.allreads_ffi.DictionaryLookup
 import uniffi.allreads_ffi.InstalledDictionary
 import uniffi.allreads_ffi.PhraseSuggestion
@@ -87,7 +90,11 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
         fromAnki: Boolean,
         rows: List<ImportRow>,
         status: ImportStatus,
-    ): ImportSummary = io { app.importWords(languageCode, source, fromAnki, rows, status) }
+        formsFollow: Boolean,
+    ): ImportSummary = io { app.importWords(languageCode, source, fromAnki, rows, status, formsFollow) }
+
+    /** Tells the core whether word forms take their word's level in the reader. */
+    suspend fun setFormsFollowWord(on: Boolean) = io { app.setFormsFollowWord(on) }
 
     suspend fun countedDifficulties(): List<BookDifficultyOf> = io { app.countedDifficulties() }
 
@@ -207,6 +214,25 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
 
     override suspend fun catalogNewWords(languageCode: String, bookId: Long, limit: Int): List<CatalogWord> =
         io { app.catalogNewWords(languageCode, bookId, limit.toUInt()) }
+
+    /** Whether the language's dictionary has the word frequencies the vocabulary check needs. */
+    suspend fun vocabularyCheckAvailable(languageCode: String): Boolean =
+        io { app.vocabularyCheckAvailable(languageCode) }
+
+    suspend fun startVocabularyCheck(languageCode: String): VocabCheckSession =
+        io { app.startVocabularyCheck(languageCode) }
+
+    /** Marks the words of a check's choice known; returns how many were added. */
+    suspend fun applyVocabularyCheck(session: VocabCheckSession, choice: Int): VocabApplied =
+        io { app.applyVocabularyCheck(session, choice.toUInt()) }
+
+    suspend fun undoVocabularyCheck(languageCode: String): Int = io { app.undoVocabularyCheck(languageCode).toInt() }
+
+    /** How the checks held up: word forms marked and how many were set back since. */
+    suspend fun vocabularyCheckStats(languageCode: String): VocabStats = io { app.vocabularyCheckStats(languageCode) }
+
+    /** Words a check marked that are still as it left them. */
+    suspend fun vocabularyCheckCount(languageCode: String): Int = io { app.vocabularyCheckCount(languageCode).toInt() }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 

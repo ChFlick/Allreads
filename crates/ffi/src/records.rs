@@ -361,6 +361,10 @@ pub struct Token {
     /// A form whose dictionary form is saved ("lisait" with "lire" saved):
     /// counted as known in the chapter's share of new words.
     pub form_of_saved: bool,
+    /// The dictionary form this word's level comes from, when it has none of
+    /// its own and word forms follow their word ("lire" for "lisait").
+    #[uniffi(default = None)]
+    pub follows: Option<String>,
 }
 
 /// One occurrence of a saved phrase in a chapter.
@@ -509,6 +513,9 @@ pub struct AvailableDictionary {
     pub installed_bytes: u64,
     /// Pass back to `install_dictionary`.
     pub sha256: String,
+    /// The word-frequency source in the file, if any: it supports the vocabulary check.
+    #[uniffi(default = None)]
+    pub frequency_source: Option<String>,
 }
 
 impl From<allreads_core::dictionary::AvailableDictionary> for AvailableDictionary {
@@ -521,6 +528,7 @@ impl From<allreads_core::dictionary::AvailableDictionary> for AvailableDictionar
             download_bytes: d.download_bytes,
             installed_bytes: d.installed_bytes,
             sha256: d.sha256,
+            frequency_source: d.frequencies,
         }
     }
 }

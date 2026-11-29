@@ -10,6 +10,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -47,7 +50,20 @@ class DictionariesTest {
     }
 
     private class FakeFetcher(var fail: Boolean = false) : Fetcher {
-        override fun text(url: String) = if (fail) throw IOException("offline") else "manifest"
+        /** Fails this many list fetches first, like a phone whose network is still waking up. */
+        var failFirst = 0
+        var listFetches = 0
+        /** Holds list fetches until opened, so callers can pile up behind one. */
+        var gate: java.util.concurrent.CountDownLatch? = null
+        override fun text(url: String): String {
+            listFetches += 1
+            gate?.await()
+            if (failFirst > 0) {
+                failFirst -= 1
+                throw IOException("not yet")
+            }
+            return if (fail) throw IOException("offline") else "manifest"
+        }
         override fun download(url: String, target: File, progress: (Long) -> Unit) {
             target.writeText("half")
             progress(4)
@@ -60,9 +76,14 @@ class DictionariesTest {
     private val files = FakeFiles()
     private val fetcher = FakeFetcher()
     private val dictionaries by lazy {
-        Dictionaries(files, fetcher, temp.root, CoroutineScope(SupervisorJob() + Dispatchers.Default)) {
-            it.message ?: "error"
-        }
+        Dictionaries(
+            files,
+            fetcher,
+            temp.root,
+            CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            describe = { it.message ?: "error" },
+            retryPauses = listOf(1, 1),
+        )
     }
 
     private fun awaitInstalled(pair: String) = runBlocking {
@@ -92,12 +113,74 @@ class DictionariesTest {
     }
 
     @Test
+    fun aFirstFailedFetchIsTriedAgainWithoutShowingAnError() = runBlocking {
+        fetcher.failFirst = 2
+        dictionaries.refresh()
+        assertEquals(listOf(french), dictionaries.list.value.available)
+        assertEquals(null, dictionaries.list.value.listError)
+        assertEquals(false, dictionaries.list.value.loading)
+    }
+
+    @Test
+    fun theListSavedLastTimeShowsWhileTheNetworkIsDown() = runBlocking {
+        dictionaries.refresh()
+        val later = Dictionaries(
+            files,
+            fetcher,
+            temp.root,
+            CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            describe = { it.message ?: "error" },
+            retryPauses = listOf(1, 1),
+        )
+        fetcher.fail = true
+        later.refresh()
+        assertEquals(listOf(french), later.list.value.available)
+        assertTrue(later.list.value.fromCache)
+        assertEquals(null, later.list.value.listError)
+    }
+
+    @Test
+    fun aDownloadFromTheSavedListFetchesTheFreshListFirst() = runBlocking {
+        dictionaries.refresh()
+        val later = Dictionaries(
+            files,
+            fetcher,
+            temp.root,
+            CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            describe = { it.message ?: "error" },
+            retryPauses = listOf(1, 1),
+        )
+        fetcher.gate = java.util.concurrent.CountDownLatch(1)
+        later.ensureListed()
+        // The saved list shows before the network answers.
+        assertTrue(later.list.value.fromCache)
+        fetcher.gate?.countDown()
+        later.download(french)
+        withTimeout(5_000) { later.list.first { list -> list.installed.any { it.pair == "fr-en" } } }
+        assertEquals(false, later.list.value.fromCache)
+    }
+
+    @Test
+    fun callersAtTheSameTimeShareOneFetch() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        fetcher.gate = gate
+        coroutineScope {
+            repeat(3) { launch { dictionaries.refresh() } }
+            // All three are waiting by now: the first in the fetch, the others for it.
+            delay(200)
+            gate.countDown()
+        }
+        assertEquals(1, fetcher.listFetches)
+        assertEquals(listOf(french), dictionaries.list.value.available)
+    }
+
+    @Test
     fun aDownloadIsInstalledAndItsTemporaryFileDeleted() = runBlocking {
         dictionaries.download(french)
         awaitInstalled("fr-en")
         assertEquals("half and the rest", files.received)
         assertEquals(listOf("fr-en"), dictionaries.list.value.installed.map { it.pair })
-        assertTrue(temp.root.listFiles().orEmpty().isEmpty())
+        assertTrue(temp.root.listFiles().orEmpty().none { it.name.endsWith(".download") })
     }
 
     @Test
@@ -107,7 +190,7 @@ class DictionariesTest {
         awaitFailure("fr-en")
         assertEquals(DownloadState.Failed("connection lost"), dictionaries.downloads.value["fr-en"])
         assertEquals(null, files.received)
-        assertTrue(temp.root.listFiles().orEmpty().isEmpty())
+        assertTrue(temp.root.listFiles().orEmpty().none { it.name.endsWith(".download") })
     }
 
     @Test
@@ -116,7 +199,7 @@ class DictionariesTest {
         dictionaries.download(french)
         awaitFailure("fr-en")
         assertEquals(DownloadState.Failed("damaged"), dictionaries.downloads.value["fr-en"])
-        assertTrue(temp.root.listFiles().orEmpty().isEmpty())
+        assertTrue(temp.root.listFiles().orEmpty().none { it.name.endsWith(".download") })
     }
 
     @Test
@@ -146,6 +229,6 @@ class DictionariesTest {
         dictionaries.download(french)
         withTimeout(5_000) { dictionaries.awaitDownload("fr-en") }
         assertEquals("half and the rest", files.received)
-        assertTrue(temp.root.listFiles().orEmpty().isEmpty())
+        assertTrue(temp.root.listFiles().orEmpty().none { it.name.endsWith(".download") })
     }
 }

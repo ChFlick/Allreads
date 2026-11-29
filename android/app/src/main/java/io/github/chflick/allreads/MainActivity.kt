@@ -1,5 +1,7 @@
 package io.github.chflick.allreads
 
+import io.github.chflick.allreads.ui.vocab.VocabCheckViewModel
+import io.github.chflick.allreads.ui.vocab.VocabCheckScreen
 import io.github.chflick.allreads.ui.books.FindBooksViewModel
 import io.github.chflick.allreads.ui.books.FindBooksScreen
 import io.github.chflick.allreads.data.Repository
@@ -58,6 +60,7 @@ import io.github.chflick.allreads.ui.reader.ReaderScreen
 import io.github.chflick.allreads.ui.reader.ReaderViewModel
 import io.github.chflick.allreads.ui.settings.ReadingSettings
 import io.github.chflick.allreads.ui.settings.SettingsScreen
+import io.github.chflick.allreads.ui.settings.SettingsPage
 import io.github.chflick.allreads.ui.theme.AllreadsTheme
 import io.github.chflick.allreads.ui.theme.ReaderPageTheme
 import io.github.chflick.allreads.ui.words.WordsScreen
@@ -113,6 +116,15 @@ private fun AllreadsNavigation(services: Services) {
     // Counts book opens, so each open gets a fresh reader at the saved position.
     var opens by rememberSaveable { mutableIntStateOf(0) }
     var tab by rememberSaveable { mutableStateOf(Tab.Library) }
+    // The vocabulary check's language while it is open; it covers everything.
+    var vocabCheck by rememberSaveable { mutableStateOf<String?>(null) }
+    var vocabChecks by rememberSaveable { mutableIntStateOf(0) }
+    // Changes when a check closes, so the library and Settings read their counts again.
+    var vocabClosed by rememberSaveable { mutableIntStateOf(0) }
+    val startVocabCheck: (String) -> Unit = { language ->
+        vocabChecks += 1
+        vocabCheck = language
+    }
 
     // Something shared to the app opens the library, which imports it.
     val shared by services.sharedImport.collectAsStateWithLifecycle()
@@ -143,12 +155,33 @@ private fun AllreadsNavigation(services: Services) {
             }
         } else {
             saved.SaveableStateProvider("tabs") {
-                AllreadsTabs(services, tab, onTab = { tab = it }, shared = shared, onOpenBook = {
-                    opens += 1
-                    openBookId = it
-                })
+                AllreadsTabs(
+                    services,
+                    tab,
+                    onTab = { tab = it },
+                    shared = shared,
+                    onOpenBook = {
+                        opens += 1
+                        openBookId = it
+                    },
+                    onVocabCheck = startVocabCheck,
+                    vocabClosed = vocabClosed,
+                )
             }
         }
+    }
+    AnimatedVisibility(
+        visible = vocabCheck != null,
+        enter = slideInVertically(tween(300)) { it / 8 } + fadeIn(tween(200)),
+        exit = slideOutVertically(tween(250)) { it / 8 } + fadeOut(tween(200)),
+    ) {
+        // One view model for every check; open() starts a fresh one per opening.
+        val check = viewModel(key = "vocab-check") { VocabCheckViewModel(services.repository, services.settings, services.dictionaries) }
+        vocabCheck?.let { language -> remember(language, vocabChecks) { check.open(language, vocabChecks) } }
+        VocabCheckScreen(check, onClose = {
+            vocabCheck = null
+            vocabClosed += 1
+        })
     }
 }
 
@@ -160,9 +193,13 @@ private fun AllreadsTabs(
     onTab: (Tab) -> Unit,
     shared: SharedImport?,
     onOpenBook: (Long) -> Unit,
+    onVocabCheck: (String) -> Unit,
+    vocabClosed: Int,
 ) {
     // Back from Words or Settings goes to the Library first; back there leaves the app.
     BackHandler(enabled = tab != Tab.Library) { onTab(Tab.Library) }
+    // A settings page the library asked for, opened once the Settings tab shows.
+    var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }
 
     Scaffold(
         bottomBar = {
@@ -189,9 +226,10 @@ private fun AllreadsTabs(
                 savedTabs.SaveableStateProvider(shown.name) {
                     when (shown) {
                         Tab.Library -> {
-                            val library = viewModel { LibraryViewModel(services.repository, services.settings) }
-                            // Reading changes progress, so refresh whenever the library is shown.
-                            LaunchedEffect(Unit) { library.refresh() }
+                            val library = viewModel { LibraryViewModel(services.repository, services.settings, dictionaries = services.dictionaries, hasDeeplKey = { services.apiKeys.hasDeeplKey.value }) }
+                            // Reading changes progress, so refresh whenever the library is shown,
+                            // and after a vocabulary check marked words known.
+                            LaunchedEffect(vocabClosed) { library.refresh() }
                             LaunchedEffect(shared) {
                                 shared?.let {
                                     services.sharedImport.value = null
@@ -204,7 +242,11 @@ private fun AllreadsTabs(
                             LibraryScreen(
                                 library,
                                 onOpen = { onOpenBook(it.id) },
-                                onOpenSettings = { onTab(Tab.Settings) },
+                                onOpenSettings = { page ->
+                                    settingsPage = page
+                                    onTab(Tab.Settings)
+                                },
+                                onVocabCheck = onVocabCheck,
                                 onFindBooks = {
                                     findOpens += 1
                                     finding = true
@@ -238,7 +280,13 @@ private fun AllreadsTabs(
                             }
                         }
                         Tab.Words -> WordsScreen(viewModel { WordsViewModel(services.repository, services::syncAnki, services.settings) }, services)
-                        Tab.Settings -> SettingsScreen(services)
+                        Tab.Settings -> SettingsScreen(
+                            services,
+                            onVocabCheck = onVocabCheck,
+                            refresh = vocabClosed,
+                            openPage = settingsPage,
+                            onOpened = { settingsPage = null },
+                        )
                     }
                 }
             }

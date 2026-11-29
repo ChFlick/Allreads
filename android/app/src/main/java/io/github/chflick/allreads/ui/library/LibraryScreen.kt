@@ -1,11 +1,17 @@
 package io.github.chflick.allreads.ui.library
 
 import io.github.chflick.allreads.ui.SortChip
+import io.github.chflick.allreads.ui.megabytes
+import io.github.chflick.allreads.ui.settings.SettingsPage
+import io.github.chflick.allreads.ui.settings.onMobileData
+import io.github.chflick.allreads.data.DownloadState
+import uniffi.allreads_ffi.AvailableDictionary
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.res.stringResource
 import io.github.chflick.allreads.R
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -39,6 +45,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +61,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -96,8 +104,9 @@ import kotlin.math.roundToInt
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpen: (BookSummary) -> Unit,
-    onOpenSettings: () -> Unit = {},
+    onOpenSettings: (SettingsPage?) -> Unit = {},
     onFindBooks: (() -> Unit)? = null,
+    onVocabCheck: (String) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val resolver = LocalContext.current.contentResolver
@@ -125,6 +134,10 @@ fun LibraryScreen(
         onImportText = viewModel::importText,
         onOpenSettings = onOpenSettings,
         onFindBooks = onFindBooks,
+        onVocabCheck = onVocabCheck,
+        onDismissVocabCheck = viewModel::dismissVocabCheck,
+        onDismissSetup = viewModel::dismissSetup,
+        onDownloadDictionary = viewModel::downloadDictionary,
     )
 
     state.pending?.let { pending ->
@@ -194,7 +207,7 @@ private enum class ImportKind { Article, Text }
 
 /** The empty library: three steps to get going, each opening its place. */
 @Composable
-private fun FirstSteps(onImport: () -> Unit, onPaste: () -> Unit, onSettings: () -> Unit, modifier: Modifier = Modifier) {
+private fun FirstSteps(onImport: () -> Unit, onPaste: () -> Unit, onSettings: (SettingsPage) -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier.padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -212,10 +225,10 @@ private fun FirstSteps(onImport: () -> Unit, onPaste: () -> Unit, onSettings: ()
             }
         }
         FirstStep(2, AppText.get(R.string.add_a_deepl_key), AppText.get(R.string.for_translations_of_words_and)) {
-            OutlinedButton(onClick = onSettings) { Text(stringResource(R.string.open_settings)) }
+            OutlinedButton(onClick = { onSettings(SettingsPage.Translation) }) { Text(stringResource(R.string.add_the_key)) }
         }
         FirstStep(3, AppText.get(R.string.choose_an_ankidroid_deck), AppText.get(R.string.optional_words_you_save_become)) {
-            OutlinedButton(onClick = onSettings) { Text(stringResource(R.string.open_settings)) }
+            OutlinedButton(onClick = { onSettings(SettingsPage.Anki) }) { Text(stringResource(R.string.choose_a_deck)) }
         }
     }
 }
@@ -432,9 +445,13 @@ fun LibraryContent(
     onView: (LibraryView) -> Unit = {},
     onImportArticle: (url: String) -> Unit = {},
     onImportText: (title: String?, text: String) -> Unit = { _, _ -> },
-    onOpenSettings: () -> Unit = {},
+    onOpenSettings: (SettingsPage?) -> Unit = {},
     /** Opens "Find a book"; null hides the menu item. */
     onFindBooks: (() -> Unit)? = null,
+    onVocabCheck: (String) -> Unit = {},
+    onDismissVocabCheck: () -> Unit = {},
+    onDismissSetup: () -> Unit = {},
+    onDownloadDictionary: () -> Unit = {},
 ) {
     val view = state.view
     // Most people read in one language; only books in another say theirs.
@@ -499,7 +516,7 @@ fun LibraryContent(
             FirstSteps(
                 onImport = onImport,
                 onPaste = { askFor = ImportKind.Text },
-                onSettings = onOpenSettings,
+                onSettings = { onOpenSettings(it) },
                 modifier = Modifier.fillMaxSize().padding(padding),
             )
             return@Scaffold
@@ -519,6 +536,16 @@ fun LibraryContent(
             // With nothing searched, filtered or re-sorted, the last book read
             // comes first and gets the big card.
             val current = shown.firstOrNull()?.takeIf { view.isDefault && it.lastReadAt != null }
+            state.vocabCheckOffer?.takeIf { view.isDefault }?.let { language ->
+                item(key = "vocab-check") {
+                    VocabCheckCard(language, onStart = { onVocabCheck(language) }, onDismiss = onDismissVocabCheck)
+                }
+            }
+            state.setup?.takeIf { view.isDefault }?.let { steps ->
+                item(key = "setup") {
+                    SetupCard(steps, onSettings = { onOpenSettings(it) }, onDownload = onDownloadDictionary, onDismiss = onDismissSetup)
+                }
+            }
             current?.let { book ->
                 item(key = "continue") {
                     ContinueCard(book, state.difficulty[book.id], onOpen = { onOpen(book) }, onLongPress = { onLongPress(book) })
@@ -573,3 +600,142 @@ private fun FilterRow(state: LibraryState, onView: (LibraryView) -> Unit) {
     }
 }
 
+/**
+ * "Getting started": the empty library's other steps, still there once a book
+ * is in, each ticked off when done, until all are done or the card is hidden.
+ */
+@Composable
+private fun SetupCard(steps: SetupSteps, onSettings: (SettingsPage) -> Unit, onDownload: () -> Unit, onDismiss: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.getting_started), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.hide)) }
+            }
+            SetupStep(steps.deeplKey, stringResource(R.string.add_a_deepl_key), stringResource(R.string.for_translations_of_words_and)) {
+                OutlinedButton(onClick = { onSettings(SettingsPage.Translation) }) { Text(stringResource(R.string.add_the_key)) }
+            }
+            steps.dictionaryLanguage?.let { language ->
+                SetupStep(
+                    steps.dictionary,
+                    stringResource(R.string.get_the_language_dictionary, languageName(language)),
+                    stringResource(R.string.setup_dictionary_text),
+                ) {
+                    val offer = steps.dictionaryOffer
+                    if (offer != null) {
+                        DictionaryDownload(offer, steps.dictionaryDownload, onDownload)
+                    } else if (steps.dictionaryLooking) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Text(
+                                stringResource(R.string.looking_for_an_offline_dictionary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            SetupStep(steps.ankiDeck, stringResource(R.string.choose_an_ankidroid_deck), stringResource(R.string.optional_words_you_save_become)) {
+                OutlinedButton(onClick = { onSettings(SettingsPage.Anki) }) { Text(stringResource(R.string.choose_a_deck)) }
+            }
+        }
+    }
+}
+
+/** The card's dictionary step: Download (asking first on mobile data), its progress, or a failure with Try again. */
+@Composable
+private fun DictionaryDownload(offer: AvailableDictionary, download: DownloadState?, onDownload: () -> Unit) {
+    val context = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+    val start = { if (onMobileData(context)) confirm = true else onDownload() }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(stringResource(R.string.download_on_mobile_data)) },
+            text = { Text(stringResource(R.string.the_dictionary_is_a_download, megabytes(offer.downloadBytes.toLong()))) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    onDownload()
+                }) { Text(stringResource(R.string.download)) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.not_now)) } },
+        )
+    }
+    when (download) {
+        is DownloadState.Running -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LinearProgressIndicator(
+                progress = { (download.bytes.toFloat() / download.total.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                stringResource(R.string.downloading_the_dictionary_of, megabytes(download.bytes), megabytes(download.total)),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        is DownloadState.Failed -> Column {
+            Text(download.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = start) { Text(stringResource(R.string.try_the_download_again)) }
+        }
+        null -> OutlinedButton(onClick = start) {
+            Text(stringResource(R.string.download_size, megabytes(offer.downloadBytes.toLong())))
+        }
+    }
+}
+
+@Composable
+private fun SetupStep(done: Boolean, title: String, text: String, action: @Composable () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val doneLabel = stringResource(R.string.done)
+        Box(
+            Modifier.size(24.dp)
+                .then(
+                    if (done) {
+                        Modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
+                    } else {
+                        Modifier.border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    },
+                )
+                .semantics { if (done) contentDescription = doneLabel },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (done) Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            )
+            if (!done) {
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                action()
+            }
+        }
+    }
+}
+
+/** "Already know some French?": offers the vocabulary check to a new reader. */
+@Composable
+private fun VocabCheckCard(language: String, onStart: () -> Unit, onDismiss: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(R.string.vocab_card_title, languageName(language)),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(stringResource(R.string.vocab_card_text), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onStart) { Text(stringResource(R.string.check_your_vocabulary)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) }
+            }
+        }
+    }
+}
