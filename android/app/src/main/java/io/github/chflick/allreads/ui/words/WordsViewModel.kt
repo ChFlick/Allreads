@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.allreads_ffi.SavedTerm
+import uniffi.allreads_ffi.FormCheck
 import uniffi.allreads_ffi.ImportSourceCount
 import io.github.chflick.allreads.ui.theme.longLabel
 import uniffi.allreads_ffi.WordProgress
@@ -49,6 +50,10 @@ data class WordsState(
     val progress: WordProgress = WordProgress(emptyList(), 0u),
     /** The last swipe, offered for undo. */
     val undo: WordUndo? = null,
+    /** Saved words whose dictionary form differs from the dictionary's, by term key. */
+    val formChecks: Map<String, FormCheck> = emptyMap(),
+    /** Only the words in [formChecks] ("Check forms"). */
+    val checkingForms: Boolean = false,
     /** Import sources offered by "Remove imported words…", while its dialog is open. */
     val importSources: List<ImportSourceCount>? = null,
 ) {
@@ -96,7 +101,7 @@ data class WordsState(
     val mineCount: Int get() = listed.size - importedCount
 
     /** True when something narrows the list beyond the language. */
-    val narrowed: Boolean get() = query.isNotBlank() || filter != WordFilter.All || waitingOnly || source != WordSource.All
+    val narrowed: Boolean get() = query.isNotBlank() || filter != WordFilter.All || waitingOnly || source != WordSource.All || checkingForms
 
     /** The terms matching the filters and search (by key or translation), in the chosen order. */
     val visible: List<SavedTerm> by lazy {
@@ -112,6 +117,7 @@ data class WordsState(
             statusMatches &&
                 (!waitingOnly || term.waitingForAnki) &&
                 source.matches(term) &&
+                (!checkingForms || term.termKey in formChecks) &&
                 (q.isEmpty() || term.termKey.contains(q) || term.translation.lowercase().contains(q))
         }
         sortWords(shown, sort)
@@ -192,12 +198,31 @@ class WordsViewModel(
             runCatching { repository.wordProgress(language) }.onSuccess { progress ->
                 _state.update { it.copy(progress = progress) }
             }
+            // Wrong dictionary forms to offer fixes for; none without a dictionary.
+            runCatching { repository.dictionaryFormChecks(language) }.onSuccess { checks ->
+                _state.update { state ->
+                    val byKey = checks.associateBy { it.termKey }
+                    state.copy(formChecks = byKey, checkingForms = state.checkingForms && byKey.isNotEmpty())
+                }
+            }
         }
     }
 
     fun chooseLanguage(code: String) {
         _state.update { it.copy(language = code, terms = emptyList()) }
         refresh()
+    }
+
+    fun toggleCheckingForms() = _state.update { it.copy(checkingForms = !it.checkingForms) }
+
+    /** Takes the dictionary's form for a word in "Check forms" (or clears it when the word is its own). */
+    fun useDictionaryForm(check: FormCheck) {
+        val language = _state.value.language ?: return
+        viewModelScope.launch {
+            runCatching { repository.setDictionaryForm(language, check.termKey, check.suggested) }
+                .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
+            refresh()
+        }
     }
 
     /** Opens "Remove imported words…" with the language's import sources. */
