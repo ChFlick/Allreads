@@ -75,6 +75,17 @@ class Catalogs(
         _list.update { it.copy(available = available.getOrNull() ?: it.available) }
     }
 
+    /**
+     * Installed book lists with a newer published build, e.g. to update them
+     * when "Find a book" opens. Read [refresh] first.
+     */
+    fun outdated(): List<AvailableCatalog> {
+        val list = _list.value
+        return list.installed.mapNotNull { installed ->
+            list.available?.firstOrNull { it.languageCode == installed.languageCode && it.built > installed.built }
+        }
+    }
+
     /** Starts downloading; does nothing if this language's catalog is already downloading. */
     fun download(catalog: AvailableCatalog) {
         val language = catalog.languageCode

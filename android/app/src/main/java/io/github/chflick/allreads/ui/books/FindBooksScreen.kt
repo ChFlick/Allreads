@@ -92,7 +92,16 @@ fun FindBooksScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val list by catalogs.list.collectAsStateWithLifecycle()
     val downloads by catalogs.downloads.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { catalogs.refresh() }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        catalogs.refresh()
+        // A newer build of an installed list replaces it in the background (the
+        // books reload once it is in). On mobile data only small ones; a large
+        // one waits for Wi-Fi.
+        catalogs.outdated()
+            .filter { !onMobileData(context) || it.downloadBytes.toLong() < AUTO_UPDATE_ON_MOBILE_BYTES }
+            .forEach(catalogs::download)
+    }
     // A book list just downloaded (or removed) changes what can be shown.
     LaunchedEffect(list.installed) { viewModel.reload() }
     val snackbar = remember { SnackbarHostState() }
@@ -102,7 +111,6 @@ fun FindBooksScreen(
             viewModel.messageShown()
         }
     }
-    val context = LocalContext.current
     var confirmDownload by remember { mutableStateOf<AvailableCatalog?>(null) }
     val installed = list.installed.map { it.languageCode }.toSet()
     val offers = list.available.orEmpty().filter { it.languageCode !in installed }
@@ -346,6 +354,9 @@ private fun GetButton(getting: Boolean, importedId: Long?, onGet: () -> Unit, on
         else -> FilledTonalButton(onClick = onGet, modifier = modifier) { Text(stringResource(R.string.get_book)) }
     }
 }
+
+/** Book lists up to this size update by themselves on mobile data too. */
+private const val AUTO_UPDATE_ON_MOBILE_BYTES = 5_000_000L
 
 /** "Alphonse Daudet · 1869 · 38k words". */
 private fun metaLine(book: CatalogBook): String = listOfNotNull(

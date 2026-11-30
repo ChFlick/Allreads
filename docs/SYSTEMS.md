@@ -190,6 +190,7 @@ Every word of every book is kept exactly. 20 French novels take 1.4 MB (720 KB c
 French: 8,225 books, 1.4 MB (530 KB to download).
 
 **In the app:**
+- **Updates:** opening Find a book reads the published list; an installed book list with a newer build is downloaded in the background (on mobile data only up to 5 MB) and the books reload.
 - Books without counts say "Words not counted yet", match no fit or length filter, and come after the counted ones (newest first). Get imports one, and the library counts it.
 - Listed in `dictionaries.json` under `catalogs` and installed like a dictionary: checksum, unpack, check the language, atomic rename.
 - **Search:** title, author and subjects, ignoring case and accents.
