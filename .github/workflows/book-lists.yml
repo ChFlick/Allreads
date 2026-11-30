@@ -79,7 +79,8 @@ jobs:
             curl -fsSL --retry 2 -m 300 -A "AllreadsCatalogBuilder/0.1 (https://github.com/${GITHUB_REPOSITORY})" \
               -o "epubs/$id.epub" "$url" || { echo "failed: $id" >&2; rm -f "epubs/$id.epub"; }
             fetched=$((fetched + 1))
-            [ $((fetched % 500)) -ne 0 ] || count
+            # Count into the cache every 100 books: an aborted run loses little.
+            [ $((fetched % 100)) -ne 0 ] || count
             sleep 1
           done < missing.txt
           count

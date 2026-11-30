@@ -184,7 +184,7 @@ Counts are kept per dictionary form ("lisait" under "lire"), for the 20,000 most
 **Build** (`book-lists.yml`, run by hand; input: hours to spend downloading, 5 by default):
 1. Restore the counts cache (each book's counts from earlier runs, per count stamp, in the Actions cache: no book is downloaded twice).
 2. Download the published French dictionary and French Wikisource's OPDS feed; `dictgen --bin wikisource` turns the feed into the book list (title, author, year, EPUB link, an id made from the page name; parts of larger works left out).
-3. `catalog --missing` lists the books without counts, newest first. They are downloaded one at a time with a pause, until the time is up, and counted into the cache every 500 books; the EPUBs are then deleted (only counts are kept).
+3. `catalog --missing` lists the books without counts, newest first. They are downloaded one at a time with a pause, until the time is up, and counted into the cache every 100 books; the EPUBs are then deleted (only counts are kept).
 4. `catalog --counts-cache` builds the list: counted books with their counts, the rest without. Counted texts under 2,000 running words are left out.
 5. Save the cache, upload `fr-books.sqlite.gz` and update `catalogs` in `dictionaries.json`.
 
