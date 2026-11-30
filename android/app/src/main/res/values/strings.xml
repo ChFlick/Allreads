@@ -394,7 +394,7 @@
     <string name="word_forms_follow_description">With \"lire\" saved, \"lisait\", \"lu\" and its other forms take its level while you read. A form you give a level yourself keeps it. Needs the offline dictionary.</string>
     <string name="forms_follow_on_import">Word forms follow these words</string>
     <string name="forms_follow_on_import_text">\"lire\" also colours \"lisait\", \"lu\"… while you read.</string>
-    <string name="follows_hint">Its level comes from \"%1$s\". Change that word, or switch off \"Word forms follow their word\" in Settings → Text &amp; page.</string>
+    <string name="follows_hint">Its level comes from \"%1$s\". Change that word, or switch off \"Word forms follow their word\" in Settings → Learning.</string>
     <string name="level_through">%1$s through \"%2$s\"</string>
     <string name="replace_saved_words">Replace levels and meanings of words you already have</string>
     <string name="replace_saved_words_text">For redoing an import: saved words take this import\'s level and meaning, even a lower level.</string>
@@ -420,6 +420,12 @@
     <string name="dictionary_says_its_own_word">Dictionary: a word of its own</string>
     <string name="use_it">Use it</string>
     <string name="clear_it">Clear it</string>
+    <string name="update_available">Update available: built %1$s, %2$s to download</string>
+    <string name="update">Update</string>
+    <string name="update_available_short">Update available</string>
+    <string name="learning_settings">Learning</string>
+    <string name="forms_follow_on">Word forms follow their word</string>
+    <string name="forms_follow_off">Word forms count on their own</string>
     <string name="getting_started">Getting started</string>
     <string name="get_the_language_dictionary">Get the %1$s dictionary</string>
     <string name="setup_dictionary_text">Meanings without a connection, better counts of new words, and the vocabulary check.</string>

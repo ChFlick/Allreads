@@ -164,6 +164,13 @@ fun ReaderScreen(
             viewModel.undoLevelChange(change)
         }
     }
+    LaunchedEffect(state.forgotten) {
+        val text = state.forgotten ?: return@LaunchedEffect
+        viewModel.forgottenShown()
+        snackbar.offerUndo(AppText.get(R.string.word_forgotten, text), SnackbarDuration.Short) {
+            viewModel.undoForget(text)
+        }
+    }
     LaunchedEffect(state.noVoice) {
         if (!state.noVoice) return@LaunchedEffect
         viewModel.noVoiceShown()

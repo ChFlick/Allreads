@@ -86,6 +86,8 @@ data class ReaderState(
     val message: String? = null,
     /** A level just raised by a double tap, offered for undo in a snackbar. */
     val levelChange: LevelChange? = null,
+    /** A word just forgotten in the drawer, offered for undo. */
+    val forgotten: String? = null,
     /** Words just marked known, offered for undo in a snackbar. */
     val markedKnown: MarkedKnown? = null,
     /** Each word's status when the chapter was opened, for the chapter-end summary. */
@@ -430,10 +432,13 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                     )
                 }
             }
+            // Forgetting a saved word can be taken back, as in Words.
+            val forgot = status == WordStatus.New && result.getOrNull() == true
             _state.update { state ->
                 state.copy(
                     selected = if (close) null else state.selected,
                     message = result.exceptionOrNull()?.let(::describe),
+                    forgotten = if (forgot) selected.text else state.forgotten,
                 )
             }
             reloadStatuses()
@@ -485,6 +490,19 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     }
 
     fun levelChangeShown() = _state.update { it.copy(levelChange = null) }
+
+    fun forgottenShown() = _state.update { it.copy(forgotten = null) }
+
+    /** Brings back a word forgotten in the drawer, with its meaning, card and (for the check) its forms. */
+    fun undoForget(text: String) {
+        val language = _state.value.book?.languageCode ?: return
+        viewModelScope.launch {
+            runCatching { repository.undoForget(language, text) }
+                .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
+            reloadStatuses()
+            services.syncAnki()
+        }
+    }
 
     fun undoLevelChange(change: LevelChange) = changeLevel(change.copy(from = change.to, to = change.from), offerUndo = false)
 
