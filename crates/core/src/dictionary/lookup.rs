@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags};
 
 use super::{DictionaryError, FORMAT_VERSION};
 
@@ -11,6 +11,13 @@ pub struct Dictionary {
     conn: Connection,
     /// Files built before synonyms were added have no `synonym` table.
     has_synonyms: bool,
+    /// Whether the file has word frequencies (the `frequency` table), read
+    /// once at opening: counting a book asks for every word.
+    has_frequency_table: bool,
+    /// Each ranked dictionary form's rank, read on first use (about 40,000
+    /// entries): counting a book looks ranks up for every word, and the
+    /// table has no index on the word in files built before 2026-12.
+    ranks: std::cell::OnceCell<std::collections::HashMap<String, usize>>,
 }
 
 /// A headword: "lit" (noun), /li/, "bed; layer".
@@ -197,7 +204,19 @@ impl Dictionary {
                 |row| row.get::<_, i64>(0),
             )
             .map(|count| count > 0)?;
-        let dictionary = Dictionary { conn, has_synonyms };
+        let has_frequency_table = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'frequency'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)?;
+        let dictionary = Dictionary {
+            conn,
+            has_synonyms,
+            has_frequency_table,
+            ranks: std::cell::OnceCell::new(),
+        };
         let format = dictionary.meta("format")?;
         if format.as_deref() != Some(FORMAT_VERSION.to_string().as_str()) {
             return Err(DictionaryError::Invalid(format!(
@@ -314,15 +333,9 @@ impl Dictionary {
             return Ok(None);
         }
         let mut ranks = std::collections::HashMap::new();
-        if self.has_frequencies()? {
-            let mut statement = self
-                .conn
-                .prepare_cached("SELECT rank FROM frequency WHERE key = ?1")?;
-            for word in lemmas.iter().map(String::as_str).chain([key]) {
-                let rank: Option<i64> = statement.query_row([word], |row| row.get(0)).optional()?;
-                if let Some(rank) = rank.and_then(|r| usize::try_from(r).ok()) {
-                    ranks.insert(word.to_string(), rank);
-                }
+        for word in lemmas.iter().map(String::as_str).chain([key]) {
+            if let Some(rank) = self.rank_of(word)? {
+                ranks.insert(word.to_string(), rank);
             }
         }
         Ok(pick_dictionary_form(
@@ -344,21 +357,7 @@ impl Dictionary {
             return Ok(None);
         }
         let frequencies = self.has_frequencies()?;
-        // Files without word frequencies have no `frequency` table to ask.
-        let mut statement = if frequencies {
-            Some(
-                self.conn
-                    .prepare_cached("SELECT rank FROM frequency WHERE key = ?1")?,
-            )
-        } else {
-            None
-        };
-        let mut rank = |word: &str| -> Result<Option<i64>, DictionaryError> {
-            match statement.as_mut() {
-                Some(statement) => Ok(statement.query_row([word], |row| row.get(0)).optional()?),
-                None => Ok(None),
-            }
-        };
+        let rank = |word: &str| self.rank_of(word);
         let own = rank(key)?;
         let mut plausible = Vec::new();
         for lemma in &kinds.lemmas {
@@ -388,6 +387,24 @@ impl Dictionary {
             plausible,
             has_entries: !kinds.parts_of_speech.is_empty(),
         }))
+    }
+
+    /// A dictionary form's frequency rank (0 = most common), if it has one.
+    ///
+    /// # Errors
+    /// Returns `Sqlite` if the ranks cannot be read.
+    pub fn rank_of(&self, word: &str) -> Result<Option<usize>, DictionaryError> {
+        if self.ranks.get().is_none() {
+            let ranks = self
+                .ranked_words()?
+                .into_iter()
+                .enumerate()
+                .map(|(rank, key)| (key, rank))
+                .collect();
+            // Only this thread uses the dictionary: set it unless already set.
+            let _ = self.ranks.set(ranks);
+        }
+        Ok(self.ranks.get().and_then(|ranks| ranks.get(word).copied()))
     }
 
     /// The frequency source's name, if the file has word frequencies.
@@ -447,11 +464,7 @@ impl Dictionary {
     }
 
     fn has_frequencies(&self) -> Result<bool, DictionaryError> {
-        Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'frequency'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )? > 0)
+        Ok(self.has_frequency_table)
     }
 
     /// Entries and form links for a term key (as the reader's tokens carry).

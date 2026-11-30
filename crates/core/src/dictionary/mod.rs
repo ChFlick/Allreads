@@ -37,6 +37,7 @@ CREATE TABLE frequency (
     key         TEXT NOT NULL,
     per_million REAL NOT NULL
 );
+CREATE INDEX frequency_key ON frequency (key);
 -- The word forms counted under each ranked dictionary form, the dictionary
 -- form itself included (\"lire\": \"lire\", \"lisait\", \"lu\", ...).
 CREATE TABLE frequency_form (
