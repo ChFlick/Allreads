@@ -121,7 +121,9 @@ fn the_fit_counts_saved_words_and_their_dictionary_forms() {
     ]
     .into_iter()
     .collect();
-    let fits = catalog.fit(&statuses).unwrap();
+    let fits = catalog
+        .fit(&SavedLevels::following(statuses.clone()))
+        .unwrap();
     let novel = fits.iter().find(|f| f.book_id == 2).unwrap();
     assert_eq!(
         novel.difficulty,
@@ -152,11 +154,21 @@ fn the_most_frequent_new_words_come_by_dictionary_form() {
         .collect();
     // "dormait" (5) and "dormir" (2) count together as "dormir".
     assert_eq!(
-        catalog.top_new_words(2, &statuses, 5).unwrap(),
+        catalog
+            .top_new_words(2, &SavedLevels::following(statuses.clone()), 5)
+            .unwrap(),
         [("misère".to_string(), 8), ("dormir".to_string(), 7)]
     );
-    assert_eq!(catalog.top_new_words(2, &statuses, 1).unwrap().len(), 1);
-    assert!(catalog.top_new_words(99, &statuses, 5).is_err());
+    assert_eq!(
+        catalog
+            .top_new_words(2, &SavedLevels::following(statuses.clone()), 1)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(catalog
+        .top_new_words(99, &SavedLevels::following(statuses.clone()), 5)
+        .is_err());
 }
 
 #[test]
@@ -200,4 +212,30 @@ fn saved_statuses_are_read_by_term_key() {
     let statuses = db.term_statuses("fr").unwrap();
     assert_eq!(statuses.get("chat"), Some(&Status::Learning(2)));
     assert!(db.term_statuses("de").unwrap().is_empty());
+}
+
+#[test]
+fn forms_follow_their_word_only_as_in_the_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = sample_catalog(&dir);
+    let own: HashMap<String, Status> = [("dormir".to_string(), Status::WellKnown)]
+        .into_iter()
+        .collect();
+    let new_words = |levels: &SavedLevels| {
+        catalog
+            .fit(levels)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.book_id == 2)
+            .unwrap()
+            .difficulty
+            .new_words
+    };
+    let following = new_words(&SavedLevels::following(own.clone()));
+    // Forms not following: "dormait" (5 times) is new again.
+    let apart = new_words(&SavedLevels {
+        own,
+        followed: HashMap::new(),
+    });
+    assert_eq!(apart, following + 5);
 }

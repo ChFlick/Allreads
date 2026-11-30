@@ -199,17 +199,18 @@ class WordsViewModel(
                 _state.update { it.copy(progress = progress) }
             }
             // Wrong dictionary forms to offer fixes for; none without a dictionary.
-            runCatching { repository.dictionaryFormChecks(language) }.onSuccess { checks ->
-                _state.update { state ->
-                    val byKey = checks.associateBy { it.termKey }
-                    state.copy(formChecks = byKey, checkingForms = state.checkingForms && byKey.isNotEmpty())
-                }
+            val checks = runCatching { repository.dictionaryFormChecks(language) }.getOrDefault(emptyList())
+            _state.update { state ->
+                // A later language switch owns the state now.
+                if (state.language != language) return@update state
+                val byKey = checks.associateBy { it.termKey }
+                state.copy(formChecks = byKey, checkingForms = state.checkingForms && byKey.isNotEmpty())
             }
         }
     }
 
     fun chooseLanguage(code: String) {
-        _state.update { it.copy(language = code, terms = emptyList()) }
+        _state.update { it.copy(language = code, terms = emptyList(), formChecks = emptyMap(), checkingForms = false) }
         refresh()
     }
 
@@ -220,6 +221,7 @@ class WordsViewModel(
         val language = _state.value.language ?: return
         viewModelScope.launch {
             runCatching { repository.setDictionaryForm(language, check.termKey, check.suggested) }
+                .onSuccess { syncAnki() }
                 .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             refresh()
         }

@@ -1,8 +1,9 @@
 //! "Find a book": the calls for downloaded book catalogs.
 
+use std::collections::HashMap;
 use std::path::Path;
 
-use allreads_core::catalog::{self, Catalog};
+use allreads_core::catalog::{self, Catalog, SavedLevels};
 
 use crate::app::App;
 use crate::error::{poisoned, AllreadsError};
@@ -29,6 +30,23 @@ impl App {
     }
 }
 
+impl App {
+    /// The saved words as the reader colours them, for a catalog's fit: own
+    /// levels, and those dictionary forms pass on when forms follow their word.
+    fn saved_levels(&self, language_code: &str) -> Result<SavedLevels, AllreadsError> {
+        let db = self.db()?;
+        let followed = if db.forms_follow_word()? {
+            db.followed_statuses(language_code)?
+        } else {
+            HashMap::new()
+        };
+        Ok(SavedLevels {
+            own: db.term_statuses(language_code)?,
+            followed,
+        })
+    }
+}
+
 #[uniffi::export]
 impl App {
     /// Every book in the language's catalog with how well it fits the saved
@@ -39,11 +57,11 @@ impl App {
     /// Returns `Missing` if no catalog is installed for the language, and
     /// `CatalogInvalid` for a damaged one.
     pub fn catalog_books(&self, language_code: String) -> Result<Vec<CatalogBook>, AllreadsError> {
-        // Read the statuses first, so the database is not locked while the
+        // Read the levels first, so the database is not locked while the
         // catalog is.
-        let statuses = self.db()?.term_statuses(&language_code)?;
+        let levels = self.saved_levels(&language_code)?;
         self.with_catalog(&language_code, |catalog| {
-            let fits = catalog.fit(&statuses)?;
+            let fits = catalog.fit(&levels)?;
             Ok(catalog
                 .books()
                 .iter()
@@ -94,11 +112,11 @@ impl App {
         book_id: i64,
         limit: u32,
     ) -> Result<Vec<CatalogWord>, AllreadsError> {
-        let statuses = self.db()?.term_statuses(&language_code)?;
+        let levels = self.saved_levels(&language_code)?;
         self.with_catalog(&language_code, |catalog| {
             let limit = usize::try_from(limit).unwrap_or(usize::MAX);
             Ok(catalog
-                .top_new_words(book_id, &statuses, limit)?
+                .top_new_words(book_id, &levels, limit)?
                 .into_iter()
                 .map(|(word, count)| CatalogWord { word, count })
                 .collect())

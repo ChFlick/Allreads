@@ -8,6 +8,7 @@ use rusqlite::params;
 use super::term::Status;
 use super::vocab_check::VOCABULARY_CHECK_SOURCE;
 use super::{Database, DbError};
+use crate::dictionary::FormVerdict;
 
 /// A saved word whose stored dictionary form differs from the dictionary's.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,58 +42,83 @@ impl Database {
         self.set_setting(FORMS_FOLLOW_SETTING, if on { "1" } else { "0" })
     }
 
-    /// Saved words in `language_code` whose stored dictionary form differs
-    /// from the one `dictionary_form` gives for their term key (`None`: the
-    /// word is its own dictionary form). Only words with a stored form are
-    /// checked, phrases and the vocabulary check's marks left out. Most
-    /// recently saved first.
+    /// Saved words in `language_code` whose stored dictionary form the
+    /// dictionary does not back: not one of its plausible forms for the word
+    /// ("est" saved with Old French "estre": suggested "être"; "il" with
+    /// "ils": a word of its own, `suggested` `None`). `verdict` gives the
+    /// dictionary's view per term key; `None` (unknown to the dictionary, or
+    /// not looked up) leaves the word alone, as does a plausible stored form
+    /// ("suis" with "suivre", "lit" with "lire"). Only words with a stored
+    /// form are checked, phrases and the vocabulary check's marks left out.
+    /// Most recently saved first.
     ///
     /// # Errors
     /// Returns a database error if a statement fails.
     pub fn dictionary_form_checks(
         &self,
         language_code: &str,
-        dictionary_form: &dyn Fn(&str) -> Option<String>,
+        verdict: &dyn Fn(&str) -> Option<FormVerdict>,
     ) -> Result<Vec<FormCheck>, DbError> {
-        let mut statement = self.conn().prepare(
-            "SELECT text, display_text, lemma FROM term
-             WHERE language_code = ?1 AND lemma IS NOT NULL AND TRIM(lemma) <> ''
-               AND imported_from <> ?2 AND text NOT LIKE '% %'
-             ORDER BY id DESC",
-        )?;
-        let rows = statement
-            .query_map(params![language_code, VOCABULARY_CHECK_SOURCE], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
         let mut checks = Vec::new();
-        for (key, display_text, stored) in rows {
-            let stored_key = self.term_key(language_code, stored.trim())?;
-            let suggested = dictionary_form(&key);
-            let suggested_key = match &suggested {
-                Some(form) => self.term_key(language_code, form)?,
-                None => None,
+        for (key, display_text, stored) in self.terms_with_dictionary_form(language_code)? {
+            let Some(verdict) = verdict(&key) else {
+                continue;
             };
-            // The same word, or a form that names the word itself: nothing to fix.
-            if stored_key == suggested_key || stored_key.as_deref() == Some(key.as_str()) {
+            let normalise = |form: &str| self.term_key(language_code, form.trim());
+            let Some(stored_key) = normalise(&stored)? else {
+                continue;
+            };
+            if stored_key == key {
+                continue;
+            }
+            let mut backed = false;
+            for form in verdict.plausible.iter().chain(verdict.pick.as_ref()) {
+                if normalise(form)?.as_deref() == Some(stored_key.as_str()) {
+                    backed = true;
+                }
+            }
+            if backed {
+                continue;
+            }
+            // Clearing is offered only for a word with meanings of its own.
+            if verdict.pick.is_none() && !verdict.has_entries {
                 continue;
             }
             checks.push(FormCheck {
                 key,
                 display_text,
                 stored,
-                suggested,
+                suggested: verdict.pick,
             });
         }
         Ok(checks)
     }
 
-    /// Sets (or with `None` clears) a saved word's dictionary form. Returns
-    /// false if the word is not saved.
+    /// The saved words [`Database::dictionary_form_checks`] looks at: with a
+    /// stored dictionary form, no phrases, not marked by the vocabulary
+    /// check, most recently saved first, as (key, display text, form).
+    ///
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn terms_with_dictionary_form(
+        &self,
+        language_code: &str,
+    ) -> Result<Vec<(String, String, String)>, DbError> {
+        let mut statement = self.conn().prepare(
+            "SELECT text, display_text, lemma FROM term
+             WHERE language_code = ?1 AND lemma IS NOT NULL AND TRIM(lemma) <> ''
+               AND lemma <> text AND imported_from <> ?2 AND text NOT LIKE '% %'
+             ORDER BY id DESC",
+        )?;
+        let rows = statement.query_map(params![language_code, VOCABULARY_CHECK_SOURCE], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Sets (or with `None` clears) a saved word's dictionary form, and
+    /// queues its `AnkiDroid` card for the change. Returns false if the word
+    /// is not saved.
     ///
     /// # Errors
     /// Returns a database error if the statement fails.
@@ -103,11 +129,20 @@ impl Database {
         form: Option<&str>,
     ) -> Result<bool, DbError> {
         let form = form.map(str::trim).filter(|f| !f.is_empty());
-        let changed = self.conn().execute(
-            "UPDATE term SET lemma = ?3 WHERE language_code = ?1 AND text = ?2",
-            params![language_code, key, form],
+        let Some(term) = self.find_term(language_code, key)? else {
+            return Ok(false);
+        };
+        let transaction = self.conn().unchecked_transaction()?;
+        transaction.execute(
+            "UPDATE term SET lemma = ?2 WHERE id = ?1",
+            params![term.id, form],
         )?;
-        Ok(changed > 0)
+        // The card shows the dictionary form: send the change to AnkiDroid.
+        if self.wants_anki_card(term.id, term.status)? {
+            self.queue_for_anki(term.id)?;
+        }
+        transaction.commit()?;
+        Ok(true)
     }
 
     /// The level each dictionary form passes on to its forms, by the
@@ -184,6 +219,7 @@ mod tests {
     use crate::db::import::ImportedWord;
     use crate::db::term::Status;
     use crate::db::tests_support::{french_db, new_term};
+    use crate::dictionary::FormVerdict;
 
     #[test]
     fn saved_words_with_another_dictionary_form_than_the_dictionarys_are_listed() {
@@ -198,9 +234,24 @@ mod tests {
         save("lisait", "Lire");
         save("le", "le");
         db.save_term(&new_term("chat", Status::WellKnown)).unwrap();
+        save("lit", "lire");
+        save("suis", "suivre");
+        save("xyz", "abc");
+        let verdict = |pick: Option<&str>, plausible: &[&str], has_entries| {
+            Some(FormVerdict {
+                pick: pick.map(str::to_string),
+                plausible: plausible.iter().map(|p| (*p).to_string()).collect(),
+                has_entries,
+            })
+        };
         let dictionary = |key: &str| match key {
-            "est" => Some("être".to_string()),
-            "lisait" => Some("lire".to_string()),
+            "il" => verdict(None, &[], true),
+            "est" => verdict(Some("être"), &["être"], true),
+            "lisait" => verdict(Some("lire"), &["lire"], false),
+            // Plausible forms other than the pick are left alone.
+            "lit" => verdict(None, &["lire"], true),
+            "suis" => verdict(Some("être"), &["être", "suivre"], false),
+            // "xyz" is not in the dictionary: None.
             _ => None,
         };
         let checks = db.dictionary_form_checks("fr", &dictionary).unwrap();

@@ -52,6 +52,9 @@ pub struct Database {
     /// Compiled word and sentence rules per language code, so keying a word
     /// does not compile regexes every time. Cleared when a language changes.
     rules: RefCell<HashMap<String, Arc<LanguageRules>>>,
+    /// The connection's change count when the temporary `followed_status`
+    /// table was last filled; while it is unchanged, the table is current.
+    pub(crate) followed_built_at: std::cell::Cell<Option<u64>>,
 }
 
 impl Database {
@@ -75,6 +78,7 @@ impl Database {
         Ok(Self {
             conn,
             rules: RefCell::new(HashMap::new()),
+            followed_built_at: std::cell::Cell::new(None),
         })
     }
 
