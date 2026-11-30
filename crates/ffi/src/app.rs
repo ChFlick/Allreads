@@ -2399,7 +2399,10 @@ mod tests {
         app.install_dictionary(gz, sum, "fr-en".into()).unwrap();
         app.mark_rest_known(id, 0, 1).unwrap();
         // "lisait" has no entry of its own: the meaning of its dictionary form "lire".
-        let lisait = app.find_term("fr".into(), "lisait".into()).unwrap().unwrap();
+        let lisait = app
+            .find_term("fr".into(), "lisait".into())
+            .unwrap()
+            .unwrap();
         assert!(!lisait.translation.is_empty());
     }
 
