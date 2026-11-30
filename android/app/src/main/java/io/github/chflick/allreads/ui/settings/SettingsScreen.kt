@@ -90,6 +90,7 @@ enum class SettingsPage(@StringRes val title: Int) {
     Translation(R.string.translation),
     Anki(R.string.ankidroid),
     Dictionaries(R.string.dictionaries),
+    Learning(R.string.learning_settings),
     Text(R.string.text_and_page),
     ReadAloud(R.string.read_aloud),
     Appearance(R.string.appearance),
@@ -159,6 +160,7 @@ private fun SettingsPageScreen(
                 SettingsPage.Translation -> TranslationSettings(services)
                 SettingsPage.Anki -> AnkiSection(services)
                 SettingsPage.Dictionaries -> DictionarySettings(services, onVocabCheck, refresh)
+                SettingsPage.Learning -> LearningSettings(services)
                 SettingsPage.Text -> ReadingSettings(services)
                 SettingsPage.ReadAloud -> SpeechSection(services)
                 SettingsPage.Appearance -> AppearanceSettings(services)
@@ -193,10 +195,21 @@ private fun SettingsOverview(services: Services, onOpen: (SettingsPage) -> Unit)
                     AnkiAccess.Connected -> if (waiting > 0) AppText.plural(R.plurals.connected_words_waiting, waiting, waiting) else AppText.get(R.string.connected)
                 },
                 problem = ankiAccess == AnkiAccess.NeedsPermission || waiting > 0)
+            // A newer build of an installed dictionary is published.
+            val updates = dictionaries.installed.any { installed ->
+                dictionaries.available.orEmpty().any { it.pair == installed.pair && it.built > installed.built }
+            }
             OverviewRow("D", AppText.get(R.string.dictionaries), onClick = { onOpen(SettingsPage.Dictionaries) },
-                summary = dictionaries.installed.takeIf { it.isNotEmpty() }
-                    ?.joinToString { AppText.get(R.string.english, languageName(it.pair.substringBefore('-'))) }
-                    ?.let { "$it installed" } ?: AppText.get(R.string.none_installed))
+                summary = if (updates) {
+                    AppText.get(R.string.update_available_short)
+                } else {
+                    dictionaries.installed.takeIf { it.isNotEmpty() }
+                        ?.joinToString { AppText.get(R.string.english, languageName(it.pair.substringBefore('-'))) }
+                        ?.let { "$it installed" } ?: AppText.get(R.string.none_installed)
+                },
+                problem = updates)
+            OverviewRow("L", AppText.get(R.string.learning_settings), onClick = { onOpen(SettingsPage.Learning) },
+                summary = if (settings.formsFollowWord) AppText.get(R.string.forms_follow_on) else AppText.get(R.string.forms_follow_off))
             GroupLabel(AppText.get(R.string.reading))
             OverviewRow(AppText.get(R.string.aa), AppText.get(R.string.text_and_page), onClick = { onOpen(SettingsPage.Text) },
                 summary = "${settings.readingFont.label} · ${(settings.fontScale * 100).toInt()} % · ${settings.readerPage.label}",
@@ -348,13 +361,20 @@ fun ReadingSettings(services: Services) {
             checked = settings.doubleTapRaises,
             onCheckedChange = { on -> services.settings.update { it.copy(doubleTapRaises = on) } },
         )
-        SwitchSetting(
-            title = AppText.get(R.string.word_forms_follow_their_word),
-            description = AppText.get(R.string.word_forms_follow_description),
-            checked = settings.formsFollowWord,
-            onCheckedChange = { on -> services.settings.update { it.copy(formsFollowWord = on) } },
-        )
+
     }
+}
+
+/** How saved words count while reading: word forms following their word. */
+@Composable
+private fun LearningSettings(services: Services) {
+    val settings by services.settings.settings.collectAsStateWithLifecycle()
+    SwitchSetting(
+        title = AppText.get(R.string.word_forms_follow_their_word),
+        description = AppText.get(R.string.word_forms_follow_description),
+        checked = settings.formsFollowWord,
+        onCheckedChange = { on -> services.settings.update { it.copy(formsFollowWord = on) } },
+    )
 }
 
 @Composable

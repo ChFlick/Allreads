@@ -114,6 +114,10 @@ private fun DictionaryRow(
         availableText = available?.let {
             AppText.get(R.string.download_on_the_phone, megabytes(it.downloadBytes.toLong()), megabytes(it.installedBytes.toLong()))
         },
+        // A newer build published than the one installed (dates as yyyy-mm-dd compare as text).
+        updateText = available?.takeIf { installed != null && it.built > installed.built }?.let {
+            stringResource(R.string.update_available, it.built, megabytes(it.downloadBytes.toLong()))
+        },
         downloadBytes = available?.downloadBytes?.toLong() ?: 0,
         onDownload = { available?.let(dictionaries::download) },
         onCancel = { dictionaries.cancel(pair) },
@@ -170,6 +174,7 @@ private fun DownloadRow(
     installedText: String?,
     availableText: String?,
     downloadBytes: Long,
+    updateText: String? = null,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onRemove: () -> Unit,
@@ -197,7 +202,21 @@ private fun DownloadRow(
             }
             installedText != null -> {
                 Text(installedText, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = onRemove) { Text(stringResource(R.string.remove)) }
+                if (updateText != null) {
+                    Text(updateText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    if (download is DownloadState.Failed) {
+                        Text(download.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The download replaces the installed file only once it is checked and complete.
+                    if (updateText != null) {
+                        Button(onClick = { if (onMobileData(context)) confirmMobileData = true else onDownload() }) {
+                            Text(stringResource(R.string.update))
+                        }
+                    }
+                    OutlinedButton(onClick = onRemove) { Text(stringResource(R.string.remove)) }
+                }
             }
             availableText != null -> {
                 Text(availableText, style = MaterialTheme.typography.bodySmall)

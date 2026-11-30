@@ -75,6 +75,8 @@ API keys are not in there: they live in the Android Keystore and are passed into
 
 **The list in the app** (`Dictionaries`; all downloads go through `HttpFetcher`, which uses OkHttp so that IPv4 and IPv6 are tried at once): fetched as the app starts, when Settings opens, when a tapped word has no dictionary, and for the library's cards. One fetch runs at a time and callers waiting for it share its result; a failed fetch is tried again after 1 and 3 seconds, and only then shows an error (with Try again in Settings). The last fetched list is saved (`dictionaries.json` in the app's cache) and shown at once on the next start while the fresh one loads, as the first request on a phone can take a long time. A download offered from the saved list fetches the fresh list first, so a rebuilt dictionary's new checksum is used.
 
+**Updates:** when the published build of an installed dictionary is newer, Settings → Dictionaries shows "Update available" with an Update button (and the overview says so). The new file replaces the old one only once it is downloaded and checked.
+
 **Install** (core `dictionary::install`): check the download's SHA-256 against the manifest, unpack it, open it and check its pair, then move it into place with an atomic rename. A file that fails any step is deleted, so a broken dictionary is never opened.
 
 **Used for:**
@@ -151,7 +153,7 @@ With "lire" saved, "lisait", "lu" and its other forms take its level in the read
 - **Book difficulty** uses the same levels: the library's "% new" matches what the reader colours.
 - **Fixing saved forms:** Words → "Check forms" lists saved words whose stored dictionary form the dictionary disagrees with, with one tap to take the dictionary's; the drawer offers the dictionary's candidates as chips.
 - **The vocabulary check still saves every form:** its forms come from the frequency source (Lexique), which links more forms than the dictionary's cautious pick, and they work with the switch off and before a book is counted.
-- **Switches:** Settings → Text & page, "Word forms follow their word" (on by default; kept in the app's settings and passed to the core). Each import has its own checkbox, stored per word (`term.forms_follow`): words imported with it off pass nothing on.
+- **Switches:** Settings → Learning, "Word forms follow their word" (on by default; kept in the app's settings and passed to the core). Each import has its own checkbox, stored per word (`term.forms_follow`): words imported with it off pass nothing on.
 - **Nothing else changes:** no rows are added, the word list stays as it is, and AnkiDroid gets no cards for forms. A level picked in the drawer saves the form as its own word.
 - **Limit:** a form the dictionary files under one word can belong to another too ("été": "summer", or a form of "être").
 
