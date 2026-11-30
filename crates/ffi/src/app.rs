@@ -1072,6 +1072,43 @@ impl App {
             .filter_map(|token| Some((token.key.clone()?, token.text.clone())))
             .collect();
         let term_ids = self.db()?.mark_known(&row.language_code, &words)?;
+        // Meanings from the offline dictionary, so the words are not bare in
+        // Words (DeepL would cost quota for every word). Read the keys first,
+        // so the database and the dictionary are never locked together.
+        let keys: Vec<(i64, String)> = {
+            let db = self.db()?;
+            term_ids
+                .iter()
+                .filter_map(|id| db.term(*id).ok().flatten().map(|t| (*id, t.text)))
+                .collect()
+        };
+        let meanings = self
+            .with_dictionary(&row.language_code, |dictionary| {
+                let mut meanings = Vec::new();
+                for (id, key) in &keys {
+                    let lookup = dictionary.lookup(key)?;
+                    // The word's own first meaning, else its dictionary form's ("lisait": "lire").
+                    let own = lookup
+                        .entries
+                        .iter()
+                        .find_map(|e| e.senses.first().cloned());
+                    let meaning = match (own, &lookup.dictionary_form) {
+                        (Some(meaning), _) => Some(meaning),
+                        (None, Some(form)) => dictionary
+                            .lookup(form)?
+                            .entries
+                            .iter()
+                            .find_map(|e| e.senses.first().cloned()),
+                        (None, None) => None,
+                    };
+                    if let Some(meaning) = meaning {
+                        meanings.push((*id, meaning));
+                    }
+                }
+                Ok(meanings)
+            })?
+            .unwrap_or_default();
+        self.db()?.fill_empty_translations(&meanings)?;
         Ok(MarkedKnown { term_ids })
     }
 
@@ -2348,6 +2385,22 @@ mod tests {
         ));
         let picked = app.new_book_path(Some("Notes.txt".into()), "txt".into());
         assert!(picked.ends_with("books/Notes.txt"));
+    }
+
+    #[test]
+    fn marked_known_words_get_the_dictionarys_meaning() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let id = app
+            .import_book(copy_in(&dir, "tiny.epub"), "fr".into())
+            .unwrap()
+            .id;
+        let (gz, sum) = tiny_dictionary_download(dir.path());
+        app.install_dictionary(gz, sum, "fr-en".into()).unwrap();
+        app.mark_rest_known(id, 0, 1).unwrap();
+        // "lisait" has no entry of its own: the meaning of its dictionary form "lire".
+        let lisait = app.find_term("fr".into(), "lisait".into()).unwrap().unwrap();
+        assert!(!lisait.translation.is_empty());
     }
 
     #[test]

@@ -217,6 +217,11 @@ pub struct SavedTerm {
     pub imported_from: String,
     /// Still waiting to be sent to `AnkiDroid` (filled by `list_terms` only).
     pub waiting_for_anki: bool,
+    /// The sentence it was saved from, and the book; empty without one.
+    #[uniffi(default = "")]
+    pub sentence: String,
+    #[uniffi(default = "")]
+    pub source_book: String,
 }
 
 impl From<Term> for SavedTerm {
@@ -232,6 +237,8 @@ impl From<Term> for SavedTerm {
             lemma: term.lemma,
             imported_from: term.imported_from,
             waiting_for_anki: false,
+            sentence: term.context.sentence,
+            source_book: term.context.source_book,
         }
     }
 }

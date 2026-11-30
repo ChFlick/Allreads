@@ -356,16 +356,19 @@ fun WordSheetContent(
         OfflineDictionary(word, dictionaryDownload, onShowLemma, onDownloadDictionary, revealed)
 
         // --- Pull the drawer up for more context ---
-        Text(stringResource(R.string.in_this_sentence), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
-        val dark = LocalDarkTheme.current
-        val mark = (draft.status.takeIf { draft.lastSaved != null } ?: WordStatus.New).highlight(dark)
-            ?: MaterialTheme.colorScheme.surfaceContainerHighest
-        Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
-            Text(
-                sentenceWithWord(word.sentence, word.text, mark),
-                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 24.sp),
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-            )
+        // A word saved without a sentence (an import) has none to show.
+        if (word.sentence.isNotBlank()) {
+            Text(stringResource(R.string.in_this_sentence), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+            val dark = LocalDarkTheme.current
+            val mark = (draft.status.takeIf { draft.lastSaved != null } ?: WordStatus.New).highlight(dark)
+                ?: MaterialTheme.colorScheme.surfaceContainerHighest
+            Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
+                Text(
+                    sentenceWithWord(word.sentence, word.text, mark),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 24.sp),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                )
+            }
         }
         Column {
             EditableRow(AppText.get(R.string.notes), draft.notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false) {
