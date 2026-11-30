@@ -369,8 +369,9 @@ impl Database {
     }
 
     /// Undoes [`Database::mark_known`]: deletes the terms it added, except any
-    /// that were changed since (another status, a translation or notes, or an
-    /// `AnkiDroid` card): those were saved on purpose. Returns how many were deleted.
+    /// that were changed since (another status, notes, or an `AnkiDroid`
+    /// card): those were saved on purpose. The meaning does not count, as
+    /// marking fills it from the offline dictionary. Returns how many were deleted.
     ///
     /// # Errors
     /// Returns a database error if a statement fails.
@@ -380,7 +381,7 @@ impl Database {
         {
             let mut delete = transaction.prepare(
                 "DELETE FROM term
-                 WHERE id = ?1 AND status = ?2 AND translation = '' AND notes = ''
+                 WHERE id = ?1 AND status = ?2 AND notes = ''
                    AND id NOT IN (SELECT term_id FROM anki_link)",
             )?;
             for id in term_ids {
@@ -390,6 +391,29 @@ impl Database {
         self.record_word_counts(None)?;
         transaction.commit()?;
         Ok(deleted)
+    }
+
+    /// Gives words without a meaning one, e.g. the offline dictionary's for
+    /// words marked known in bulk: (term id, meaning) pairs. A meaning
+    /// already there is never replaced. Returns how many were filled.
+    ///
+    /// # Errors
+    /// Returns a database error if a statement fails (then nothing is filled).
+    pub fn fill_empty_translations(&self, meanings: &[(i64, String)]) -> Result<usize, DbError> {
+        let transaction = self.conn().unchecked_transaction()?;
+        let mut filled = 0;
+        {
+            let mut update = transaction
+                .prepare("UPDATE term SET translation = ?2 WHERE id = ?1 AND translation = ''")?;
+            for (id, meaning) in meanings {
+                let meaning = meaning.trim();
+                if !meaning.is_empty() {
+                    filled += update.execute(params![id, meaning])?;
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(filled)
     }
 
     /// Deletes a term. Its `AnkiDroid` link and queue entry go with it. A card
@@ -934,14 +958,22 @@ mod tests {
     }
 
     #[test]
-    fn undoing_mark_known_keeps_a_known_word_given_a_translation_since() {
+    fn undoing_mark_known_keeps_a_known_word_given_notes_since_but_not_a_filled_meaning() {
         let db = french_db();
-        let added = db.mark_known("fr", &pairs(&["chien"])).unwrap();
+        let added = db.mark_known("fr", &pairs(&["chien", "chat"])).unwrap();
+        // The dictionary's meaning, filled when marking: still undone.
+        let ids: Vec<(i64, String)> = added
+            .iter()
+            .map(|id| (*id, "an animal".to_string()))
+            .collect();
+        assert_eq!(db.fill_empty_translations(&ids).unwrap(), 2);
+        // Notes are the reader's own: kept.
         let mut edited = new_term("chien", Status::WellKnown);
-        edited.translation = "dog".into();
+        edited.notes = "my dog".into();
         db.save_term(&edited).unwrap();
-        assert_eq!(db.undo_mark_known(&added).unwrap(), 0);
+        assert_eq!(db.undo_mark_known(&added).unwrap(), 1);
         assert!(db.find_term("fr", "chien").unwrap().is_some());
+        assert!(db.find_term("fr", "chat").unwrap().is_none());
     }
 
     #[test]

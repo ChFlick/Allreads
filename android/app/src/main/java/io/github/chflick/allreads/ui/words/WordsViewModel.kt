@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.allreads_ffi.SavedTerm
+import io.github.chflick.allreads.ui.reader.WordFields
 import uniffi.allreads_ffi.FormCheck
 import uniffi.allreads_ffi.ImportSourceCount
 import io.github.chflick.allreads.ui.theme.longLabel
@@ -277,7 +278,18 @@ class WordsViewModel(
     fun edit(term: SavedTerm?) = _state.update { it.copy(editing = term) }
 
     /** Saves the edited word, or forgets it for New. */
-    fun save(term: SavedTerm, status: WordStatus, translation: String, notes: String) {
+    /** Saves the word drawer's fields (level, meaning, notes, dictionary form); New forgets the word. */
+    fun saveFields(term: SavedTerm, fields: WordFields, close: Boolean) =
+        save(term, fields.status, fields.translation, fields.notes, fields.lemma.trim().ifEmpty { null }, close)
+
+    fun save(
+        term: SavedTerm,
+        status: WordStatus,
+        translation: String,
+        notes: String,
+        lemma: String? = term.lemma,
+        close: Boolean = true,
+    ) {
         viewModelScope.launch {
             val result = runCatching {
                 if (status == WordStatus.New) {
@@ -290,7 +302,7 @@ class WordsViewModel(
                             status = status,
                             translation = translation.trim(),
                             notes = notes.trim(),
-                            lemma = term.lemma,
+                            lemma = lemma,
                             sentence = null,
                             sentenceTranslation = null,
                             sourceBook = null,
@@ -299,7 +311,17 @@ class WordsViewModel(
                     )
                 }
             }
-            _state.update { it.copy(editing = null, message = result.exceptionOrNull()?.let(::describe)) }
+            _state.update { state ->
+                state.copy(
+                    editing = if (close || status == WordStatus.New) null else state.editing,
+                    message = result.exceptionOrNull()?.let(::describe),
+                    undo = if (status == WordStatus.New && result.getOrNull() == true) {
+                        WordUndo(AppText.get(R.string.word_forgotten, term.displayText), term, forgotten = true)
+                    } else {
+                        state.undo
+                    },
+                )
+            }
             refresh()
             if (result.isSuccess) syncAnki()
         }

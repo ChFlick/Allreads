@@ -25,6 +25,9 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.ui.graphics.Color
@@ -41,6 +44,11 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import uniffi.allreads_ffi.ImportSourceCount
 import uniffi.allreads_ffi.FormCheck
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import uniffi.allreads_ffi.DictionaryLookup
+import io.github.chflick.allreads.ui.reader.SelectedWord
+import io.github.chflick.allreads.ui.reader.WordSheet
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.DropdownMenuItem
@@ -183,9 +191,43 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
     }
 
     state.editing?.let { term ->
-        TermEditor(
-            term = term,
-            onSave = { status, translation, notes -> viewModel.save(term, status, translation, notes) },
+        // The same drawer as in the reader: dictionary, dictionary-form choice,
+        // the sentence it was saved from, read aloud.
+        var lookup by remember(term.id) { mutableStateOf<DictionaryLookup?>(null) }
+        LaunchedEffect(term.id) {
+            lookup = services?.let { runCatching { it.repository.lookupWord(term.languageCode, term.termKey) }.getOrNull() }
+        }
+        val scope = rememberCoroutineScope()
+        WordSheet(
+            word = SelectedWord(
+                text = term.displayText,
+                sentence = term.sentence,
+                rowKey = "",
+                status = term.status,
+                saved = term,
+                dictionary = lookup,
+            ),
+            onTranslate = {},
+            speakingWord = false,
+            onSpeak = {
+                val services = services ?: return@WordSheet
+                scope.launch {
+                    val language = runCatching { services.repository.languageInfo(term.languageCode) }.getOrNull()
+                    val settings = services.settings.settings.value
+                    services.speech.speak(
+                        text = term.displayText,
+                        localeTag = language?.ttsLocale?.ifBlank { null } ?: term.languageCode,
+                        voiceName = settings.voices[term.languageCode],
+                        rate = settings.speechRate,
+                        id = "words-${term.id}",
+                    )
+                }
+            },
+            onShowLemma = {},
+            onDownloadDictionary = {},
+            dictionaryDownload = null,
+            onChoosePhrase = {},
+            onSave = { fields, close -> viewModel.saveFields(term, fields, close) },
             onDismiss = { viewModel.edit(null) },
         )
     }
@@ -294,8 +336,16 @@ private fun SwipeableTermRow(
     onUseDictionaryForm: (FormCheck) -> Unit = {},
 ) {
     val canRaise = term.status is WordStatus.Learning
+    // The row's width, so a quick flick that has not travelled far is ignored:
+    // Material acts on a fast fling whatever its distance.
+    var width by remember { mutableFloatStateOf(0f) }
+    var stateRef: SwipeToDismissBoxState? = null
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
+            val travelled = runCatching { kotlin.math.abs(stateRef?.requireOffset() ?: 0f) }.getOrDefault(0f)
+            // Forgetting needs 60 % of the row, a level up 40 %, flick or not.
+            val needed = width * if (value == SwipeToDismissBoxValue.StartToEnd) 0.6f else 0.4f
+            if (value != SwipeToDismissBoxValue.Settled && width > 0f && travelled < needed) return@rememberSwipeToDismissBoxState false
             when (value) {
                 SwipeToDismissBoxValue.EndToStart -> if (canRaise) onRaise()
                 SwipeToDismissBoxValue.StartToEnd -> onForget()
@@ -304,9 +354,10 @@ private fun SwipeableTermRow(
             // Snap back: the action happened, the row stays until the list updates.
             false
         },
-        // Half the width: a short flick never forgets a word.
-        positionalThreshold = { width -> width * 0.5f },
+        // Past this point letting go acts (the tick below).
+        positionalThreshold = { full -> full * 0.5f },
     )
+    stateRef = state
     // A tick when the swipe passes the point where letting go acts.
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(state.targetValue) {
@@ -314,6 +365,7 @@ private fun SwipeableTermRow(
     }
     SwipeToDismissBox(
         state = state,
+        modifier = Modifier.onSizeChanged { width = it.width.toFloat() },
         enableDismissFromEndToStart = canRaise,
         backgroundContent = {
             val forgetting = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
@@ -348,45 +400,6 @@ private fun SwipeableTermRow(
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun TermEditor(
-    term: SavedTerm,
-    onSave: (WordStatus, String, String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    // A WordStatus cannot go into Android's saved state, so this uses remember.
-    var status by remember(term.id) { mutableStateOf(term.status) }
-    var translation by rememberSaveable(term.id) { mutableStateOf(term.translation) }
-    var notes by rememberSaveable(term.id) { mutableStateOf(term.notes) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(term.displayText, style = MaterialTheme.typography.headlineSmall)
-            SourceBadge(term.importedFrom)
-            OutlinedTextField(
-                value = translation,
-                onValueChange = { translation = it },
-                label = { Text(stringResource(R.string.translation)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            LevelBar(selected = status, onSelect = { status = it })
-            OutlinedTextField(
-                value = notes,
-                onValueChange = { notes = it },
-                label = { Text(stringResource(R.string.notes)) },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
-                onClick = { onSave(status, translation, notes) },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
-            ) { Text(if (status == WordStatus.New) AppText.get(R.string.forget_this_word) else AppText.get(R.string.save_2)) }
-        }
-    }
-}
 
 /** The ⋮ menu next to the search: import, and taking an import back. */
 @Composable
