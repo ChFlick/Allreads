@@ -25,7 +25,7 @@ pub use install::{
     install, installed, installed_path, parse_catalog_manifest, remove, valid_language,
     AvailableCatalog, InstalledCatalog,
 };
-pub use write::{CatalogWriter, NewCatalogBook};
+pub use write::{CatalogWriter, NewCatalogBook, MAX_WORDS};
 
 /// The catalog file format. A catalog of another version is refused, so the
 /// app asks for a newer download instead of misreading it.
