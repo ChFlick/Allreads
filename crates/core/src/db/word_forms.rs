@@ -3,8 +3,23 @@
 
 use std::collections::HashMap;
 
+use rusqlite::params;
+
 use super::term::Status;
+use super::vocab_check::VOCABULARY_CHECK_SOURCE;
 use super::{Database, DbError};
+
+/// A saved word whose stored dictionary form differs from the dictionary's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormCheck {
+    /// The word's term key and how it is written.
+    pub key: String,
+    pub display_text: String,
+    /// The dictionary form saved with it ("ils" for "il").
+    pub stored: String,
+    /// The one the dictionary gives, or `None` when the word is its own.
+    pub suggested: Option<String>,
+}
 
 /// The settings key of the switch; on unless set to "0".
 const FORMS_FOLLOW_SETTING: &str = "forms_follow_word";
@@ -24,6 +39,75 @@ impl Database {
     /// Returns a database error if the setting cannot be stored.
     pub fn set_forms_follow_word(&self, on: bool) -> Result<(), DbError> {
         self.set_setting(FORMS_FOLLOW_SETTING, if on { "1" } else { "0" })
+    }
+
+    /// Saved words in `language_code` whose stored dictionary form differs
+    /// from the one `dictionary_form` gives for their term key (`None`: the
+    /// word is its own dictionary form). Only words with a stored form are
+    /// checked, phrases and the vocabulary check's marks left out. Most
+    /// recently saved first.
+    ///
+    /// # Errors
+    /// Returns a database error if a statement fails.
+    pub fn dictionary_form_checks(
+        &self,
+        language_code: &str,
+        dictionary_form: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Vec<FormCheck>, DbError> {
+        let mut statement = self.conn().prepare(
+            "SELECT text, display_text, lemma FROM term
+             WHERE language_code = ?1 AND lemma IS NOT NULL AND TRIM(lemma) <> ''
+               AND imported_from <> ?2 AND text NOT LIKE '% %'
+             ORDER BY id DESC",
+        )?;
+        let rows = statement
+            .query_map(params![language_code, VOCABULARY_CHECK_SOURCE], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut checks = Vec::new();
+        for (key, display_text, stored) in rows {
+            let stored_key = self.term_key(language_code, stored.trim())?;
+            let suggested = dictionary_form(&key);
+            let suggested_key = match &suggested {
+                Some(form) => self.term_key(language_code, form)?,
+                None => None,
+            };
+            // The same word, or a form that names the word itself: nothing to fix.
+            if stored_key == suggested_key || stored_key.as_deref() == Some(key.as_str()) {
+                continue;
+            }
+            checks.push(FormCheck {
+                key,
+                display_text,
+                stored,
+                suggested,
+            });
+        }
+        Ok(checks)
+    }
+
+    /// Sets (or with `None` clears) a saved word's dictionary form. Returns
+    /// false if the word is not saved.
+    ///
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn set_dictionary_form(
+        &self,
+        language_code: &str,
+        key: &str,
+        form: Option<&str>,
+    ) -> Result<bool, DbError> {
+        let form = form.map(str::trim).filter(|f| !f.is_empty());
+        let changed = self.conn().execute(
+            "UPDATE term SET lemma = ?3 WHERE language_code = ?1 AND text = ?2",
+            params![language_code, key, form],
+        )?;
+        Ok(changed > 0)
     }
 
     /// The level each dictionary form passes on to its forms, by the
@@ -100,6 +184,41 @@ mod tests {
     use crate::db::import::ImportedWord;
     use crate::db::term::Status;
     use crate::db::tests_support::{french_db, new_term};
+
+    #[test]
+    fn saved_words_with_another_dictionary_form_than_the_dictionarys_are_listed() {
+        let db = french_db();
+        let save = |text: &str, lemma: &str| {
+            let mut term = new_term(text, Status::WellKnown);
+            term.lemma = Some(lemma.into());
+            db.save_term(&term).unwrap();
+        };
+        save("il", "ils");
+        save("est", "estre");
+        save("lisait", "Lire");
+        save("le", "le");
+        db.save_term(&new_term("chat", Status::WellKnown)).unwrap();
+        let dictionary = |key: &str| match key {
+            "est" => Some("être".to_string()),
+            "lisait" => Some("lire".to_string()),
+            _ => None,
+        };
+        let checks = db.dictionary_form_checks("fr", &dictionary).unwrap();
+        let found: Vec<(&str, &str, Option<&str>)> = checks
+            .iter()
+            .map(|c| (c.key.as_str(), c.stored.as_str(), c.suggested.as_deref()))
+            .collect();
+        assert_eq!(found, [("est", "estre", Some("être")), ("il", "ils", None)]);
+
+        assert!(db.set_dictionary_form("fr", "est", Some("être")).unwrap());
+        assert!(db.set_dictionary_form("fr", "il", None).unwrap());
+        assert!(db
+            .dictionary_form_checks("fr", &dictionary)
+            .unwrap()
+            .is_empty());
+        assert_eq!(db.find_term("fr", "il").unwrap().unwrap().lemma, None);
+        assert!(!db.set_dictionary_form("fr", "nope", None).unwrap());
+    }
 
     #[test]
     fn the_switch_is_on_until_turned_off() {

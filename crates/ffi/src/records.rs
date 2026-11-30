@@ -303,6 +303,17 @@ impl From<allreads_core::import::CardProgress> for CardProgress {
     }
 }
 
+/// A saved word whose stored dictionary form differs from the dictionary's.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FormCheck {
+    pub term_key: String,
+    pub display_text: String,
+    /// The dictionary form saved with it.
+    pub stored: String,
+    /// The dictionary's, or `None` when the word is its own.
+    pub suggested: Option<String>,
+}
+
 /// How an import treats its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ImportOptions {

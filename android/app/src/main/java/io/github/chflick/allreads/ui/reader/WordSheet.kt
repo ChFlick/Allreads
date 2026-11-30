@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -374,6 +375,26 @@ fun WordSheetContent(
             EditableRow(AppText.get(R.string.dictionary_form), draft.lemma, placeholder = AppText.get(R.string.add_one)) {
                 draft.lemma = it
                 draft.typed = true
+            }
+            // The dictionary's candidates, likeliest first ("suis": être, suivre): one tap
+            // picks one. Phrases and the word itself are left out.
+            val candidates = word.dictionary?.forms.orEmpty().map { it.lemma }
+                .filter { it.isNotBlank() && ' ' !in it && it != word.text.lowercase() }
+                .distinct()
+                .take(4)
+            if (candidates.isNotEmpty() && (candidates.size > 1 || candidates.first() != draft.lemma)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                    candidates.forEach { candidate ->
+                        FilterChip(
+                            selected = candidate == draft.lemma,
+                            onClick = {
+                                draft.lemma = candidate
+                                draft.typed = true
+                            },
+                            label = { Text(candidate) },
+                        )
+                    }
+                }
             }
         }
         // Shown only when an app can open the link (a phone without a browser has none).

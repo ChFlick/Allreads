@@ -246,6 +246,40 @@ impl Database {
         Ok(counted)
     }
 
+    /// Fills the temporary table `followed_status` with the levels dictionary
+    /// forms pass on to their forms, per language, for the difficulty query.
+    /// Empty when word forms do not follow their word.
+    fn load_followed_statuses(&self) -> Result<(), DbError> {
+        self.conn().execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS followed_status (
+                 language_code TEXT NOT NULL,
+                 key           TEXT NOT NULL,
+                 status        INTEGER NOT NULL,
+                 PRIMARY KEY (language_code, key)
+             );
+             DELETE FROM temp.followed_status;",
+        )?;
+        if !self.forms_follow_word()? {
+            return Ok(());
+        }
+        let languages: Vec<String> = {
+            let mut statement = self
+                .conn()
+                .prepare_cached("SELECT DISTINCT language_code FROM term")?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut insert = self.conn().prepare_cached(
+            "INSERT INTO temp.followed_status (language_code, key, status) VALUES (?1, ?2, ?3)",
+        )?;
+        for language in languages {
+            for (key, status) in self.followed_statuses(&language)? {
+                insert.execute(params![language, key, status.code()])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Difficulties per book for the books matching `filter`, an SQL condition
     /// that may use `?1` for `value`.
     fn difficulties(
@@ -253,8 +287,10 @@ impl Database {
         filter: &str,
         value: impl rusqlite::ToSql,
     ) -> Result<HashMap<i64, Difficulty>, DbError> {
-        // A word's status is its own, else its dictionary form's. Names are
-        // left out unless saved on purpose.
+        self.load_followed_statuses()?;
+        // A word's status is its own, else the one its dictionary form passes
+        // on (as in the reader: see `followed_statuses`). Names are left out
+        // unless saved on purpose.
         let sql = format!(
             "SELECT w.book_id,
                     SUM(w.count),
@@ -266,7 +302,8 @@ impl Database {
              FROM book_word w
              JOIN book b ON b.id = w.book_id
              LEFT JOIN term t ON t.language_code = b.language_code AND t.text = w.key
-             LEFT JOIN term l ON l.language_code = b.language_code AND l.text = w.lemma_key
+             LEFT JOIN temp.followed_status l
+                    ON l.language_code = b.language_code AND l.key = w.lemma_key
              WHERE {filter} AND (w.is_name = 0 OR t.status IS NOT NULL)
              GROUP BY w.book_id"
         );
@@ -450,7 +487,16 @@ mod tests {
             }
         );
         assert!((difficulty.new_percent() - 20.0).abs() < 1e-9);
-        // Saving "dormir" makes its form "dormait" known too.
+        // A saved form naming "dormir" ("dors") passes its level on, as in the reader.
+        let mut dors = new_term("dors", Status::WellKnown);
+        dors.lemma = Some("Dormir".into());
+        db.save_term(&dors).unwrap();
+        assert_eq!(db.book_difficulty(id).unwrap().new_words, 1);
+        // With forms not following, "dormait" is new again.
+        db.set_forms_follow_word(false).unwrap();
+        assert_eq!(db.book_difficulty(id).unwrap().new_words, 2);
+        db.set_forms_follow_word(true).unwrap();
+        // Saving "dormir" itself makes its form known too.
         db.save_term(&new_term("dormir", Status::WellKnown))
             .unwrap();
         assert_eq!(db.book_difficulty(id).unwrap().new_words, 1);

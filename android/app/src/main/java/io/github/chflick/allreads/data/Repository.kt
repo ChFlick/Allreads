@@ -5,6 +5,7 @@ import io.github.chflick.allreads.anki.SyncStore
 import uniffi.allreads_ffi.MarkedKnown
 import uniffi.allreads_ffi.BookDifficulty
 import uniffi.allreads_ffi.ImportGroup
+import uniffi.allreads_ffi.FormCheck
 import uniffi.allreads_ffi.ImportRow
 import uniffi.allreads_ffi.ImportSourceCount
 import uniffi.allreads_ffi.ImportFieldGuess
@@ -107,6 +108,13 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
 
     /** Removes the words imported from `source`; returns how many. */
     suspend fun removeImported(languageCode: String, source: String): UInt = io { app.removeImported(languageCode, source) }
+
+    /** Saved words whose stored dictionary form differs from the dictionary's. */
+    suspend fun dictionaryFormChecks(languageCode: String): List<FormCheck> = io { app.dictionaryFormChecks(languageCode) }
+
+    /** Sets (or with null clears) a saved word's dictionary form. */
+    suspend fun setDictionaryForm(languageCode: String, termKey: String, form: String?): Boolean =
+        io { app.setDictionaryForm(languageCode, termKey, form) }
 
     /** Tells the core whether word forms take their word's level in the reader. */
     suspend fun setFormsFollowWord(on: Boolean) = io { app.setFormsFollowWord(on) }

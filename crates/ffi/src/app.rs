@@ -23,7 +23,7 @@ use allreads_core::word_tally;
 use crate::error::{poisoned, AllreadsError};
 use crate::records::{
     saturate_u32, AnkiNote, AnkiNoteType, AvailableDictionary, BookDifficulty, BookDifficultyOf,
-    BookMeta, BookSummary, Chapter, ChapterBlock, DeepLKeyStatus, DictionaryLookup,
+    BookMeta, BookSummary, Chapter, ChapterBlock, DeepLKeyStatus, DictionaryLookup, FormCheck,
     ImportFieldGuess, ImportGroup, ImportOptions, ImportRow, ImportSourceCount, ImportStatus,
     ImportSummary, InstalledDictionary, LanguageInfo, MarkedKnown, PhraseMark, PhraseSuggestion,
     PreparedText, SavedTerm, TermInput, Token, Translation, WordProgress, WordStatus,
@@ -1326,6 +1326,65 @@ impl App {
         }))
     }
 
+    /// Saved words whose stored dictionary form differs from the offline
+    /// dictionary's ("il" saved with "ils"), with the dictionary's form, for
+    /// Words → "Check forms". Empty without a dictionary.
+    ///
+    /// # Errors
+    /// Returns `Database` or `DictionaryInvalid` if a file cannot be read.
+    pub fn dictionary_form_checks(
+        &self,
+        language_code: String,
+    ) -> Result<Vec<FormCheck>, AllreadsError> {
+        // The words to ask about, read before the dictionary is opened, so
+        // the two locks are never held together.
+        let keys: Vec<String> = self
+            .db()?
+            .terms(&language_code)?
+            .into_iter()
+            .filter(|t| t.lemma.as_deref().is_some_and(|l| !l.trim().is_empty()))
+            .map(|t| t.text)
+            .collect();
+        let forms = self.with_dictionary(&language_code, |dictionary| {
+            let mut forms = HashMap::new();
+            for key in &keys {
+                forms.insert(key.clone(), dictionary.word_kinds(key)?.dictionary_form);
+            }
+            Ok(forms)
+        })?;
+        let Some(forms) = forms else {
+            return Ok(Vec::new());
+        };
+        let checks = self
+            .db()?
+            .dictionary_form_checks(&language_code, &|key| forms.get(key).cloned().flatten())?;
+        Ok(checks
+            .into_iter()
+            .map(|c| FormCheck {
+                term_key: c.key,
+                display_text: c.display_text,
+                stored: c.stored,
+                suggested: c.suggested,
+            })
+            .collect())
+    }
+
+    /// Sets (or with `None` clears) a saved word's dictionary form. Returns
+    /// false if the word is not saved.
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be written.
+    pub fn set_dictionary_form(
+        &self,
+        language_code: String,
+        term_key: String,
+        form: Option<String>,
+    ) -> Result<bool, AllreadsError> {
+        Ok(self
+            .db()?
+            .set_dictionary_form(&language_code, &term_key, form.as_deref())?)
+    }
+
     /// Whether word forms take their word's level in the reader ("lisait"
     /// known through "lire"). On by default.
     ///
@@ -2066,6 +2125,31 @@ mod tests {
         assert_eq!((found[0].first_word, found[0].last_word), (2, 3));
         assert_eq!(found[0].gloss, "gemstone");
         assert_eq!(found[0].term_key, "pierre précieuse");
+    }
+
+    #[test]
+    fn a_wrong_dictionary_form_is_listed_and_fixed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let saved = TermInput {
+            lemma: Some("lir".into()),
+            ..input("lisait", WordStatus::Learning { level: 1 })
+        };
+        app.save_term(saved).unwrap();
+        // No dictionary yet: nothing to compare with.
+        assert!(app.dictionary_form_checks("fr".into()).unwrap().is_empty());
+        let (gz, sum) = tiny_dictionary_download(dir.path());
+        app.install_dictionary(gz, sum, "fr-en".into()).unwrap();
+        let checks = app.dictionary_form_checks("fr".into()).unwrap();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(
+            (checks[0].stored.as_str(), checks[0].suggested.as_deref()),
+            ("lir", Some("lire"))
+        );
+        assert!(app
+            .set_dictionary_form("fr".into(), "lisait".into(), Some("lire".into()))
+            .unwrap());
+        assert!(app.dictionary_form_checks("fr".into()).unwrap().is_empty());
     }
 
     #[test]

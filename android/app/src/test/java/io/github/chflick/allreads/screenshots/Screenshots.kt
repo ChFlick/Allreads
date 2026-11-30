@@ -58,6 +58,8 @@ import uniffi.allreads_ffi.WordProgress
 import uniffi.allreads_ffi.ChapterBlock
 import uniffi.allreads_ffi.DictionaryEntry
 import uniffi.allreads_ffi.DictionaryLookup
+import uniffi.allreads_ffi.DictionaryForm
+import uniffi.allreads_ffi.FormCheck
 import uniffi.allreads_ffi.PhraseMark
 import uniffi.allreads_ffi.PhraseSuggestion
 import uniffi.allreads_ffi.SavedTerm
@@ -141,6 +143,15 @@ class Screenshots(private val dark: Boolean) {
                     saved = null,
                     machineTranslation = "believe",
                     follows = "croire",
+                    dictionary = DictionaryLookup(
+                        entries = emptyList(),
+                        forms = listOf(
+                            DictionaryForm("croire", "verb", "first-person indicative present singular"),
+                            DictionaryForm("croître", "verb", "first-person indicative present singular"),
+                        ),
+                        suggestedLemma = "croire",
+                        commonForm = "crois",
+                    ),
                 ),
                 onTranslate = {},
                 speakingWord = false,
@@ -206,6 +217,31 @@ class Screenshots(private val dark: Boolean) {
         )
         WordsContent(
             state = WordsState(languages = listOf("fr"), language = "fr", terms = Samples.terms + marked, filter = WordFilter.Known),
+            snackbar = SnackbarHostState(),
+            onLanguage = {},
+            onSearch = {},
+            onFilter = {},
+            onEdit = {},
+        )
+    }
+
+    @Test
+    fun wordsCheckingForms() = shot {
+        val saved = listOf(
+            SavedTerm(30, "fr", "il", "il", WordStatus.WellKnown, "he", "", "ils", "", false),
+            SavedTerm(31, "fr", "est", "est", WordStatus.WellKnown, "is", "", "estre", "", false),
+        )
+        WordsContent(
+            state = WordsState(
+                languages = listOf("fr"),
+                language = "fr",
+                terms = Samples.terms + saved,
+                formChecks = mapOf(
+                    "il" to FormCheck("il", "il", "ils", null),
+                    "est" to FormCheck("est", "est", "estre", "être"),
+                ),
+                checkingForms = true,
+            ),
             snackbar = SnackbarHostState(),
             onLanguage = {},
             onSearch = {},

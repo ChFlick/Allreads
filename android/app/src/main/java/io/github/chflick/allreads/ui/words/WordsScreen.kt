@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import uniffi.allreads_ffi.ImportSourceCount
+import uniffi.allreads_ffi.FormCheck
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.DropdownMenuItem
@@ -149,6 +150,8 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
             }
         },
         onRemoveImported = viewModel::showImportSources,
+        onToggleCheckingForms = viewModel::toggleCheckingForms,
+        onUseDictionaryForm = viewModel::useDictionaryForm,
     )
 
     state.importSources?.let { sources ->
@@ -190,7 +193,13 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TermRow(term: SavedTerm, forms: Int, onClick: () -> Unit) {
+private fun TermRow(
+    term: SavedTerm,
+    forms: Int,
+    onClick: () -> Unit,
+    check: FormCheck? = null,
+    onUseDictionaryForm: (FormCheck) -> Unit = {},
+) {
     val dark = LocalDarkTheme.current
     val edge = term.status.highlight(dark) ?: MaterialTheme.colorScheme.outlineVariant
     // The same padding on every row, and a level bar as tall as the row's text.
@@ -231,6 +240,21 @@ private fun TermRow(term: SavedTerm, forms: Int, onClick: () -> Unit) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // "Check forms": what the dictionary says instead, with one tap to take it.
+            check?.let { found ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        found.suggested?.let { stringResource(R.string.dictionary_says, it) }
+                            ?: stringResource(R.string.dictionary_says_its_own_word),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { onUseDictionaryForm(found) }) {
+                        Text(if (found.suggested != null) stringResource(R.string.use_it) else stringResource(R.string.clear_it))
+                    }
+                }
+            }
             // Badges and notes share one line, so they add one line at most.
             val waiting = term.waitingForAnki
             if (term.importedFrom.isNotBlank() || forms > 0 || waiting) {
@@ -260,7 +284,15 @@ private fun TermRow(term: SavedTerm, forms: Int, onClick: () -> Unit) {
  * it. Both leave the row in place; the list updates, and Undo is offered.
  */
 @Composable
-private fun SwipeableTermRow(term: SavedTerm, forms: Int, onClick: () -> Unit, onRaise: () -> Unit, onForget: () -> Unit) {
+private fun SwipeableTermRow(
+    term: SavedTerm,
+    forms: Int,
+    onClick: () -> Unit,
+    onRaise: () -> Unit,
+    onForget: () -> Unit,
+    check: FormCheck? = null,
+    onUseDictionaryForm: (FormCheck) -> Unit = {},
+) {
     val canRaise = term.status is WordStatus.Learning
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
@@ -311,7 +343,7 @@ private fun SwipeableTermRow(term: SavedTerm, forms: Int, onClick: () -> Unit, o
             }
         },
     ) {
-        Surface(color = MaterialTheme.colorScheme.surface) { TermRow(term, forms, onClick) }
+        Surface(color = MaterialTheme.colorScheme.surface) { TermRow(term, forms, onClick, check, onUseDictionaryForm) }
     }
 }
 
@@ -428,6 +460,8 @@ fun WordsContent(
     onSource: (WordSource) -> Unit = {},
     onImport: (() -> Unit)? = null,
     onRemoveImported: () -> Unit = {},
+    onToggleCheckingForms: () -> Unit = {},
+    onUseDictionaryForm: (FormCheck) -> Unit = {},
     onRaise: (SavedTerm) -> Unit = {},
     onForget: (SavedTerm) -> Unit = {},
 ) {
@@ -511,6 +545,14 @@ fun WordsContent(
                             label = { Text(stringResource(R.string.imported_count, state.importedCount)) },
                         )
                     }
+                    // Saved words whose dictionary form the dictionary disagrees with.
+                    if (state.formChecks.isNotEmpty() || state.checkingForms) {
+                        FilterChip(
+                            selected = state.checkingForms,
+                            onClick = onToggleCheckingForms,
+                            label = { Text(stringResource(R.string.check_forms_count, state.formChecks.size)) },
+                        )
+                    }
                 }
             }
         },
@@ -542,7 +584,15 @@ fun WordsContent(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         )
                     }
-                    SwipeableTermRow(term, state.formCounts[term.termKey] ?: 0, onClick = { onEdit(term) }, onRaise = { onRaise(term) }, onForget = { toForget = term })
+                    SwipeableTermRow(
+                        term,
+                        state.formCounts[term.termKey] ?: 0,
+                        check = state.formChecks[term.termKey]?.takeIf { state.checkingForms },
+                        onUseDictionaryForm = onUseDictionaryForm,
+                        onClick = { onEdit(term) },
+                        onRaise = { onRaise(term) },
+                        onForget = { toForget = term },
+                    )
                 }
             }
         }

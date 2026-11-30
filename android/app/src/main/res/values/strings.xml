@@ -415,6 +415,11 @@
         <item quantity="one">%1$s · %2$d word</item>
         <item quantity="other">%1$s · %2$d words</item>
     </plurals>
+    <string name="check_forms_count">Check forms %1$d</string>
+    <string name="dictionary_says">Dictionary: \"%1$s\"</string>
+    <string name="dictionary_says_its_own_word">Dictionary: a word of its own</string>
+    <string name="use_it">Use it</string>
+    <string name="clear_it">Clear it</string>
     <string name="getting_started">Getting started</string>
     <string name="get_the_language_dictionary">Get the %1$s dictionary</string>
     <string name="setup_dictionary_text">Meanings without a connection, better counts of new words, and the vocabulary check.</string>
