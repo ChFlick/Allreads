@@ -1,0 +1,87 @@
+name: Book lists
+
+# Builds the book lists for "Find a book" and uploads them, with an updated
+# manifest, to the `dictionaries` release (next to the dictionaries).
+# Step 1 lists the books from French Wikisource's catalog feed without
+# downloading them: the app shows them as "words not counted yet", and a
+# book is counted once it is imported. Run by hand from the Actions tab.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build dictgen
+        run: cargo build --release --locked -p allreads-dictgen
+
+      - name: Build the French book list
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          built="$(date -u +%Y-%m-%d)"
+          # Every finished text of French Wikisource (CC BY-SA), one feed file.
+          curl -fsSL --retry 3 -o feed.xml "https://ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml"
+          target/release/wikisource --feed feed.xml --output books.jsonl
+          target/release/catalog --list books.jsonl --language fr --output out/fr.sqlite --built "$built"
+          gzip -9 --keep out/fr.sqlite
+          echo "BUILT=$built" >> "$GITHUB_ENV"
+
+      - name: Update the manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The published manifest, so the dictionaries stay listed as they are.
+          gh release download dictionaries --pattern dictionaries.json --output published.json
+          python3 - "$BUILT" <<'PY'
+          import hashlib, json, os, sqlite3, sys
+          built = sys.argv[1]
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/dictionaries"
+          manifest = json.load(open("published.json"))
+          books = sqlite3.connect("out/fr.sqlite").execute("SELECT COUNT(*) FROM book").fetchone()[0]
+          entry = {
+              "language": "fr",
+              "url": f"{base}/fr-books.sqlite.gz",
+              "built": built,
+              "books": books,
+              "download_bytes": os.path.getsize("out/fr.sqlite.gz"),
+              "installed_bytes": os.path.getsize("out/fr.sqlite"),
+              "sha256": hashlib.sha256(open("out/fr.sqlite.gz", "rb").read()).hexdigest(),
+          }
+          others = [c for c in manifest.get("catalogs", []) if c.get("language") != "fr"]
+          manifest["catalogs"] = others + [entry]
+          json.dump(manifest, open("out/dictionaries.json", "w"), indent=2)
+          PY
+          mv out/fr.sqlite.gz out/fr-books.sqlite.gz
+          cat out/dictionaries.json
+
+      - name: Publish to the dictionaries release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          upload() {
+            for attempt in 1 2 3 4 5; do
+              gh release upload dictionaries "$1" --clobber && return 0
+              echo "Upload of $1 failed (attempt $attempt); retrying" >&2
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          # The list first, then the manifest that points at it.
+          upload out/fr-books.sqlite.gz
+          upload out/dictionaries.json

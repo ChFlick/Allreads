@@ -57,4 +57,16 @@ class CatalogArrangementTest {
         assertEquals(5L, ids(CatalogView(sort = CatalogSort.Shortest)).first())
         assertEquals(listOf(1L, 2L, 4L, 5L, 3L), ids(CatalogView(sort = CatalogSort.Title)))
     }
+
+    @Test
+    fun booksNotCountedYetComeLastNewestFirstAndMatchNoFitOrLength() {
+        val old = book(10, "Old, not counted", 0.0, words = 0).copy(year = 1850)
+        val newer = book(11, "Newer, not counted", 0.0, words = 0).copy(year = 1925)
+        val books = all + old + newer
+        assertEquals(listOf(2L, 1L, 3L, 5L, 4L, 11L, 10L), arrange(books, CatalogView(), null).map { it.id })
+        assertEquals(listOf(1L, 2L), arrange(books, CatalogView(fit = FitFilter.FitsMe), null).map { it.id }.sorted())
+        assertEquals(emptyList<Long>(), arrange(listOf(old, newer), CatalogView(length = BookLength.Short), null).map { it.id })
+        // Equal lengths keep their order; the uncounted ones last.
+        assertEquals(listOf(5L, 3L, 1L, 2L, 4L, 10L, 11L), arrange(books, CatalogView(sort = CatalogSort.Shortest), null).map { it.id })
+    }
 }

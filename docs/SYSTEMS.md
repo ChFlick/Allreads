@@ -169,7 +169,7 @@ Core `word_tally`.
 
 ## Find a book (book lists)
 
-**Status:** the app side is in `main`. No book list is published yet: building the real French list (downloading and counting the books) is on the roadmap.
+**Status:** the French list is published without word counts (step 1): 8,225 books from French Wikisource, listed from its catalog feed without downloading any book. Counting every book (step 2) waits.
 
 **File** (`catalogs/<language>.sqlite`, core `catalog`):
 
@@ -181,12 +181,16 @@ Core `word_tally`.
 
 Every word of every book is kept exactly. 20 French novels take 1.4 MB (720 KB compressed), so 500 books come to about 12 MB.
 
-**Build:**
-- `cargo run -p allreads-dictgen --bin catalog -- --list books.jsonl --books epubs/ --dictionary fr-en.sqlite --language fr --output fr.sqlite` counts each EPUB with the app's own counting.
-- Planned sources: French Wikisource (an OPDS feed of 9,335 CC BY-SA texts, 3,240 of them from 1900–1949), then Project Gutenberg. LibriVox and Open Library would add extra information.
-- Fetching the books and the publishing workflow are still to do.
+**Build** (`book-lists.yml`, run by hand):
+1. Download French Wikisource's OPDS feed (`ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml`, every finished text, CC BY-SA).
+2. `dictgen --bin wikisource` turns it into the book list: title, author, year, EPUB link, and an id made from the page name (the same on every run). Parts of a larger work (sub-pages, often single poems or plays) are left out.
+3. `dictgen --bin catalog --list books.jsonl` without `--books` writes the books with no word counts. With a folder of EPUBs it counts each one with the app's own counting (step 2).
+4. Upload `fr-books.sqlite.gz` to the `dictionaries` release and update `catalogs` in `dictionaries.json`, leaving the dictionaries as they are.
+
+French: 8,225 books, 1.4 MB (530 KB to download).
 
 **In the app:**
+- Books without counts say "Words not counted yet", match no fit or length filter, and come after the counted ones (newest first). Get imports one, and the library counts it.
 - Listed in `dictionaries.json` under `catalogs` and installed like a dictionary: checksum, unpack, check the language, atomic rename.
 - **Search:** title, author and subjects, ignoring case and accents.
 - **Fit:** each book against the saved words, using the same numbers as the library card, plus "N to learn" (new words met five or more times).

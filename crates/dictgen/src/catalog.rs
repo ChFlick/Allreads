@@ -50,7 +50,9 @@ pub struct CatalogSummary {
     pub running_words: u64,
 }
 
-/// Builds a catalog at `output` from the books in `list` and `books_dir`,
+/// Builds a catalog at `output` from the books in `list` and `books_dir`
+/// (`None`: no EPUBs, the books are listed without word counts and the app
+/// shows them as not counted yet),
 /// counted for `language` with the offline dictionary at `dictionary` (as the
 /// app counts them once that dictionary is installed).
 ///
@@ -59,7 +61,7 @@ pub struct CatalogSummary {
 /// used. A single unreadable book is skipped and reported instead.
 pub fn build_catalog(
     list: &Path,
-    books_dir: &Path,
+    books_dir: Option<&Path>,
     dictionary: Option<&Path>,
     language: &str,
     output: &Path,
@@ -101,13 +103,17 @@ pub fn build_catalog(
         }
         let listed: ListedBook = serde_json::from_str(&line)
             .map_err(|e| format!("{} line {}: {e}", list.display(), number + 1))?;
-        let path = books_dir.join(format!("{}.epub", listed.id));
-        let words = match count(
-            &path,
-            &rules,
-            language,
-            dictionary.as_ref().map(|_| lookup_ref),
-        ) {
+        let counted = match books_dir {
+            Some(books_dir) => count(
+                &books_dir.join(format!("{}.epub", listed.id)),
+                &rules,
+                language,
+                dictionary.as_ref().map(|_| lookup_ref),
+            ),
+            // Listed only: no words yet.
+            None => Ok(HashMap::new()),
+        };
+        let words = match counted {
             Ok(words) => words,
             Err(reason) => {
                 summary
@@ -181,7 +187,8 @@ mod tests {
         )
         .unwrap();
         let output = dir.path().join("fr.sqlite");
-        let summary = build_catalog(&list, &books, None, "fr", &output, "2026-12-01").unwrap();
+        let summary =
+            build_catalog(&list, Some(&books), None, "fr", &output, "2026-12-01").unwrap();
         assert_eq!(summary.books, 2);
         assert_eq!(summary.skipped.len(), 1);
         assert!(summary.skipped[0].starts_with("3 (Missing)"));
@@ -205,13 +212,34 @@ mod tests {
     }
 
     #[test]
+    fn without_epubs_the_books_are_listed_uncounted() {
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("books.jsonl");
+        std::fs::write(
+            &list,
+            "{\"id\":7,\"title\":\"Le Grand Meaulnes\",\"author\":\"Alain-Fournier\",\"url\":\"https://example.org/m.epub\",\"year\":1913}\n",
+        )
+        .unwrap();
+        let output = dir.path().join("fr.sqlite");
+        let summary = build_catalog(&list, None, None, "fr", &output, "2026-12-01").unwrap();
+        assert_eq!((summary.books, summary.running_words), (1, 0));
+        let catalog = Catalog::open(&output).unwrap();
+        assert_eq!(catalog.books()[0].title, "Le Grand Meaulnes");
+        assert_eq!(catalog.books()[0].words, 0);
+        let fit = catalog
+            .fit(&allreads_core::catalog::SavedLevels::default())
+            .unwrap();
+        assert_eq!(fit[0].difficulty.words, 0);
+    }
+
+    #[test]
     fn a_bad_list_line_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let list = dir.path().join("books.jsonl");
         std::fs::write(&list, "{not json}\n").unwrap();
         let error = build_catalog(
             &list,
-            dir.path(),
+            Some(dir.path()),
             None,
             "fr",
             &dir.path().join("out.sqlite"),
