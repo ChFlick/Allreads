@@ -303,6 +303,31 @@ impl From<allreads_core::import::CardProgress> for CardProgress {
     }
 }
 
+/// How an import treats its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ImportOptions {
+    /// From Anki: the words have cards there already, so none are made.
+    pub from_anki: bool,
+    /// Their forms take their level in the reader ("lire" colours "lisait").
+    pub forms_follow: bool,
+    /// Words saved before take the import's level and meaning (redoing an import).
+    pub replace: bool,
+}
+
+/// The fields an import most likely wants, as field indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ImportFieldGuess {
+    pub word: Option<u32>,
+    pub meaning: Option<u32>,
+}
+
+/// An import source and how many words it still has, e.g. "Anki · Refold FR1K", 1,002.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ImportSourceCount {
+    pub source: String,
+    pub words: u32,
+}
+
 /// A word to import, as picked from a note: the raw word and meaning fields.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ImportRow {

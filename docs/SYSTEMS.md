@@ -193,7 +193,12 @@ Every word of every book is kept exactly. 20 French novels take 1.4 MB (720 KB c
 - **Note types and deck:** one note type per language, "Allreads (Language)", found by name or created. Cards go into the chosen deck.
 - **Outbox:** saving a learning word queues it (`anki_outbox`). The queue is sent after saves, when the app resumes, and when a deck is chosen. A failed push stays queued.
 - **Forget:** forgetting a word suspends its card after a minute (the Undo window), via the `anki_suspend` queue, and tags it `allreads-forgotten`. AnkiDroid cannot un-suspend, so a word saved again gets a fresh card and the suspended one is deleted.
-- **Import:** words come in from an AnkiDroid deck, an `.apkg` file, or a text/CSV export. The reader picks the fields. Status is one chosen level or follows Anki's review progress. Imported words show a badge and never get cards from Allreads.
+- **Import:** words come in from an AnkiDroid deck, an `.apkg` file, or a text/CSV export.
+  - **Fields:** the core guesses the word field (not an index or a sentence field; "Word", "Front" and the like first) and the meaning field (by name: "Definition", "Back" …); the reader can change both, and sees the first notes as they will be saved.
+  - **Levels:** one chosen level, or Anki's review progress. A word saved before keeps the better known level, unless "Replace levels and meanings" is ticked (for redoing an import).
+  - **Forms:** whether the words' forms follow them in the reader is chosen per import.
+  - **Taking it back:** right after, "Remove the N words it added"; later, Words → ⋮ → "Remove imported words…", by source. Words saved before the import, and words with a card Allreads made, stay.
+  - Imported words show a badge and never get cards from Allreads.
 
 ## Translation
 

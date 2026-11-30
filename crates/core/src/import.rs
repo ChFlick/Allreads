@@ -60,7 +60,8 @@ pub fn clean_word(raw: &str, articles: &str) -> Option<String> {
     // Typographic apostrophes as in the presets' articles ("l’" → "l'").
     let first = first.replace(['’', '‘'], "'");
     let word = normalize_whitespace(&first.replace('\u{a0}', " "));
-    let word = word.trim_matches(|c: char| c.is_whitespace() || ".!?:\"«»“”„".contains(c));
+    // Punctuation around the word, and the marks some decks put after it ("aux =", "chat →").
+    let word = word.trim_matches(|c: char| c.is_whitespace() || ".!?:\"«»“”„=*~→•–—".contains(c));
     let word = strip_article(word, articles);
     word.chars()
         .any(char::is_alphabetic)
@@ -319,8 +320,152 @@ pub fn status_for(progress: CardProgress) -> Option<Status> {
     }
 }
 
+/// The fields an import most likely wants, for one note type or file: the
+/// word and, if one fits, the meaning. Field indices, as in the notes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FieldGuess {
+    pub word: Option<usize>,
+    pub meaning: Option<usize>,
+}
+
+/// Field names that usually hold the word, and the meaning (lowercase, any language the decks use).
+const WORD_NAMES: &[&str] = &[
+    "word",
+    "front",
+    "expression",
+    "vocab",
+    "vocabulary",
+    "term",
+    "target",
+    "lemma",
+    "mot",
+    "wort",
+    "palabra",
+    "parola",
+    "headword",
+];
+const MEANING_NAMES: &[&str] = &[
+    "meaning",
+    "definition",
+    "back",
+    "translation",
+    "english",
+    "gloss",
+    "sense",
+    "traduction",
+    "bedeutung",
+    "significado",
+    "glossary",
+];
+
+/// Guesses the word and meaning fields from the field names and the first
+/// notes' contents. A word field must give a word for most notes, not hold
+/// numbers ("Index") and hold a word or a short phrase, not sentences; a
+/// field with a usual name ("Word", "Front") wins, else the first that fits.
+/// The meaning field goes by name only ("Definition", "Back"), and must not
+/// be the word field or mostly empty.
+#[must_use]
+pub fn guess_fields(fields: &[String], notes: &[Vec<String>], articles: &str) -> FieldGuess {
+    let notes = &notes[..notes.len().min(50)];
+    if notes.is_empty() {
+        return FieldGuess::default();
+    }
+    let share = |field: usize, test: &dyn Fn(&str) -> bool| {
+        let hits = notes
+            .iter()
+            .filter(|note| note.get(field).is_some_and(|value| test(value)))
+            .count();
+        hits as f64 / notes.len() as f64
+    };
+    let named = |field: usize, names: &[&str]| {
+        let name = fields[field].trim().to_lowercase();
+        names
+            .iter()
+            .any(|n| name == *n || name.starts_with(&format!("{n} ")))
+    };
+    let fits_word = |field: usize| {
+        let numeric = |v: &str| {
+            let v = v.trim();
+            !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c.is_whitespace())
+        };
+        let short_word =
+            |v: &str| clean_word(v, articles).is_some_and(|w| w.split_whitespace().count() <= 4);
+        share(field, &numeric) < 0.5 && share(field, &short_word) >= 0.6
+    };
+    let candidates: Vec<usize> = (0..fields.len()).filter(|&f| fits_word(f)).collect();
+    let word = candidates
+        .iter()
+        .copied()
+        .find(|&f| named(f, WORD_NAMES))
+        .or_else(|| candidates.first().copied());
+    let meaning = (0..fields.len()).find(|&f| {
+        Some(f) != word
+            && named(f, MEANING_NAMES)
+            && share(f, &|v: &str| clean_meaning(v).is_some()) >= 0.5
+    });
+    FieldGuess { word, meaning }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn marks_after_a_word_are_cleaned_off() {
+        assert_eq!(super::clean_word("aux =", "").as_deref(), Some("aux"));
+        assert_eq!(super::clean_word("chat →", "").as_deref(), Some("chat"));
+        assert_eq!(super::clean_word("* lire", "").as_deref(), Some("lire"));
+    }
+
+    #[test]
+    fn the_word_field_is_not_an_index_or_a_sentence() {
+        let fields: Vec<String> = ["Index", "Sentence", "Word", "Definition", "Audio"]
+            .iter()
+            .map(|f| (*f).to_string())
+            .collect();
+        let note = |i: usize, sentence: &str, word: &str, meaning: &str| {
+            vec![
+                i.to_string(),
+                sentence.to_string(),
+                word.to_string(),
+                meaning.to_string(),
+                "[sound:x.mp3]".to_string(),
+            ]
+        };
+        let notes = vec![
+            note(1, "Il est là depuis une heure.", "être", "to be"),
+            note(2, "J'ai un chat noir à la maison.", "avoir", "to have"),
+            note(3, "Je ferai ça plus tard ce soir.", "faire", "to do"),
+        ];
+        let guess = super::guess_fields(&fields, &notes, "le|la|les|l'");
+        assert_eq!(
+            guess,
+            super::FieldGuess {
+                word: Some(2),
+                meaning: Some(3)
+            }
+        );
+
+        // A basic note type: Front and Back.
+        let basic: Vec<String> = vec!["Front".into(), "Back".into()];
+        let notes = vec![vec!["Devinette".into(), "riddle".into()]];
+        assert_eq!(
+            super::guess_fields(&basic, &notes, ""),
+            super::FieldGuess {
+                word: Some(0),
+                meaning: Some(1)
+            }
+        );
+        // Unusual names: the first field that holds words, no meaning.
+        let other: Vec<String> = vec!["Nr".into(), "A".into(), "B".into()];
+        let notes = vec![vec!["12".into(), "maison".into(), "house".into()]];
+        assert_eq!(
+            super::guess_fields(&other, &notes, ""),
+            super::FieldGuess {
+                word: Some(1),
+                meaning: None
+            }
+        );
+    }
+
     use super::*;
 
     const FRENCH: &str = "le|la|les|l'|un|une|des|du|de la";

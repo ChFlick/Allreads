@@ -14,12 +14,35 @@ pub struct ImportedWord {
     pub status: Status,
 }
 
+/// How an import treats its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportOptions {
+    /// The words have cards elsewhere (imported from Anki): never send them to `AnkiDroid`.
+    pub card_elsewhere: bool,
+    /// New words pass their level on to their forms in the reader.
+    pub forms_follow: bool,
+    /// Words saved before take the import's level and meaning, even a lower
+    /// level (for redoing an import), instead of "the better known wins".
+    pub replace: bool,
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        ImportOptions {
+            card_elsewhere: false,
+            forms_follow: true,
+            replace: false,
+        }
+    }
+}
+
 /// What an import did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImportSummary {
     /// Words that were not saved before.
     pub added: u32,
-    /// Saved words that the import knows better (e.g. level 2 → known).
+    /// Saved words that the import changed: known better (level 2 → known),
+    /// or, when replacing, any other level or meaning.
     pub upgraded: u32,
     /// Saved words already as known as the import says, or ignored.
     pub unchanged: u32,
@@ -40,10 +63,8 @@ impl Database {
     /// status, meaning and `source` (the badge, e.g. "Anki · French
     /// vocabulary"). A saved word only changes if the import knows it better,
     /// and its meaning only fills an empty translation; nothing is ever
-    /// downgraded or removed. With `card_elsewhere` (words from Anki), the
-    /// words are never sent to AnkiDroid, so no duplicate card is made.
-    /// `forms_follow` sets whether new words pass their level on to their
-    /// forms in the reader; words saved before keep their setting.
+    /// downgraded or removed, unless `options.replace` asks for the import's
+    /// levels and meanings. See [`ImportOptions`] for the rest.
     ///
     /// # Errors
     /// Returns `NotFound` if the language is not stored, and a database error
@@ -52,8 +73,7 @@ impl Database {
         &self,
         language_code: &str,
         source: &str,
-        card_elsewhere: bool,
-        forms_follow: bool,
+        options: ImportOptions,
         words: &[ImportedWord],
     ) -> Result<ImportSummary, DbError> {
         if self.language(language_code)?.is_none() {
@@ -93,8 +113,8 @@ impl Database {
                             word.status.code(),
                             meaning,
                             source,
-                            card_elsewhere,
-                            forms_follow
+                            options.card_elsewhere,
+                            options.forms_follow
                         ],
                         |row| row.get::<_, i64>(0),
                     )?
@@ -104,26 +124,37 @@ impl Database {
                         .ok()
                         .and_then(Status::from_code)
                         .unwrap_or(word.status);
-                    let better = current != Status::Ignored && rank(word.status) > rank(current);
-                    let status = if better { word.status } else { current };
-                    if better {
+                    let changed = if options.replace {
+                        word.status != current || (!meaning.is_empty() && meaning != translation)
+                    } else {
+                        current != Status::Ignored && rank(word.status) > rank(current)
+                    };
+                    let status =
+                        if changed && (options.replace || rank(word.status) > rank(current)) {
+                            word.status
+                        } else {
+                            current
+                        };
+                    if changed {
                         summary.upgraded += 1;
                     } else {
                         summary.unchanged += 1;
                     }
                     // A word from Anki has a card there: unless Allreads made one
                     // already, it must not make another.
-                    let elsewhere = card_elsewhere && self.anki_link(id)?.is_none();
+                    let elsewhere = options.card_elsewhere && self.anki_link(id)?.is_none();
+                    // Replacing: the import's meaning, when it has one; else only an empty one is filled.
                     transaction.execute(
                         "UPDATE term SET status = ?2,
-                             translation = CASE WHEN translation = '' THEN ?3 ELSE translation END,
+                             translation = CASE WHEN ?5 AND ?3 <> '' THEN ?3
+                                                WHEN translation = '' THEN ?3 ELSE translation END,
                              card_elsewhere = MAX(card_elsewhere, ?4)
                          WHERE id = ?1",
-                        params![id, status.code(), meaning, elsewhere],
+                        params![id, status.code(), meaning, elsewhere, options.replace],
                     )?;
                     // Only a word that changed may need its card updated.
                     let filled = translation.is_empty() && !meaning.is_empty();
-                    if !better && !filled {
+                    if !changed && !filled {
                         continue;
                     }
                     id
@@ -145,10 +176,126 @@ impl Database {
         transaction.commit()?;
         Ok(summary)
     }
+
+    /// Where the words in `language_code` were imported from ("Anki · Refold
+    /// FR1K", "CSV · mots.csv"), with how many words each still has, most
+    /// first. The vocabulary check is left out: it has its own undo.
+    ///
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn import_sources(&self, language_code: &str) -> Result<Vec<(String, usize)>, DbError> {
+        let mut statement = self.conn().prepare(
+            "SELECT imported_from, COUNT(*) FROM term
+             WHERE language_code = ?1 AND imported_from <> '' AND imported_from <> ?2
+             GROUP BY imported_from ORDER BY COUNT(*) DESC, imported_from",
+        )?;
+        let rows = statement.query_map(
+            params![language_code, super::vocab_check::VOCABULARY_CHECK_SOURCE],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        let mut sources = Vec::new();
+        for row in rows {
+            let (source, count) = row?;
+            sources.push((source, usize::try_from(count).unwrap_or(0)));
+        }
+        Ok(sources)
+    }
+
+    /// Removes the words imported from `source` in `language_code`, e.g. to
+    /// take back an import that went wrong. Words that have a card Allreads
+    /// made in `AnkiDroid` stay. Words saved before the import keep the badge
+    /// they had, so they are not touched. Returns how many were removed.
+    ///
+    /// # Errors
+    /// Returns a database error if a statement fails (then nothing is removed).
+    pub fn remove_imported(&self, language_code: &str, source: &str) -> Result<usize, DbError> {
+        let transaction = self.conn().unchecked_transaction()?;
+        let removed = transaction.execute(
+            "DELETE FROM term
+             WHERE language_code = ?1 AND imported_from = ?2 AND imported_from <> ''
+               AND id NOT IN (SELECT term_id FROM anki_link)",
+            params![language_code, source],
+        )?;
+        self.record_word_counts(Some(language_code))?;
+        transaction.commit()?;
+        Ok(removed)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn replacing_takes_the_imports_levels_and_meanings() {
+        let db = french_db();
+        let options = ImportOptions {
+            card_elsewhere: true,
+            ..ImportOptions::default()
+        };
+        db.import_words(
+            "fr",
+            "Anki · A",
+            options,
+            &[word("chat", Some("cat"), Status::WellKnown)],
+        )
+        .unwrap();
+        // Without replacing, a lower level changes nothing.
+        let lower = [word("chat", Some("tomcat"), Status::Learning(2))];
+        let kept = db.import_words("fr", "Anki · A", options, &lower).unwrap();
+        assert_eq!(kept.unchanged, 1);
+        let replace = ImportOptions {
+            replace: true,
+            ..options
+        };
+        let done = db.import_words("fr", "Anki · A", replace, &lower).unwrap();
+        assert_eq!(done.upgraded, 1);
+        let chat = db.find_term("fr", "chat").unwrap().unwrap();
+        assert_eq!(chat.status, Status::Learning(2));
+        assert_eq!(chat.translation, "tomcat");
+        // The same again: nothing left to change.
+        assert_eq!(
+            db.import_words("fr", "Anki · A", replace, &lower)
+                .unwrap()
+                .unchanged,
+            1
+        );
+    }
+
+    #[test]
+    fn an_imports_words_can_be_removed_by_source() {
+        let db = french_db();
+        db.save_term(&new_term("chien", Status::Learning(1)))
+            .unwrap();
+        let options = ImportOptions::default();
+        db.import_words(
+            "fr",
+            "CSV · a.csv",
+            options,
+            &[
+                word("chat", None, Status::WellKnown),
+                word("maison", None, Status::WellKnown),
+                // Saved before: keeps its own badge, so it is not removed.
+                word("chien", None, Status::WellKnown),
+            ],
+        )
+        .unwrap();
+        db.import_words(
+            "fr",
+            "Anki · B",
+            options,
+            &[word("lire", None, Status::WellKnown)],
+        )
+        .unwrap();
+        assert_eq!(
+            db.import_sources("fr").unwrap(),
+            vec![("CSV · a.csv".to_string(), 2), ("Anki · B".to_string(), 1)]
+        );
+        assert_eq!(db.remove_imported("fr", "CSV · a.csv").unwrap(), 2);
+        assert!(db.find_term("fr", "chat").unwrap().is_none());
+        assert!(db.find_term("fr", "chien").unwrap().is_some());
+        assert!(db.find_term("fr", "lire").unwrap().is_some());
+        assert_eq!(db.remove_imported("fr", "").unwrap(), 0);
+    }
+
     use super::*;
     use crate::db::tests_support::{french_db, new_term};
 
@@ -167,8 +314,11 @@ mod tests {
             .import_words(
                 "fr",
                 "Anki · Vocabulaire",
-                true,
-                true,
+                ImportOptions {
+                    card_elsewhere: true,
+                    forms_follow: true,
+                    replace: false,
+                },
                 &[word("Chat", Some("cat"), Status::WellKnown)],
             )
             .unwrap();
@@ -205,8 +355,11 @@ mod tests {
             .import_words(
                 "fr",
                 "Anki · A",
-                true,
-                true,
+                ImportOptions {
+                    card_elsewhere: true,
+                    forms_follow: true,
+                    replace: false,
+                },
                 &[
                     word("chien", Some("hound"), Status::Learning(2)),
                     word("oiseau", Some("bird"), Status::WellKnown),
@@ -246,16 +399,22 @@ mod tests {
         db.import_words(
             "fr",
             "Anki · A",
-            true,
-            true,
+            ImportOptions {
+                card_elsewhere: true,
+                forms_follow: true,
+                replace: false,
+            },
             &[word("chat", None, Status::Learning(2))],
         )
         .unwrap();
         db.import_words(
             "fr",
             "CSV · mots.csv",
-            false,
-            true,
+            ImportOptions {
+                card_elsewhere: false,
+                forms_follow: true,
+                replace: false,
+            },
             &[word("chien", None, Status::Learning(2))],
         )
         .unwrap();
@@ -282,8 +441,11 @@ mod tests {
             db.import_words(
                 "zz",
                 "x",
-                false,
-                true,
+                ImportOptions {
+                    card_elsewhere: false,
+                    forms_follow: true,
+                    replace: false
+                },
                 &[word("a", None, Status::WellKnown)]
             ),
             Err(DbError::NotFound { .. })

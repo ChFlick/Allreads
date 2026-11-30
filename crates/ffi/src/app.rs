@@ -23,10 +23,10 @@ use allreads_core::word_tally;
 use crate::error::{poisoned, AllreadsError};
 use crate::records::{
     saturate_u32, AnkiNote, AnkiNoteType, AvailableDictionary, BookDifficulty, BookDifficultyOf,
-    BookMeta, BookSummary, Chapter, ChapterBlock, DeepLKeyStatus, DictionaryLookup, ImportGroup,
-    ImportRow, ImportStatus, ImportSummary, InstalledDictionary, LanguageInfo, MarkedKnown,
-    PhraseMark, PhraseSuggestion, PreparedText, SavedTerm, TermInput, Token, Translation,
-    WordProgress, WordStatus,
+    BookMeta, BookSummary, Chapter, ChapterBlock, DeepLKeyStatus, DictionaryLookup,
+    ImportFieldGuess, ImportGroup, ImportOptions, ImportRow, ImportSourceCount, ImportStatus,
+    ImportSummary, InstalledDictionary, LanguageInfo, MarkedKnown, PhraseMark, PhraseSuggestion,
+    PreparedText, SavedTerm, TermInput, Token, Translation, WordProgress, WordStatus,
 };
 
 /// How many opened books `App` keeps in memory.
@@ -422,6 +422,66 @@ impl App {
         Ok(allreads_core::import::clean_word(&raw, &articles))
     }
 
+    /// A meaning field as the import would store it (tags, sounds and extra
+    /// spaces gone), for the samples on the import screen.
+    #[must_use]
+    pub fn clean_import_meaning(&self, raw: String) -> Option<String> {
+        allreads_core::import::clean_meaning(&raw)
+    }
+
+    /// The fields an import of `group` most likely wants: the word (not an
+    /// index or a sentence) and, if one is named like it, the meaning.
+    ///
+    /// # Errors
+    /// Returns `Missing` for an unknown language.
+    pub fn guess_import_fields(
+        &self,
+        language_code: String,
+        group: ImportGroup,
+    ) -> Result<ImportFieldGuess, AllreadsError> {
+        let articles = self.articles(&language_code)?;
+        let notes: Vec<Vec<String>> = group.notes.into_iter().map(|note| note.fields).collect();
+        let guess = allreads_core::import::guess_fields(&group.fields, &notes, &articles);
+        Ok(ImportFieldGuess {
+            word: guess.word.and_then(|f| u32::try_from(f).ok()),
+            meaning: guess.meaning.and_then(|f| u32::try_from(f).ok()),
+        })
+    }
+
+    /// Where the language's words were imported from, with how many words
+    /// each still has (the vocabulary check is left out).
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be read.
+    pub fn import_sources(
+        &self,
+        language_code: String,
+    ) -> Result<Vec<ImportSourceCount>, AllreadsError> {
+        Ok(self
+            .db()?
+            .import_sources(&language_code)?
+            .into_iter()
+            .map(|(source, words)| ImportSourceCount {
+                source,
+                words: u32::try_from(words).unwrap_or(u32::MAX),
+            })
+            .collect())
+    }
+
+    /// Removes the words imported from `source` (those with an `AnkiDroid`
+    /// card Allreads made stay). Returns how many were removed.
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be written.
+    pub fn remove_imported(
+        &self,
+        language_code: String,
+        source: String,
+    ) -> Result<u32, AllreadsError> {
+        let removed = self.db()?.remove_imported(&language_code, &source)?;
+        Ok(u32::try_from(removed).unwrap_or(u32::MAX))
+    }
+
     /// Reads a file to import words from: an Anki deck (`.apkg`, `.colpkg`),
     /// one group per note type with review progress; or a text export (Anki's
     /// "Notes in Plain Text", CSV, TSV), one group named after the file.
@@ -482,10 +542,9 @@ impl App {
         &self,
         language_code: String,
         source: String,
-        from_anki: bool,
         rows: Vec<ImportRow>,
         status: ImportStatus,
-        forms_follow: bool,
+        options: ImportOptions,
     ) -> Result<ImportSummary, AllreadsError> {
         use allreads_core::db::import::ImportedWord;
         use allreads_core::import::{clean_meaning, clean_word, status_for};
@@ -524,8 +583,11 @@ impl App {
         let done = self.db()?.import_words(
             &language_code,
             source.trim(),
-            from_anki,
-            forms_follow,
+            allreads_core::db::import::ImportOptions {
+                card_elsewhere: options.from_anki,
+                forms_follow: options.forms_follow,
+                replace: options.replace,
+            },
             &words,
         )?;
         Ok(ImportSummary {
@@ -1854,10 +1916,13 @@ mod tests {
             .import_words(
                 "fr".into(),
                 "Anki · Animaux".into(),
-                true,
                 rows.clone(),
                 ImportStatus::FollowReviews,
-                true,
+                ImportOptions {
+                    from_anki: true,
+                    forms_follow: true,
+                    replace: false,
+                },
             )
             .unwrap();
         assert_eq!((summary.added, summary.skipped), (2, 2));
@@ -1882,12 +1947,15 @@ mod tests {
             .import_words(
                 "fr".into(),
                 "Anki · Animaux".into(),
-                true,
                 rows,
                 ImportStatus::Fixed {
                     status: WordStatus::Learning { level: 1 },
                 },
-                true,
+                ImportOptions {
+                    from_anki: true,
+                    forms_follow: true,
+                    replace: false,
+                },
             )
             .unwrap();
         assert_eq!(
@@ -1898,12 +1966,15 @@ mod tests {
             .import_words(
                 "fr".into(),
                 "x".into(),
-                false,
                 Vec::new(),
                 ImportStatus::Fixed {
                     status: WordStatus::New
                 },
-                true,
+                ImportOptions {
+                    from_anki: false,
+                    forms_follow: true,
+                    replace: false
+                },
             )
             .is_err());
     }
@@ -2047,12 +2118,15 @@ mod tests {
         app.import_words(
             "fr".into(),
             "List".into(),
-            false,
             vec![row],
             ImportStatus::Fixed {
                 status: WordStatus::WellKnown,
             },
-            false,
+            ImportOptions {
+                from_anki: false,
+                forms_follow: false,
+                replace: false,
+            },
         )
         .unwrap();
         assert_eq!(lisait(&app), (Some(WordStatus::New), None));

@@ -39,6 +39,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
+import uniffi.allreads_ffi.ImportSourceCount
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -139,7 +142,12 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                 importing = true
             }
         },
+        onRemoveImported = viewModel::showImportSources,
     )
+
+    state.importSources?.let { sources ->
+        RemoveImportedDialog(sources, onRemove = viewModel::removeImported, onDismiss = viewModel::closeImportSources)
+    }
 
     // The import screen rises over the list and sinks back when done.
     AnimatedVisibility(
@@ -315,9 +323,9 @@ private fun TermEditor(
     }
 }
 
-/** The ⋮ menu next to the search, with the import. */
+/** The ⋮ menu next to the search: import, and taking an import back. */
 @Composable
-private fun WordsMenu(onImport: () -> Unit) {
+private fun WordsMenu(onImport: () -> Unit, onRemoveImported: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.padding(end = 8.dp)) {
         IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_2)) }
@@ -326,8 +334,51 @@ private fun WordsMenu(onImport: () -> Unit) {
                 open = false
                 onImport()
             })
+            DropdownMenuItem(text = { Text(stringResource(R.string.remove_imported_words)) }, onClick = {
+                open = false
+                onRemoveImported()
+            })
         }
     }
+}
+
+/** "Remove imported words…": pick an import source, see how many words it has, remove them. */
+@Composable
+private fun RemoveImportedDialog(sources: List<ImportSourceCount>, onRemove: (String) -> Unit, onDismiss: () -> Unit) {
+    var chosen by remember(sources) { mutableStateOf(sources.firstOrNull()?.source) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.remove_imported_words)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (sources.isEmpty()) {
+                    Text(stringResource(R.string.no_imported_words))
+                } else {
+                    Text(
+                        stringResource(R.string.remove_imported_words_text),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                sources.forEach { source ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = chosen == source.source, onClick = { chosen = source.source }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = chosen == source.source, onClick = null)
+                        Text(
+                            pluralStringResource(R.plurals.source_words, source.words.toInt(), source.source, source.words.toInt()),
+                            modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = chosen != null, onClick = { chosen?.let(onRemove) }) { Text(stringResource(R.string.remove)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** The word list without its view model, so it can be shown in previews and screenshots. */
@@ -343,6 +394,7 @@ fun WordsContent(
     onToggleWaiting: () -> Unit = {},
     onSource: (WordSource) -> Unit = {},
     onImport: (() -> Unit)? = null,
+    onRemoveImported: () -> Unit = {},
     onRaise: (SavedTerm) -> Unit = {},
     onForget: (SavedTerm) -> Unit = {},
 ) {
@@ -374,7 +426,7 @@ fun WordsContent(
             Column(Modifier.statusBarsPadding().padding(top = 8.dp, bottom = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SearchPill(state.query, AppText.get(R.string.search_words_or_translations), onQuery = onSearch, modifier = Modifier.weight(1f))
-                    onImport?.let { WordsMenu(it) }
+                    onImport?.let { WordsMenu(it, onRemoveImported) }
                 }
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp),

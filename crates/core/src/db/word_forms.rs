@@ -163,10 +163,28 @@ mod tests {
             meaning: None,
             status: Status::WellKnown,
         };
-        db.import_words("fr", "List", false, false, &[word("manger")])
-            .unwrap();
-        db.import_words("fr", "List", false, true, &[word("boire")])
-            .unwrap();
+        db.import_words(
+            "fr",
+            "List",
+            crate::db::import::ImportOptions {
+                card_elsewhere: false,
+                forms_follow: false,
+                replace: false,
+            },
+            &[word("manger")],
+        )
+        .unwrap();
+        db.import_words(
+            "fr",
+            "List",
+            crate::db::import::ImportOptions {
+                card_elsewhere: false,
+                forms_follow: true,
+                replace: false,
+            },
+            &[word("boire")],
+        )
+        .unwrap();
         let followed = db.followed_statuses("fr").unwrap();
         assert_eq!(followed.get("manger"), None);
         assert_eq!(followed.get("boire"), Some(&Status::WellKnown));

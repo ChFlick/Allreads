@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.ImportGroup
 import uniffi.allreads_ffi.ImportRow
+import uniffi.allreads_ffi.ImportOptions
 import uniffi.allreads_ffi.ImportStatus
 import uniffi.allreads_ffi.ImportSummary
 import uniffi.allreads_ffi.WordStatus
@@ -33,8 +34,8 @@ import uniffi.allreads_ffi.WordStatus
 /** The fields picked in one group: which holds the word (null: skip the group) and the meaning. */
 data class FieldChoice(val word: Int? = null, val meaning: Int? = null)
 
-/** A sample note: the raw word field and what the import would make of it. */
-data class Sample(val raw: String, val word: String?)
+/** A sample note: the raw word field, what the import would make of it, and its meaning. */
+data class Sample(val raw: String, val word: String?, val meaning: String? = null)
 
 data class AnkiImportState(
     val access: AnkiAccess? = null,
@@ -53,6 +54,10 @@ data class AnkiImportState(
     val level: WordStatus = WordStatus.WellKnown,
     /** Whether the words' forms take their level in the reader ("lire" colours "lisait"). */
     val formsFollow: Boolean = true,
+    /** Words saved before take the import's level and meaning (redoing an import). */
+    val replace: Boolean = false,
+    /** How many words "Remove the words it added" took back, once done. */
+    val removed: Int? = null,
     val reading: Boolean = false,
     val importing: Boolean = false,
     val summary: ImportSummary? = null,
@@ -103,7 +108,34 @@ class AnkiImportViewModel(
 
     fun chooseLanguage(code: String) {
         _state.update { it.copy(language = code) }
-        refreshSamples()
+        guessFields()
+    }
+
+    /** Whether the fields were picked by hand; until then a new guess may replace them. */
+    private var picked = false
+
+    /**
+     * Picks each group's word and meaning field as the core guesses them
+     * (not an "Index" or a sentence field), unless the user already chose.
+     */
+    private fun guessFields() {
+        val state = _state.value
+        val language = state.language
+        if (language == null || picked || state.groups.isEmpty()) {
+            refreshSamples()
+            return
+        }
+        viewModelScope.launch {
+            // The first notes are enough to judge a field, and far less to send to the core.
+            val choices = state.groups.map { group ->
+                runCatching { repository.guessImportFields(language, group.copy(notes = group.notes.take(50))) }
+                    .map { FieldChoice(word = it.word?.toInt(), meaning = it.meaning?.toInt()) }
+                    .getOrDefault(FieldChoice())
+            }
+            if (picked) return@launch
+            _state.update { if (it.groups == state.groups) it.copy(choices = choices) else it }
+            refreshSamples()
+        }
     }
 
     /** Reads an AnkiDroid deck (subdecks included). */
@@ -168,15 +200,24 @@ class AnkiImportViewModel(
                     { state.copy(reading = false, error = describe(it)) },
                 )
             }
+            picked = false
+            guessFields()
         }
     }
 
     fun chooseWordField(group: Int, field: Int?) {
+        picked = true
         updateChoice(group) { it.copy(word = field) }
         refreshSamples()
     }
 
-    fun chooseMeaningField(group: Int, field: Int?) = updateChoice(group) { it.copy(meaning = field) }
+    fun chooseMeaningField(group: Int, field: Int?) {
+        picked = true
+        updateChoice(group) { it.copy(meaning = field) }
+        refreshSamples()
+    }
+
+    fun setReplace(on: Boolean) = _state.update { it.copy(replace = on) }
 
     fun followReviews(on: Boolean) = _state.update { it.copy(followReviews = on) }
 
@@ -198,7 +239,8 @@ class AnkiImportViewModel(
                 val field = choice.word ?: return@mapIndexedNotNull null
                 index to group.notes.take(3).map { note ->
                     val raw = note.fields.getOrElse(field) { "" }
-                    Sample(raw, runCatching { repository.cleanImportWord(language, raw) }.getOrNull())
+                    val meaning = choice.meaning?.let { note.fields.getOrNull(it) }?.let { runCatching { repository.cleanImportMeaning(it) }.getOrNull() }
+                    Sample(raw, runCatching { repository.cleanImportWord(language, raw) }.getOrNull(), meaning)
                 }
             }.toMap()
             // Cancelled by a newer choice: its samples are the ones to show.
@@ -224,10 +266,29 @@ class AnkiImportViewModel(
         _state.update { it.copy(importing = true, error = null) }
         viewModelScope.launch {
             val result = runCatching {
-                repository.importWords(language, state.source ?: AppText.get(R.string.import_label), state.fromAnki, rows, status, state.formsFollow)
+                repository.importWords(
+                    language,
+                    state.source ?: AppText.get(R.string.import_label),
+                    rows,
+                    status,
+                    ImportOptions(fromAnki = state.fromAnki, formsFollow = state.formsFollow, replace = state.replace),
+                )
             }
             _state.update {
                 it.copy(importing = false, summary = result.getOrNull(), error = result.exceptionOrNull()?.let(::describe))
+            }
+        }
+    }
+
+    /** Takes back the words this import added (words saved before keep their level). */
+    fun removeImported() {
+        val state = _state.value
+        val language = state.language ?: return
+        val source = state.source ?: AppText.get(R.string.import_label)
+        viewModelScope.launch {
+            val result = runCatching { repository.removeImported(language, source) }
+            _state.update {
+                it.copy(removed = result.getOrNull()?.toInt(), error = result.exceptionOrNull()?.let(::describe))
             }
         }
     }

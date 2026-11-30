@@ -36,6 +36,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
@@ -102,7 +103,18 @@ fun AnkiImportScreen(viewModel: AnkiImportViewModel, onClose: () -> Unit) {
                         )
                     }
                     StatusSection(state, onFollow = viewModel::followReviews, onLevel = viewModel::chooseLevel)
-                    FormsFollowRow(state.formsFollow, onChange = viewModel::setFormsFollow)
+                    CheckRow(
+                        state.replace,
+                        stringResource(R.string.replace_saved_words),
+                        stringResource(R.string.replace_saved_words_text),
+                        onChange = viewModel::setReplace,
+                    )
+                    CheckRow(
+                        state.formsFollow,
+                        stringResource(R.string.forms_follow_on_import),
+                        stringResource(R.string.forms_follow_on_import_text),
+                        onChange = viewModel::setFormsFollow,
+                    )
                     if (state.importing) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Button(onClick = viewModel::import, enabled = state.canImport, modifier = Modifier.fillMaxWidth()) {
                         Text(pluralStringResource(R.plurals.import_notes, state.noteCount, "%,d".format(state.noteCount)))
@@ -119,6 +131,21 @@ fun AnkiImportScreen(viewModel: AnkiImportViewModel, onClose: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    // A bad import (wrong field, wrong deck) can be taken back here, or later from Words → ⋮.
+                    val removed = state.removed
+                    if (removed == null) {
+                        if (summary.added > 0u) {
+                            OutlinedButton(onClick = viewModel::removeImported, modifier = Modifier.fillMaxWidth()) {
+                                Text(pluralStringResource(R.plurals.remove_the_words_it_added, summary.added.toInt(), summary.added.toInt()))
+                            }
+                        }
+                    } else {
+                        Text(
+                            pluralStringResource(R.plurals.words_removed, removed, removed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.done)) }
                 }
             }
@@ -182,12 +209,22 @@ private fun GroupCard(
                     options = listOf<Pair<String, Int?>>(AppText.get(R.string.none) to null) + fields,
                     onSelect = onMeaning,
                 )
+                // What the import makes of the first notes: the word it saves, and its meaning.
                 samples.forEach { sample ->
+                    val word = sample.word ?: stringResource(R.string.skipped)
                     Text(
-                        stringResource(R.string.text_7, sample.raw.take(40), sample.word ?: "(skipped)"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (sample.meaning != null) "$word · ${sample.meaning}" else word,
+                        style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // Whole sentences in the word field: most likely the wrong field.
+                if (samples.count { (it.word?.split(' ')?.size ?: 0) >= 5 } * 2 > samples.size) {
+                    Text(
+                        stringResource(R.string.these_look_like_sentences),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
             }
@@ -195,18 +232,18 @@ private fun GroupCard(
     }
 }
 
-/** Whether the imported words' forms take their level ("lire" colours "lisait"). */
+/** A choice for the import, with a line explaining it. */
 @Composable
-private fun FormsFollowRow(checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun CheckRow(checked: Boolean, title: String, text: String, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = checked, onCheckedChange = null)
         Column(Modifier.padding(start = 8.dp)) {
-            Text(stringResource(R.string.forms_follow_on_import))
+            Text(title)
             Text(
-                stringResource(R.string.forms_follow_on_import_text),
+                text,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -249,7 +286,7 @@ private fun StatusSection(state: AnkiImportState, onFollow: (Boolean) -> Unit, o
             }
         }
     }
-    Text(
+    if (!state.replace) Text(
         stringResource(R.string.a_word_you_already_have),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
