@@ -33,6 +33,7 @@ mod tests {
         WordKinds {
             parts_of_speech: parts.iter().map(|p| (*p).to_string()).collect(),
             lemmas: lemmas.iter().map(|l| (*l).to_string()).collect(),
+            dictionary_form: None,
         }
     }
 

@@ -174,6 +174,12 @@ pub fn add_frequencies(
     let mut conn = Connection::open(dictionary).map_err(|e| e.to_string())?;
     let entries = keys(&conn, "SELECT DISTINCT key FROM entry")?;
     let form_lemmas = form_links(&conn)?;
+    // How common each word is in the source, for choosing among the
+    // dictionary forms a form could belong to.
+    let mut source_frequency: HashMap<String, f64> = HashMap::new();
+    for record in &records {
+        *source_frequency.entry(rules.term_key(&record.form)).or_default() += record.per_million;
+    }
 
     // Each dictionary form's total frequency, and the forms counted under it.
     let mut totals: HashMap<String, f64> = HashMap::new();
@@ -193,11 +199,17 @@ pub fn add_frequencies(
                 Some(form.clone())
             } else {
                 form_lemmas.get(&form).and_then(|lemmas| {
-                    // A form of several words counts under one that has an entry.
+                    // A form of several words counts under the most common one
+                    // with an entry ("les": "le" or "la", not "elles"); never
+                    // under an affix ("-eau").
+                    let usable = |l: &&String| !l.starts_with('-') && !l.ends_with('-');
+                    let frequency = |l: &String| source_frequency.get(l).copied().unwrap_or(0.0);
                     lemmas
                         .iter()
-                        .find(|l| entries.contains(*l))
-                        .or(lemmas.first())
+                        .filter(usable)
+                        .filter(|l| entries.contains(*l))
+                        .max_by(|a, b| frequency(a).total_cmp(&frequency(b)))
+                        .or_else(|| lemmas.iter().find(usable))
                         .cloned()
                 })
             }

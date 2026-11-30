@@ -10,7 +10,7 @@ use crate::reader::{parse_blocks, ParsedChapter};
 use crate::text::{capitalises_nouns, LanguageRules, PARSER_VERSION};
 
 /// Bumped when the counting rules change, so books are counted again.
-pub const TALLY_VERSION: i64 = 3;
+pub const TALLY_VERSION: i64 = 4;
 
 /// What a count depends on: the parser, the counting rules, and the offline
 /// dictionary (its pair and build date, or `None`). A book whose stored
@@ -162,12 +162,13 @@ impl Tally {
                     && evidence.capital_inside > 0;
                 // The same rule as for saving (`common_form`): a common word is never a name.
                 let is_name = kinds.is_name_only() || (!kinds.is_common() && always_capital);
-                // Only a form of exactly one word: "suis" (être, suivre) stays itself.
-                let lemma_key = match kinds.lemmas.as_slice() {
-                    [lemma] if kinds.parts_of_speech.is_empty() => Some(rules.term_key(lemma)),
-                    _ => None,
-                }
-                .filter(|lemma| !lemma.is_empty() && *lemma != key);
+                // The dictionary form it most likely belongs to ("suis" → "être"
+                // with word frequencies; without them only an unambiguous form).
+                let lemma_key = kinds
+                    .dictionary_form
+                    .as_deref()
+                    .map(|lemma| rules.term_key(lemma))
+                    .filter(|lemma| !lemma.is_empty() && *lemma != key);
                 let word = BookWord {
                     count: evidence.count,
                     lemma_key,
@@ -202,10 +203,18 @@ mod tests {
         }
     }
 
+    /// Kinds as a dictionary without word frequencies gives them.
     fn kinds(parts: &[&str], lemmas: &[&str]) -> WordKinds {
+        let lemmas: Vec<String> = lemmas.iter().map(|l| (*l).to_string()).collect();
         WordKinds {
             parts_of_speech: parts.iter().map(|p| (*p).to_string()).collect(),
-            lemmas: lemmas.iter().map(|l| (*l).to_string()).collect(),
+            dictionary_form: crate::dictionary::pick_dictionary_form(
+                "",
+                !parts.is_empty(),
+                &lemmas,
+                &|_| None,
+            ),
+            lemmas,
         }
     }
 
