@@ -1079,8 +1079,17 @@ mod tests {
             meaning: Some("cat".into()),
             status: Status::WellKnown,
         };
-        db.import_words("fr", "Anki · Vocabulaire", true, true, &[imported])
-            .unwrap();
+        db.import_words(
+            "fr",
+            "Anki · Vocabulaire",
+            crate::db::import::ImportOptions {
+                card_elsewhere: true,
+                forms_follow: true,
+                replace: false,
+            },
+            &[imported],
+        )
+        .unwrap();
         let id = db.find_term("fr", "chat").unwrap().unwrap().id;
 
         db.delete_term(id).unwrap();

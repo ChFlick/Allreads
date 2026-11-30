@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.allreads_ffi.SavedTerm
+import uniffi.allreads_ffi.ImportSourceCount
 import io.github.chflick.allreads.ui.theme.longLabel
 import uniffi.allreads_ffi.WordProgress
 import uniffi.allreads_ffi.TermInput
@@ -48,6 +49,8 @@ data class WordsState(
     val progress: WordProgress = WordProgress(emptyList(), 0u),
     /** The last swipe, offered for undo. */
     val undo: WordUndo? = null,
+    /** Import sources offered by "Remove imported words…", while its dialog is open. */
+    val importSources: List<ImportSourceCount>? = null,
 ) {
     /**
      * The words the list is made of. A form the vocabulary check marked
@@ -195,6 +198,37 @@ class WordsViewModel(
     fun chooseLanguage(code: String) {
         _state.update { it.copy(language = code, terms = emptyList()) }
         refresh()
+    }
+
+    /** Opens "Remove imported words…" with the language's import sources. */
+    fun showImportSources() {
+        val language = _state.value.language ?: return
+        viewModelScope.launch {
+            val sources = runCatching { repository.importSources(language) }
+            _state.update {
+                it.copy(importSources = sources.getOrNull(), message = sources.exceptionOrNull()?.let(::describe))
+            }
+        }
+    }
+
+    fun closeImportSources() = _state.update { it.copy(importSources = null) }
+
+    /** Removes the words imported from `source`, then reloads the list. */
+    fun removeImported(source: String) {
+        val language = _state.value.language ?: return
+        _state.update { it.copy(importSources = null) }
+        viewModelScope.launch {
+            val result = runCatching { repository.removeImported(language, source).toInt() }
+            _state.update { state ->
+                state.copy(
+                    message = result.fold(
+                        { AppText.plural(R.plurals.words_removed, it, it) },
+                        { describe(it) },
+                    ),
+                )
+            }
+            refresh()
+        }
     }
 
     fun search(query: String) = _state.update { it.copy(query = query) }

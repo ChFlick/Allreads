@@ -396,6 +396,25 @@
     <string name="forms_follow_on_import_text">\"lire\" also colours \"lisait\", \"lu\"… while you read.</string>
     <string name="follows_hint">Its level comes from \"%1$s\". Change that word, or switch off \"Word forms follow their word\" in Settings → Text &amp; page.</string>
     <string name="level_through">%1$s through \"%2$s\"</string>
+    <string name="replace_saved_words">Replace levels and meanings of words you already have</string>
+    <string name="replace_saved_words_text">For redoing an import: saved words take this import\'s level and meaning, even a lower level.</string>
+    <string name="skipped">(skipped)</string>
+    <string name="these_look_like_sentences">These look like sentences, not words: is this the right field?</string>
+    <plurals name="remove_the_words_it_added">
+        <item quantity="one">Remove the word it added</item>
+        <item quantity="other">Remove the %1$d words it added</item>
+    </plurals>
+    <plurals name="words_removed">
+        <item quantity="one">%1$d word removed.</item>
+        <item quantity="other">%1$d words removed.</item>
+    </plurals>
+    <string name="remove_imported_words">Remove imported words…</string>
+    <string name="remove_imported_words_text">Removes the words an import added. Words you had saved before keep their level, and words with a card Allreads made stay.</string>
+    <string name="no_imported_words">No imported words in this language.</string>
+    <plurals name="source_words">
+        <item quantity="one">%1$s · %2$d word</item>
+        <item quantity="other">%1$s · %2$d words</item>
+    </plurals>
     <string name="getting_started">Getting started</string>
     <string name="get_the_language_dictionary">Get the %1$s dictionary</string>
     <string name="setup_dictionary_text">Meanings without a connection, better counts of new words, and the vocabulary check.</string>

@@ -6,6 +6,9 @@ import uniffi.allreads_ffi.MarkedKnown
 import uniffi.allreads_ffi.BookDifficulty
 import uniffi.allreads_ffi.ImportGroup
 import uniffi.allreads_ffi.ImportRow
+import uniffi.allreads_ffi.ImportSourceCount
+import uniffi.allreads_ffi.ImportFieldGuess
+import uniffi.allreads_ffi.ImportOptions
 import uniffi.allreads_ffi.ImportStatus
 import uniffi.allreads_ffi.ImportSummary
 import uniffi.allreads_ffi.BookDifficultyOf
@@ -87,11 +90,23 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     suspend fun importWords(
         languageCode: String,
         source: String,
-        fromAnki: Boolean,
         rows: List<ImportRow>,
         status: ImportStatus,
-        formsFollow: Boolean,
-    ): ImportSummary = io { app.importWords(languageCode, source, fromAnki, rows, status, formsFollow) }
+        options: ImportOptions,
+    ): ImportSummary = io { app.importWords(languageCode, source, rows, status, options) }
+
+    /** A meaning field as the import would store it. */
+    suspend fun cleanImportMeaning(raw: String): String? = io { app.cleanImportMeaning(raw) }
+
+    /** The word and meaning fields an import of `group` most likely wants. */
+    suspend fun guessImportFields(languageCode: String, group: ImportGroup): ImportFieldGuess =
+        io { app.guessImportFields(languageCode, group) }
+
+    /** Where the language's words were imported from, with their counts. */
+    suspend fun importSources(languageCode: String): List<ImportSourceCount> = io { app.importSources(languageCode) }
+
+    /** Removes the words imported from `source`; returns how many. */
+    suspend fun removeImported(languageCode: String, source: String): UInt = io { app.removeImported(languageCode, source) }
 
     /** Tells the core whether word forms take their word's level in the reader. */
     suspend fun setFormsFollowWord(on: Boolean) = io { app.setFormsFollowWord(on) }
