@@ -178,7 +178,9 @@ pub fn add_frequencies(
     // dictionary forms a form could belong to.
     let mut source_frequency: HashMap<String, f64> = HashMap::new();
     for record in &records {
-        *source_frequency.entry(rules.term_key(&record.form)).or_default() += record.per_million;
+        *source_frequency
+            .entry(rules.term_key(&record.form))
+            .or_default() += record.per_million;
     }
 
     // Each dictionary form's total frequency, and the forms counted under it.
