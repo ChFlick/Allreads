@@ -69,6 +69,16 @@ About 20–30 minutes.
 - [ ] About: the licences open; the GitHub link opens the browser.
 - [ ] **Interface text:** nothing shows up blank or as a raw key anywhere. (All text moved into resource files on 2026-11-27, so any empty label would be a bug.)
 
+## 8. Since the checklist was written (5 min)
+
+- [ ] **Dictionary update:** Settings → Dictionaries shows "Update available" for French; Update downloads it, and books get new "% new" numbers afterwards.
+- [ ] **Check forms:** Words → Check forms lists words like "est" (Dictionary "être", Use it) and "il" (a word of its own, Clear it); after fixing, the chip disappears.
+- [ ] **Dictionary-form chips:** tapping "suis" in a book shows "être" / "suivre" under Dictionary form; one tap picks one.
+- [ ] **Forms follow their word:** with "lire" saved, "lisait" shows its colour and the drawer says "… through "lire""; Settings → Learning switches it off, and the colours and the library's "% new" change.
+- [ ] **Forget + Undo in the drawer:** set a word back to new, tap Undo: it comes back (a vocabulary-check word with its "and N forms").
+- [ ] **Import from Anki:** fields are picked automatically (not "Index"), the samples show word · meaning, "Replace levels" redoes an import, and "Remove the N words it added" takes it back.
+- [ ] **Getting started card** appears after the first import, its buttons open the right Settings pages, and the dictionary downloads from the card.
+
 ## Notes
 
 <!-- Problems found, one per line, with the section number. -->
