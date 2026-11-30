@@ -97,6 +97,30 @@ pub struct CatalogBook {
     pub words: u64,
 }
 
+/// The reader's saved words as the reader colours them: each word's own
+/// level, and the levels dictionary forms pass on to their forms
+/// (`Database::followed_statuses`; empty when forms do not follow).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SavedLevels {
+    pub own: HashMap<String, Status>,
+    pub followed: HashMap<String, Status>,
+}
+
+impl SavedLevels {
+    /// Each saved word passing its own level on to its forms, ignored ones
+    /// aside: what the reader shows when forms follow their word and no form
+    /// names a dictionary form of its own.
+    #[must_use]
+    pub fn following(own: HashMap<String, Status>) -> Self {
+        let followed = own
+            .iter()
+            .filter(|(_, status)| **status != Status::Ignored)
+            .map(|(key, status)| (key.clone(), *status))
+            .collect();
+        SavedLevels { own, followed }
+    }
+}
+
 /// How well a catalog book fits the reader's saved words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BookFit {
@@ -224,8 +248,8 @@ impl Catalog {
     ///
     /// # Errors
     /// Returns `Format` for damaged counts and `Sql` if the catalog cannot be read.
-    pub fn fit(&self, statuses: &HashMap<String, Status>) -> Result<Vec<BookFit>, CatalogError> {
-        let states = self.word_states(statuses);
+    pub fn fit(&self, levels: &SavedLevels) -> Result<Vec<BookFit>, CatalogError> {
+        let states = self.word_states(levels);
         let mut fits = Vec::with_capacity(self.books.len());
         for book in &self.books {
             let mut tally = Tally::default();
@@ -247,10 +271,10 @@ impl Catalog {
     pub fn top_new_words(
         &self,
         book_id: i64,
-        statuses: &HashMap<String, Status>,
+        levels: &SavedLevels,
         limit: usize,
     ) -> Result<Vec<(String, u32)>, CatalogError> {
-        let states = self.word_states(statuses);
+        let states = self.word_states(levels);
         let mut new_groups: HashMap<u32, u32> = HashMap::new();
         for (id, count) in self.counts(book_id)? {
             let (status, group) = states.get(id as usize).copied().unwrap_or((None, id));
@@ -268,9 +292,10 @@ impl Catalog {
             .collect())
     }
 
-    /// Each word's status (its own, else its dictionary form's) and the id it
-    /// is counted under (its dictionary form's, if it has one), by word id.
-    fn word_states(&self, statuses: &HashMap<String, Status>) -> Vec<(Option<Status>, u32)> {
+    /// Each word's status (its own, else the one its dictionary form passes
+    /// on, as in the reader) and the id it is counted under (its dictionary
+    /// form's, if it has one), by word id.
+    fn word_states(&self, levels: &SavedLevels) -> Vec<(Option<Status>, u32)> {
         self.words
             .iter()
             .enumerate()
@@ -280,9 +305,10 @@ impl Catalog {
                     .lemma
                     .and_then(|l| self.words.get(l as usize))
                     .map(|l| &l.key);
-                let status = statuses
+                let status = levels
+                    .own
                     .get(&word.key)
-                    .or_else(|| lemma_key.and_then(|k| statuses.get(k)))
+                    .or_else(|| lemma_key.and_then(|k| levels.followed.get(k)))
                     .copied();
                 (status, word.lemma.unwrap_or(id))
             })

@@ -1336,28 +1336,32 @@ impl App {
         &self,
         language_code: String,
     ) -> Result<Vec<FormCheck>, AllreadsError> {
-        // The words to ask about, read before the dictionary is opened, so
-        // the two locks are never held together.
+        // Exactly the words the check looks at (no vocabulary-check marks, no
+        // phrases), read before the dictionary is opened, so the two locks
+        // are never held together.
         let keys: Vec<String> = self
             .db()?
-            .terms(&language_code)?
+            .terms_with_dictionary_form(&language_code)?
             .into_iter()
-            .filter(|t| t.lemma.as_deref().is_some_and(|l| !l.trim().is_empty()))
-            .map(|t| t.text)
+            .map(|(key, _, _)| key)
             .collect();
-        let forms = self.with_dictionary(&language_code, |dictionary| {
-            let mut forms = HashMap::new();
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let verdicts = self.with_dictionary(&language_code, |dictionary| {
+            let mut verdicts = HashMap::new();
             for key in &keys {
-                forms.insert(key.clone(), dictionary.word_kinds(key)?.dictionary_form);
+                verdicts.insert(key.clone(), dictionary.form_verdict(key)?);
             }
-            Ok(forms)
+            Ok(verdicts)
         })?;
-        let Some(forms) = forms else {
+        let Some(verdicts) = verdicts else {
             return Ok(Vec::new());
         };
+        // A word saved since the keys were read was not looked up: left alone.
         let checks = self
             .db()?
-            .dictionary_form_checks(&language_code, &|key| forms.get(key).cloned().flatten())?;
+            .dictionary_form_checks(&language_code, &|key| verdicts.get(key).cloned().flatten())?;
         Ok(checks
             .into_iter()
             .map(|c| FormCheck {

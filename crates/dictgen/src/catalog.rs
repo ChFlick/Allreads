@@ -196,7 +196,10 @@ mod tests {
         assert_eq!(total, summary.running_words);
         assert!(total > 0);
         // Nothing saved: every word is new.
-        for fit in catalog.fit(&HashMap::new()).unwrap() {
+        for fit in catalog
+            .fit(&allreads_core::catalog::SavedLevels::default())
+            .unwrap()
+        {
             assert_eq!(fit.difficulty.new_words, fit.difficulty.words);
         }
     }

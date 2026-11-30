@@ -145,3 +145,11 @@ The dictionary list loaded quickly in the phone's browser but took very long in 
 ## 2026-11-29: word forms follow their word, without saving them
 
 A word list of dictionary forms coloured few words in books, as every form was new. Instead of saving each form as a word (thousands of rows, a cluttered word list, cards to avoid), the reader gives a form without a level of its own the level of its dictionary form, looked up when a chapter opens. It is on by default and can be switched off in Settings; each import also chooses for its own words (`term.forms_follow`). The vocabulary check still saves forms, grouped under their word in the list.
+
+## 2026-11-30: dictionary forms by likelihood; difficulty and Find a book as the reader colours
+
+Wiktionary links many words to several dictionary forms (affixes, Old French, pronoun paradigms), and taking the first alphabetically gave "elles" → "-eau" and "est" → "estre". A word's dictionary form is now the most common plausible candidate by word frequency, with a word that is more common itself, or has meanings of its own and no far more common candidate (×10), staying itself. The drawer's suggestion and book counting use the same rule; Words → Check forms flags only stored forms the dictionary does not back (never a plausible one like "suis" → "suivre").
+
+Book difficulty and Find a book's estimate now take the levels the reader shows: forms follow their word only with the switch on and for words whose import allowed it, a saved form passes its level on to its dictionary form's other forms, and ignored words pass nothing on (before, an ignored dictionary form made its forms count as known). So the three numbers agree.
+
+Rejected: saving only dictionary forms for the vocabulary check. Its forms come from the frequency source (Lexique), which links more forms than the dictionary's cautious pick, and stored forms work with the switch off and before a book is counted.

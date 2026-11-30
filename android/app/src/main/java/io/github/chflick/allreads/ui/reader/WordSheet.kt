@@ -378,15 +378,19 @@ fun WordSheetContent(
             }
             // The dictionary's candidates, likeliest first ("suis": être, suivre): one tap
             // picks one. Phrases and the word itself are left out.
+            // Compared as the dictionary keys words: any case, either apostrophe.
+            fun keyOf(text: String) = text.trim().lowercase().replace('’', '\'')
+            val own = keyOf(word.saved?.termKey ?: word.text)
             val candidates = word.dictionary?.forms.orEmpty().map { it.lemma }
-                .filter { it.isNotBlank() && ' ' !in it && it != word.text.lowercase() }
-                .distinct()
+                .filter { it.isNotBlank() && ' ' !in it && keyOf(it) != own }
+                .distinctBy(::keyOf)
                 .take(4)
-            if (candidates.isNotEmpty() && (candidates.size > 1 || candidates.first() != draft.lemma)) {
+            val chosen = keyOf(draft.lemma)
+            if (candidates.isNotEmpty() && (candidates.size > 1 || keyOf(candidates.first()) != chosen)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
                     candidates.forEach { candidate ->
                         FilterChip(
-                            selected = candidate == draft.lemma,
+                            selected = keyOf(candidate) == chosen,
                             onClick = {
                                 draft.lemma = candidate
                                 draft.typed = true

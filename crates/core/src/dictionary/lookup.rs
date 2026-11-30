@@ -110,6 +110,21 @@ impl Lookup {
     }
 }
 
+/// What the dictionary says about a word's dictionary form, for checking a
+/// saved one (see [`Dictionary::form_verdict`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormVerdict {
+    /// The likeliest dictionary form ([`pick_dictionary_form`]), if any.
+    pub pick: Option<String>,
+    /// Dictionary forms that make sense for the word: no affixes or phrases,
+    /// and with word frequencies only ones more common than the word itself
+    /// ("lire" for "lit", "suivre" for "suis"; not "ils" for "il", nor the
+    /// unranked Old French "estre").
+    pub plausible: Vec<String>,
+    /// The word has meanings of its own ("lit", bed; "il", he).
+    pub has_entries: bool,
+}
+
 /// How much more common a dictionary form must be than a word with meanings
 /// of its own before the word counts as its form: "est" (east, rank 1,057)
 /// and "fait" (fact, 217) are forms of "être" (1) and "faire" (20); "lit"
@@ -316,6 +331,63 @@ impl Dictionary {
             lemmas,
             &|word| ranks.get(word).copied(),
         ))
+    }
+
+    /// What the dictionary says about `key`'s dictionary form, or `None` when
+    /// it does not know the word at all.
+    ///
+    /// # Errors
+    /// Returns `Sqlite` if a query fails.
+    pub fn form_verdict(&self, key: &str) -> Result<Option<FormVerdict>, DictionaryError> {
+        let kinds = self.word_kinds(key)?;
+        if kinds.parts_of_speech.is_empty() && kinds.lemmas.is_empty() {
+            return Ok(None);
+        }
+        let frequencies = self.has_frequencies()?;
+        // Files without word frequencies have no `frequency` table to ask.
+        let mut statement = if frequencies {
+            Some(
+                self.conn
+                    .prepare_cached("SELECT rank FROM frequency WHERE key = ?1")?,
+            )
+        } else {
+            None
+        };
+        let mut rank = |word: &str| -> Result<Option<i64>, DictionaryError> {
+            match statement.as_mut() {
+                Some(statement) => Ok(statement.query_row([word], |row| row.get(0)).optional()?),
+                None => Ok(None),
+            }
+        };
+        let own = rank(key)?;
+        let mut plausible = Vec::new();
+        for lemma in &kinds.lemmas {
+            if lemma.is_empty()
+                || lemma == key
+                || lemma.starts_with('-')
+                || lemma.ends_with('-')
+                || lemma.contains(' ')
+            {
+                continue;
+            }
+            let fits = if frequencies {
+                match (rank(lemma)?, own) {
+                    (Some(r), Some(own)) => r < own,
+                    (Some(_), None) => true,
+                    (None, _) => false,
+                }
+            } else {
+                true
+            };
+            if fits {
+                plausible.push(lemma.clone());
+            }
+        }
+        Ok(Some(FormVerdict {
+            pick: kinds.dictionary_form,
+            plausible,
+            has_entries: !kinds.parts_of_speech.is_empty(),
+        }))
     }
 
     /// The frequency source's name, if the file has word frequencies.

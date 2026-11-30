@@ -247,9 +247,16 @@ impl Database {
     }
 
     /// Fills the temporary table `followed_status` with the levels dictionary
-    /// forms pass on to their forms, per language, for the difficulty query.
-    /// Empty when word forms do not follow their word.
+    /// forms pass on to their forms, for the books' languages, for the
+    /// difficulty query. Empty when word forms do not follow their word.
+    /// Built once and reused while nothing in the database has changed since
+    /// (the connection's change count), so counting book after book does
+    /// not rebuild it each time.
     fn load_followed_statuses(&self) -> Result<(), DbError> {
+        let changes = self.conn().total_changes();
+        if self.followed_built_at.get() == Some(changes) {
+            return Ok(());
+        }
         self.conn().execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS followed_status (
                  language_code TEXT NOT NULL,
@@ -257,15 +264,31 @@ impl Database {
                  status        INTEGER NOT NULL,
                  PRIMARY KEY (language_code, key)
              );
+             SAVEPOINT followed;
              DELETE FROM temp.followed_status;",
         )?;
+        let filled = self.fill_followed_statuses();
+        // One savepoint for all the rows: written together, or not at all.
+        let end = if filled.is_ok() {
+            "RELEASE followed;"
+        } else {
+            "ROLLBACK TO followed; RELEASE followed;"
+        };
+        self.conn().execute_batch(end)?;
+        filled?;
+        self.followed_built_at
+            .set(Some(self.conn().total_changes()));
+        Ok(())
+    }
+
+    fn fill_followed_statuses(&self) -> Result<(), DbError> {
         if !self.forms_follow_word()? {
             return Ok(());
         }
         let languages: Vec<String> = {
             let mut statement = self
                 .conn()
-                .prepare_cached("SELECT DISTINCT language_code FROM term")?;
+                .prepare_cached("SELECT DISTINCT language_code FROM book")?;
             let rows = statement.query_map([], |row| row.get(0))?;
             rows.collect::<Result<_, _>>()?
         };
