@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{DictionaryError, FORMAT_VERSION};
 
@@ -55,6 +55,8 @@ pub struct WordKinds {
     pub parts_of_speech: Vec<String>,
     /// Distinct dictionary forms it is a form of, e.g. `["lire"]`.
     pub lemmas: Vec<String>,
+    /// The one it most likely belongs to, if any (see [`pick_dictionary_form`]).
+    pub dictionary_form: Option<String>,
 }
 
 impl WordKinds {
@@ -77,6 +79,8 @@ impl WordKinds {
 pub struct Lookup {
     pub entries: Vec<DictionaryEntry>,
     pub forms: Vec<FormOf>,
+    /// The dictionary form it most likely belongs to (see [`pick_dictionary_form`]).
+    pub dictionary_form: Option<String>,
 }
 
 impl Lookup {
@@ -95,14 +99,68 @@ impl Lookup {
         WordKinds {
             parts_of_speech: self.entries.iter().map(|e| e.pos.clone()).collect(),
             lemmas,
+            dictionary_form: self.dictionary_form.clone(),
         }
     }
 
-    /// The dictionary form to suggest for the Lemma field: the first lemma
-    /// this word is a form of, if any.
+    /// The dictionary form to suggest for the Lemma field, if any.
     #[must_use]
     pub fn suggested_lemma(&self) -> Option<&str> {
-        self.forms.first().map(|f| f.lemma.as_str())
+        self.dictionary_form.as_deref()
+    }
+}
+
+/// How much more common a dictionary form must be than a word with meanings
+/// of its own before the word counts as its form: "est" (east, rank 1,057)
+/// and "fait" (fact, 217) are forms of "être" (1) and "faire" (20); "lit"
+/// (bed, 337) beside "lire" (289) and "nous" (38) beside "je" (5) stay
+/// themselves.
+const OWN_WORD_MARGIN: usize = 10;
+
+/// The dictionary form a word most likely belongs to, among the `lemmas`
+/// the dictionary links it to. Affixes ("-eau") and phrases are left out.
+/// With word frequencies (`rank`, 0 = most common) the most common one wins
+/// ("suis": "être", not "suivre"; "est": "être", not Old French "estre"),
+/// unless the word itself is more common ("il" is no form of "ils"), or it
+/// has meanings of its own and the dictionary form is not far more common.
+/// Without frequencies, only a word without meanings of its own that is a
+/// form of exactly one word gets one.
+#[must_use]
+pub fn pick_dictionary_form(
+    key: &str,
+    has_own_entries: bool,
+    lemmas: &[String],
+    rank: &dyn Fn(&str) -> Option<usize>,
+) -> Option<String> {
+    let candidates: Vec<&String> = lemmas
+        .iter()
+        .filter(|l| {
+            !l.is_empty()
+                && l.as_str() != key
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && !l.contains(' ')
+        })
+        .collect();
+    let ranked = candidates
+        .iter()
+        .filter_map(|l| rank(l).map(|r| (r, *l)))
+        .min();
+    match ranked {
+        Some((best, lemma)) => {
+            let own = rank(key);
+            let beats_own = match own {
+                Some(own) if has_own_entries => best.saturating_mul(OWN_WORD_MARGIN) < own,
+                Some(own) => best < own,
+                None => true,
+            };
+            beats_own.then(|| lemma.clone())
+        }
+        // No frequencies for any candidate: only the unambiguous case.
+        None => match candidates.as_slice() {
+            [lemma] if !has_own_entries => Some((*lemma).clone()),
+            _ => None,
+        },
     }
 }
 
@@ -216,10 +274,48 @@ impl Dictionary {
         let lemmas = forms
             .query_map([key], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
+        let parts_of_speech: Vec<String> = parts_of_speech;
+        let lemmas: Vec<String> = lemmas;
+        let dictionary_form = self.dictionary_form(key, !parts_of_speech.is_empty(), &lemmas)?;
         Ok(WordKinds {
             parts_of_speech,
             lemmas,
+            dictionary_form,
         })
+    }
+
+    /// The dictionary form `key` most likely belongs to, by
+    /// [`pick_dictionary_form`] with this file's word frequencies.
+    ///
+    /// # Errors
+    /// Returns `Sqlite` if a query fails.
+    pub fn dictionary_form(
+        &self,
+        key: &str,
+        has_own_entries: bool,
+        lemmas: &[String],
+    ) -> Result<Option<String>, DictionaryError> {
+        if lemmas.is_empty() {
+            return Ok(None);
+        }
+        let mut ranks = std::collections::HashMap::new();
+        if self.has_frequencies()? {
+            let mut statement = self
+                .conn
+                .prepare_cached("SELECT rank FROM frequency WHERE key = ?1")?;
+            for word in lemmas.iter().map(String::as_str).chain([key]) {
+                let rank: Option<i64> = statement.query_row([word], |row| row.get(0)).optional()?;
+                if let Some(rank) = rank.and_then(|r| usize::try_from(r).ok()) {
+                    ranks.insert(word.to_string(), rank);
+                }
+            }
+        }
+        Ok(pick_dictionary_form(
+            key,
+            has_own_entries,
+            lemmas,
+            &|word| ranks.get(word).copied(),
+        ))
     }
 
     /// The frequency source's name, if the file has word frequencies.
@@ -341,10 +437,22 @@ impl Dictionary {
                     tags: row.get(2)?,
                 })
             })?
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<FormOf>, _>>()?;
+        let entries: Vec<DictionaryEntry> = entries.into_iter().map(|(_, entry)| entry).collect();
+        // Affixes ("-eau" for "elles") say nothing useful about a word in a book.
+        let mut forms: Vec<FormOf> = forms
+            .into_iter()
+            .filter(|f| !f.lemma.starts_with('-') && !f.lemma.ends_with('-'))
+            .collect();
+        let mut lemmas: Vec<String> = forms.iter().map(|f| f.lemma.clone()).collect();
+        lemmas.dedup();
+        let dictionary_form = self.dictionary_form(key, !entries.is_empty(), &lemmas)?;
+        // The likely dictionary form first ("est": être before estre).
+        forms.sort_by_key(|f| Some(&f.lemma) != dictionary_form.as_ref());
         Ok(Lookup {
-            entries: entries.into_iter().map(|(_, entry)| entry).collect(),
+            entries,
             forms,
+            dictionary_form,
         })
     }
 }
@@ -370,7 +478,66 @@ mod tests {
         assert_eq!(lit.entries[0].senses, ["bed", "layer"]);
         assert_eq!(lit.entries[0].ipa, "/li/");
         assert_eq!(lit.entries[0].synonyms, ["couche", "couchette"]);
-        assert_eq!(lit.suggested_lemma(), Some("lire"));
+        // A word with meanings of its own ("bed") is not prefilled as a form
+        // of "lire" without word frequencies to say which is likelier.
+        assert_eq!(lit.forms[0].lemma, "lire");
+        assert_eq!(lit.suggested_lemma(), None);
+        assert_eq!(
+            dictionary.lookup("lisait").unwrap().suggested_lemma(),
+            Some("lire")
+        );
+    }
+
+    #[test]
+    fn the_likeliest_dictionary_form_is_picked() {
+        let lemmas =
+            |words: &[&str]| -> Vec<String> { words.iter().map(|w| (*w).to_string()).collect() };
+        // Ranks as in the French data.
+        let rank = |word: &str| match word {
+            "être" => Some(1),
+            "la" => Some(3),
+            "le" => Some(4),
+            "il" => Some(9),
+            "elles" => Some(12),
+            "elle" => Some(28),
+            "ils" => Some(52),
+            "suivre" => Some(80),
+            "lire" => Some(289),
+            "lit" => Some(337),
+            "est" => Some(1057),
+            "je" => Some(5),
+            "nous" => Some(38),
+            "faire" => Some(20),
+            "fait" => Some(217),
+            _ => None,
+        };
+        let pick = |key: &str, own: bool, words: &[&str]| {
+            pick_dictionary_form(key, own, &lemmas(words), &rank)
+        };
+        assert_eq!(
+            pick("est", true, &["estre", "être"]).as_deref(),
+            Some("être")
+        );
+        assert_eq!(
+            pick("suis", false, &["estre", "suivre", "être"]).as_deref(),
+            Some("être")
+        );
+        assert_eq!(
+            pick("les", false, &["elles", "ils", "la", "le", "lea"]).as_deref(),
+            Some("la")
+        );
+        assert_eq!(pick("elles", false, &["-eau", "-el", "elle"]), None);
+        assert_eq!(pick("il", false, &["ils"]), None);
+        assert_eq!(pick("lit", true, &["lire"]), None);
+        assert_eq!(pick("nous", true, &["je"]), None);
+        assert_eq!(
+            pick("fait", true, &["faire", "s'en faire"]).as_deref(),
+            Some("faire")
+        );
+        assert_eq!(pick("lisait", false, &["lire"]).as_deref(), Some("lire"));
+        // Unranked: only the one plain case.
+        assert_eq!(pick("xyz", false, &["-x", "abc"]).as_deref(), Some("abc"));
+        assert_eq!(pick("xyz", false, &["abc", "abd"]), None);
     }
 
     #[test]

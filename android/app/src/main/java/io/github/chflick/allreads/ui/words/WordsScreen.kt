@@ -72,6 +72,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
@@ -182,44 +188,71 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TermRow(term: SavedTerm, forms: Int, onClick: () -> Unit) {
     val dark = LocalDarkTheme.current
     val edge = term.status.highlight(dark) ?: MaterialTheme.colorScheme.outlineVariant
-    ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
-        leadingContent = {
-            // The level's colour down the left edge: scanning the list shows its shape.
-            Box(Modifier.width(4.dp).height(40.dp).background(edge, MaterialTheme.shapes.extraSmall))
-        },
-        headlineContent = { Text(term.displayText, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata)) },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                // "believe · croire": a form says which word it belongs to.
-                val lemma = term.lemma?.takeIf { it.isNotBlank() && it != term.termKey }
-                if (term.translation.isNotBlank() || lemma != null) {
-                    Text(buildAnnotatedString {
+    // The same padding on every row, and a level bar as tall as the row's text.
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .height(IntrinsicSize.Min)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // The level's colour down the left edge: scanning the list shows its shape.
+        Box(Modifier.width(4.dp).fillMaxHeight().background(edge, MaterialTheme.shapes.extraSmall))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The word and its level on one line, so the pill sits by the word on every row.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    term.displayText,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = Literata, fontWeight = FontWeight.Normal),
+                    modifier = Modifier.weight(1f),
+                )
+                StatusPill(term.status, short = true)
+            }
+            // "believe · croire": a form says which word it belongs to.
+            val lemma = term.lemma?.takeIf { it.isNotBlank() && it != term.termKey }
+            if (term.translation.isNotBlank() || lemma != null) {
+                Text(
+                    buildAnnotatedString {
                         append(term.translation)
                         if (lemma != null) {
                             if (term.translation.isNotBlank()) append(" · ")
                             withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(lemma) }
                         }
-                    })
-                }
-                SourceBadge(term.importedFrom)
-                // The forms the vocabulary check marked with this word, listed under it.
-                if (forms > 0) {
-                    Text(
-                        pluralStringResource(R.plurals.and_forms, forms, forms),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (term.waitingForAnki) SourceBadge(AppText.get(R.string.not_in_ankidroid_yet))
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        },
-        trailingContent = { StatusPill(term.status, short = true) },
-    )
+            // Badges and notes share one line, so they add one line at most.
+            val waiting = term.waitingForAnki
+            if (term.importedFrom.isNotBlank() || forms > 0 || waiting) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SourceBadge(term.importedFrom)
+                    if (waiting) SourceBadge(AppText.get(R.string.not_in_ankidroid_yet))
+                    // The forms the vocabulary check marked with this word, listed under it.
+                    if (forms > 0) {
+                        Text(
+                            pluralStringResource(R.plurals.and_forms, forms, forms),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -501,7 +534,14 @@ fun WordsContent(
                         ProgressStrip(state.progress, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
                 }
-                items(visible, key = { it.id }) { term ->
+                itemsIndexed(visible, key = { _, term -> term.id }) { index, term ->
+                    // Thin lines between words, starting at the text, as in the library.
+                    if (index > 0) {
+                        HorizontalDivider(
+                            Modifier.padding(start = 32.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                    }
                     SwipeableTermRow(term, state.formCounts[term.termKey] ?: 0, onClick = { onEdit(term) }, onRaise = { onRaise(term) }, onForget = { toForget = term })
                 }
             }
