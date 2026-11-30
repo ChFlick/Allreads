@@ -312,6 +312,15 @@ private fun CatalogRow(
 /** "● 4 % new · 120 to learn": the share of new words and the new words met five times or more. */
 @Composable
 private fun FitLine(book: CatalogBook) {
+    if (!book.counted) {
+        // Listed before its words were counted: Get it, and the library counts it.
+        Text(
+            stringResource(R.string.not_counted_yet),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
     val percent = book.difficulty.newPercent
     Row(verticalAlignment = Alignment.CenterVertically) {
         DotLabel(difficultyColour(percent), AppText.get(R.string.new_label, newPercentText(percent)))
@@ -342,7 +351,9 @@ private fun GetButton(getting: Boolean, importedId: Long?, onGet: () -> Unit, on
 private fun metaLine(book: CatalogBook): String = listOfNotNull(
     book.author.ifBlank { null },
     book.year?.toString(),
-    AppText.get(R.string.thousand_words, ((book.difficulty.words.toLong() + 500) / 1000).toInt().coerceAtLeast(1)),
+    book.takeIf { it.counted }?.let {
+        AppText.get(R.string.thousand_words, ((it.difficulty.words.toLong() + 500) / 1000).toInt().coerceAtLeast(1))
+    },
 ).joinToString(" · ")
 
 /** A book's details: what it is, how it fits, and the new words it would teach most. */

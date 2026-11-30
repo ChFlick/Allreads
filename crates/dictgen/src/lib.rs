@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod frequency;
 pub mod kaikki;
+pub mod wikisource;
 pub mod writer;
 
 use std::fs::File;

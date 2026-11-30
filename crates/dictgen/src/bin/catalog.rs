@@ -18,9 +18,10 @@ struct Args {
     /// The books, one JSON object per line (id, title, author, subjects, url, popularity, year).
     #[arg(long)]
     list: PathBuf,
-    /// The folder with the books as `<id>.epub`.
+    /// The folder with the books as `<id>.epub`. Without it, the books are
+    /// listed without word counts ("not counted yet" in the app).
     #[arg(long)]
-    books: PathBuf,
+    books: Option<PathBuf>,
     /// The offline dictionary to count with, as the app does once it is installed.
     #[arg(long)]
     dictionary: Option<PathBuf>,
@@ -39,7 +40,7 @@ fn main() -> ExitCode {
     let args = Args::parse();
     match allreads_dictgen::catalog::build_catalog(
         &args.list,
-        &args.books,
+        args.books.as_deref(),
         args.dictionary.as_deref(),
         &args.language,
         &args.output,

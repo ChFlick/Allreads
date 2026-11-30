@@ -153,3 +153,7 @@ Wiktionary links many words to several dictionary forms (affixes, Old French, pr
 Book difficulty and Find a book's estimate now take the levels the reader shows: forms follow their word only with the switch on and for words whose import allowed it, a saved form passes its level on to its dictionary form's other forms, and ignored words pass nothing on (before, an ignored dictionary form made its forms count as known). So the three numbers agree.
 
 Rejected: saving only dictionary forms for the vocabulary check. Its forms come from the frequency source (Lexique), which links more forms than the dictionary's cautious pick, and stored forms work with the switch off and before a book is counted.
+
+## 2026-11-30: book lists first without word counts
+
+The French book list is published from Wikisource's catalog feed alone, so no book is downloaded to build it: 8,225 finished texts with title, author, year and EPUB link. Find a book shows them as "words not counted yet" until counts come (a later step that downloads each book once); a book is counted as soon as it is imported. Parts of larger works (sub-pages) are left out, as the feed gives no length and they are mostly single poems or plays.

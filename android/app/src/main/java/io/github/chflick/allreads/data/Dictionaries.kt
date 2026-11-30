@@ -306,7 +306,8 @@ class HttpFetcher : Fetcher {
         val client: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(30, TimeUnit.SECONDS)
+                // Wikisource builds an EPUB when asked, which can take a while for a long book.
+                .readTimeout(60, TimeUnit.SECONDS)
                 .fastFallback(true)
                 .build()
         }

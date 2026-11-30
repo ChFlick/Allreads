@@ -58,6 +58,7 @@ dependencies = [
  "allreads-core",
  "clap",
  "flate2",
+ "quick-xml",
  "rusqlite",
  "serde",
  "serde_json",
