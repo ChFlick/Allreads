@@ -157,3 +157,7 @@ Rejected: saving only dictionary forms for the vocabulary check. Its forms come 
 ## 2026-11-30: book lists first without word counts
 
 The French book list is published from Wikisource's catalog feed alone, so no book is downloaded to build it: 8,225 finished texts with title, author, year and EPUB link. Find a book shows them as "words not counted yet" until counts come (a later step that downloads each book once); a book is counted as soon as it is imported. Parts of larger works (sub-pages) are left out, as the feed gives no length and they are mostly single poems or plays.
+
+## 2026-11-30: book list counts per dictionary form, top 20,000
+
+Counting every word form of 8,225 books would make a ~40 MB download. Measured on 200 sample books: counts per dictionary form, for the 20,000 most common across the list, are a third of the size and give the same share of new words for readers knowing up to 15,000 dictionary forms (words beyond count as new, which they almost always are). Storing only which words occur, without counts, was rejected: up to 26 points off for beginners. With "forms follow their word" switched off, a book list still judges forms by their dictionary form, as it no longer keeps them apart.

@@ -169,25 +169,26 @@ Core `word_tally`.
 
 ## Find a book (book lists)
 
-**Status:** the French list is published without word counts (step 1): 8,225 books from French Wikisource, listed from its catalog feed without downloading any book. Counting every book (step 2) waits.
+**Status:** the French list is published (8,225 books from French Wikisource). Word counts are added run by run: each run of the Book lists workflow downloads and counts books not counted yet; the others show as "words not counted yet".
 
 **File** (`catalogs/<language>.sqlite`, core `catalog`):
 
 | Table | What |
 |---|---|
 | `info` | `format`, `language`, `count_stamp`, `built` |
-| `word` | Every word once, numbered by how common it is across the list (0 = most common), with its dictionary form's number |
-| `book` | Title, author, subjects, EPUB link, popularity, year, running words, and `counts`: the book's (word number, count) pairs, packed as varints (about 2 bytes a word) |
+| `word` | The 20,000 most common dictionary forms across the list, numbered by how common they are (0 = most common). Lists built before 2026-12 hold every word form, with its dictionary form's number |
+| `book` | Title, author, subjects, EPUB link, popularity, year, running words, and `counts`: the book's (dictionary form number, count) pairs, packed as varints. Running words of dictionary forms beyond the 20,000 count as new |
 
-Every word of every book is kept exactly. 20 French novels take 1.4 MB (720 KB compressed), so 500 books come to about 12 MB.
+Counts are kept per dictionary form ("lisait" under "lire"), for the 20,000 most common. On a sample of 200 Wikisource books this is a third of the size of keeping every word form, with the same share of new words for readers knowing up to 15,000 dictionary forms. About 8 KB a book: around 20–25 MB for all 8,225 French books (download on Wi-Fi).
 
-**Build** (`book-lists.yml`, run by hand):
-1. Download French Wikisource's OPDS feed (`ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml`, every finished text, CC BY-SA).
-2. `dictgen --bin wikisource` turns it into the book list: title, author, year, EPUB link, and an id made from the page name (the same on every run). Parts of a larger work (sub-pages, often single poems or plays) are left out.
-3. `dictgen --bin catalog --list books.jsonl` without `--books` writes the books with no word counts. With a folder of EPUBs it counts each one with the app's own counting (step 2).
-4. Upload `fr-books.sqlite.gz` to the `dictionaries` release and update `catalogs` in `dictionaries.json`, leaving the dictionaries as they are.
+**Build** (`book-lists.yml`, run by hand; input: hours to spend downloading, 5 by default):
+1. Restore the counts cache (each book's counts from earlier runs, per count stamp, in the Actions cache: no book is downloaded twice).
+2. Download the published French dictionary and French Wikisource's OPDS feed; `dictgen --bin wikisource` turns the feed into the book list (title, author, year, EPUB link, an id made from the page name; parts of larger works left out).
+3. `catalog --missing` lists the books without counts, newest first. They are downloaded one at a time with a pause, until the time is up, and counted into the cache every 500 books; the EPUBs are then deleted (only counts are kept).
+4. `catalog --counts-cache` builds the list: counted books with their counts, the rest without. Counted texts under 2,000 running words are left out.
+5. Save the cache, upload `fr-books.sqlite.gz` and update `catalogs` in `dictionaries.json`.
 
-French: 8,225 books, 1.4 MB (530 KB to download).
+Downloads: about 1 s per book from Wikisource's export service (200 of 200 worked in the sample), so all French books take two or three runs.
 
 **In the app:**
 - **Updates:** opening Find a book reads the published list; an installed book list with a newer build is downloaded in the background (on mobile data only up to 5 MB) and the books reload.

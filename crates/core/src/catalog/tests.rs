@@ -215,12 +215,9 @@ fn saved_statuses_are_read_by_term_key() {
 }
 
 #[test]
-fn forms_follow_their_word_only_as_in_the_reader() {
+fn a_saved_form_passes_its_level_on_only_while_forms_follow() {
     let dir = tempfile::tempdir().unwrap();
     let catalog = sample_catalog(&dir);
-    let own: HashMap<String, Status> = [("dormir".to_string(), Status::WellKnown)]
-        .into_iter()
-        .collect();
     let new_words = |levels: &SavedLevels| {
         catalog
             .fit(levels)
@@ -231,11 +228,53 @@ fn forms_follow_their_word_only_as_in_the_reader() {
             .difficulty
             .new_words
     };
-    let following = new_words(&SavedLevels::following(own.clone()));
-    // Forms not following: "dormait" (5 times) is new again.
-    let apart = new_words(&SavedLevels {
-        own,
-        followed: HashMap::new(),
-    });
-    assert_eq!(apart, following + 5);
+    // "dors" saved with dictionary form "dormir": it passes "known" on to
+    // "dormir" and its forms ("dormait" 5 times, "dormir" twice).
+    let following = SavedLevels {
+        own: HashMap::new(),
+        followed: [("dormir".to_string(), Status::WellKnown)]
+            .into_iter()
+            .collect(),
+    };
+    let apart = SavedLevels::default();
+    assert_eq!(new_words(&apart), new_words(&following) + 7);
+}
+
+#[test]
+fn words_beyond_the_kept_ones_count_as_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fr.sqlite");
+    // Keep the two most common dictionary forms only.
+    let mut writer = CatalogWriter::create(&path, "fr", "stamp", "2026-12-01")
+        .unwrap()
+        .keeping(2);
+    let words: HashMap<String, BookWord> = [
+        ("le", word(10, None, false)),
+        ("dormait", word(4, Some("dormir"), false)),
+        ("dors", word(2, Some("dormir"), false)),
+        ("misère", word(1, None, false)),
+    ]
+    .into_iter()
+    .map(|(k, w)| (k.to_string(), w))
+    .collect();
+    writer
+        .add_book(&book(1, "Livre", "", &[], 0), &words)
+        .unwrap();
+    writer.finish().unwrap();
+    let catalog = Catalog::open(&path).unwrap();
+    // "dormait" and "dors" are counted together as "dormir"; "misère" is left out.
+    assert_eq!(catalog.books()[0].words, 17);
+    let known: HashMap<String, Status> = [
+        ("le".to_string(), Status::WellKnown),
+        ("misère".to_string(), Status::WellKnown),
+    ]
+    .into_iter()
+    .collect();
+    let fit = catalog.fit(&SavedLevels::following(known)).unwrap();
+    // 17 running words: "le" known (10); "dormir" (6) new; "misère" (1) not
+    // listed, so new even though known.
+    assert_eq!(
+        (fit[0].difficulty.words, fit[0].difficulty.new_words),
+        (17, 7)
+    );
 }

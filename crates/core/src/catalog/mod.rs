@@ -257,6 +257,8 @@ impl Catalog {
                 let (status, group) = states.get(id as usize).copied().unwrap_or((None, id));
                 tally.add(status, group, count);
             }
+            // Words beyond the catalog's most common ones: not listed, so new.
+            tally.add_rest(book.words);
             fits.push(tally.into_fit(book.id));
         }
         Ok(fits)
@@ -305,10 +307,13 @@ impl Catalog {
                     .lemma
                     .and_then(|l| self.words.get(l as usize))
                     .map(|l| &l.key);
+                // Its own level, else the one its dictionary form passes on;
+                // a word listed as a dictionary form also takes what its saved
+                // forms pass on ("lire" from a saved "lis").
                 let status = levels
                     .own
                     .get(&word.key)
-                    .or_else(|| lemma_key.and_then(|k| levels.followed.get(k)))
+                    .or_else(|| levels.followed.get(lemma_key.unwrap_or(&word.key)))
                     .copied();
                 (status, word.lemma.unwrap_or(id))
             })
@@ -351,6 +356,14 @@ impl Tally {
             Some(Status::Learning(_)) => self.learning_words += u64::from(count),
             Some(Status::WellKnown | Status::Ignored) => {}
         }
+    }
+
+    /// Counts the running words of a `total`-word book that no listed word
+    /// covers (rare words a catalog leaves out) as new.
+    fn add_rest(&mut self, total: u64) {
+        let rest = total.saturating_sub(self.words);
+        self.words += rest;
+        self.new_words += rest;
     }
 
     fn into_fit(self, book_id: i64) -> BookFit {

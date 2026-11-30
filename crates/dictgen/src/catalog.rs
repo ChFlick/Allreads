@@ -48,13 +48,32 @@ pub struct CatalogSummary {
     /// Listed books whose EPUB was missing or could not be read.
     pub skipped: Vec<String>,
     pub running_words: u64,
+    /// Books with word counts (the rest are listed as not counted yet).
+    pub counted: usize,
+    /// Counted texts under [`MIN_WORDS`], left out.
+    pub short: usize,
 }
 
-/// Builds a catalog at `output` from the books in `list` and `books_dir`
-/// (`None`: no EPUBs, the books are listed without word counts and the app
-/// shows them as not counted yet),
-/// counted for `language` with the offline dictionary at `dictionary` (as the
-/// app counts them once that dictionary is installed).
+/// Counted texts shorter than this are left out: single poems, letters,
+/// articles, not something to read as a book.
+pub const MIN_WORDS: u64 = 2_000;
+
+/// How a build counts and filters.
+#[derive(Debug, Clone, Default)]
+pub struct CatalogOptions {
+    /// Keeps each book's counts between runs (see [`build_catalog`]).
+    pub counts_cache: Option<std::path::PathBuf>,
+    /// Counted texts shorter than this are left out (0: none are).
+    pub min_words: u64,
+}
+
+/// Builds a catalog at `output` from the books in `list`. Each book's words
+/// come from `counts_cache` (one file per book, kept between runs), else
+/// from its EPUB in `books_dir`, counted and then cached; a book with
+/// neither is listed without word counts ("not counted yet" in the app).
+/// `books_dir` and `counts_cache` may both be `None` for a list of books
+/// only. Books are counted for `language` with the offline dictionary at
+/// `dictionary`, as the app counts them once that dictionary is installed.
 ///
 /// # Errors
 /// Returns a message if the list, the dictionary or the output cannot be
@@ -66,7 +85,9 @@ pub fn build_catalog(
     language: &str,
     output: &Path,
     built: &str,
+    options: &CatalogOptions,
 ) -> Result<CatalogSummary, String> {
+    let counts_cache = options.counts_cache.as_deref();
     let preset = builtin_presets()
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -103,15 +124,33 @@ pub fn build_catalog(
         }
         let listed: ListedBook = serde_json::from_str(&line)
             .map_err(|e| format!("{} line {}: {e}", list.display(), number + 1))?;
-        let counted = match books_dir {
-            Some(books_dir) => count(
-                &books_dir.join(format!("{}.epub", listed.id)),
-                &rules,
-                language,
-                dictionary.as_ref().map(|_| lookup_ref),
-            ),
-            // Listed only: no words yet.
-            None => Ok(HashMap::new()),
+        // Counts from an earlier run, kept per count stamp (a new dictionary
+        // or counting rule starts afresh).
+        let cached = counts_cache.map(|dir| {
+            dir.join(cache_folder(&stamp))
+                .join(format!("{}.tsv", listed.id))
+        });
+        let epub = books_dir.map(|dir| dir.join(format!("{}.epub", listed.id)));
+        let counted = match (&cached, &epub) {
+            (Some(file), _) if file.exists() => read_counts(file),
+            (_, Some(epub)) if epub.exists() => {
+                let words = count(
+                    epub,
+                    &rules,
+                    language,
+                    dictionary.as_ref().map(|_| lookup_ref),
+                );
+                if let (Ok(words), Some(file)) = (&words, &cached) {
+                    write_counts(file, words)?;
+                }
+                words
+            }
+            // A missing EPUB with a books folder given: the download failed.
+            (_, Some(epub)) if counts_cache.is_none() => {
+                Err(format!("{} is missing", epub.display()))
+            }
+            // Not downloaded (yet): listed without counts.
+            _ => Ok(HashMap::new()),
         };
         let words = match counted {
             Ok(words) => words,
@@ -122,6 +161,18 @@ pub fn build_catalog(
                 continue;
             }
         };
+        let running: u64 = words
+            .values()
+            .filter(|w| !w.is_name)
+            .map(|w| u64::from(w.count))
+            .sum();
+        if !words.is_empty() && running < options.min_words {
+            summary.short += 1;
+            continue;
+        }
+        if !words.is_empty() {
+            summary.counted += 1;
+        }
         let book = NewCatalogBook {
             id: listed.id,
             title: listed.title,
@@ -144,6 +195,103 @@ pub fn build_catalog(
 }
 
 /// One book's words, counted as the app counts a library book.
+/// The listed books without cached counts for the stamp `dictionary` gives,
+/// newest first (books without a year last): what a run should download.
+/// As (id, EPUB link) pairs.
+///
+/// # Errors
+/// Returns a message if the list or the dictionary cannot be read.
+pub fn missing_books(
+    list: &Path,
+    dictionary: Option<&Path>,
+    language: &str,
+    counts_cache: &Path,
+) -> Result<Vec<(i64, String)>, String> {
+    let identity = match dictionary {
+        Some(path) => {
+            let d = Dictionary::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Some(dictionary_identity(
+                language,
+                d.meta("built").map_err(|e| e.to_string())?.as_deref(),
+            ))
+        }
+        None => None,
+    };
+    let folder = counts_cache.join(cache_folder(&count_stamp(identity.as_deref())));
+    let text = std::fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let mut missing = Vec::new();
+    for (number, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let listed: ListedBook = serde_json::from_str(line)
+            .map_err(|e| format!("{} line {}: {e}", list.display(), number + 1))?;
+        if !folder.join(format!("{}.tsv", listed.id)).exists() {
+            missing.push((listed.year, listed.id, listed.url));
+        }
+    }
+    missing.sort_by_key(|book| std::cmp::Reverse(book.0));
+    Ok(missing.into_iter().map(|(_, id, url)| (id, url)).collect())
+}
+
+/// The cache folder for a count stamp ("3.4/fr-en 2026-11-30" →
+/// "3.4_fr-en_2026-11-30"), safe as a file name.
+fn cache_folder(stamp: &str) -> String {
+    stamp
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// A book's counted words, one per line: key, count, dictionary form, name (0/1).
+fn write_counts(file: &Path, words: &HashMap<String, BookWord>) -> Result<(), String> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut text = String::new();
+    for (key, word) in words {
+        text.push_str(&format!(
+            "{key}\t{}\t{}\t{}\n",
+            word.count,
+            word.lemma_key.as_deref().unwrap_or(""),
+            u8::from(word.is_name)
+        ));
+    }
+    std::fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Reads what [`write_counts`] wrote.
+fn read_counts(file: &Path) -> Result<HashMap<String, BookWord>, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut words = HashMap::new();
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        let mut parts = line.split('\t');
+        let (Some(key), Some(count), Some(lemma), Some(name)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(format!("{}: damaged line", file.display()));
+        };
+        words.insert(
+            key.to_string(),
+            BookWord {
+                count: count
+                    .parse()
+                    .map_err(|_| format!("{}: damaged count", file.display()))?,
+                lemma_key: (!lemma.is_empty()).then(|| lemma.to_string()),
+                is_name: name == "1",
+            },
+        );
+    }
+    Ok(words)
+}
+
 fn count(
     path: &Path,
     rules: &LanguageRules,
@@ -164,6 +312,11 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../core/tests/fixtures")
             .join(name)
+    }
+
+    /// The test books are tiny: keep them all.
+    fn keep_all() -> CatalogOptions {
+        CatalogOptions::default()
     }
 
     #[test]
@@ -187,8 +340,16 @@ mod tests {
         )
         .unwrap();
         let output = dir.path().join("fr.sqlite");
-        let summary =
-            build_catalog(&list, Some(&books), None, "fr", &output, "2026-12-01").unwrap();
+        let summary = build_catalog(
+            &list,
+            Some(&books),
+            None,
+            "fr",
+            &output,
+            "2026-12-01",
+            &keep_all(),
+        )
+        .unwrap();
         assert_eq!(summary.books, 2);
         assert_eq!(summary.skipped.len(), 1);
         assert!(summary.skipped[0].starts_with("3 (Missing)"));
@@ -221,7 +382,8 @@ mod tests {
         )
         .unwrap();
         let output = dir.path().join("fr.sqlite");
-        let summary = build_catalog(&list, None, None, "fr", &output, "2026-12-01").unwrap();
+        let summary =
+            build_catalog(&list, None, None, "fr", &output, "2026-12-01", &keep_all()).unwrap();
         assert_eq!((summary.books, summary.running_words), (1, 0));
         let catalog = Catalog::open(&output).unwrap();
         assert_eq!(catalog.books()[0].title, "Le Grand Meaulnes");
@@ -230,6 +392,49 @@ mod tests {
             .fit(&allreads_core::catalog::SavedLevels::default())
             .unwrap();
         assert_eq!(fit[0].difficulty.words, 0);
+    }
+
+    #[test]
+    fn counts_are_kept_between_runs_and_short_texts_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let books = dir.path().join("books");
+        std::fs::create_dir(&books).unwrap();
+        std::fs::copy(fixture("tiny.epub"), books.join("1.epub")).unwrap();
+        let list = dir.path().join("books.jsonl");
+        std::fs::write(
+            &list,
+            concat!(
+                r#"{"id": 1, "title": "Tiny", "url": "https://example.org/1.epub"}"#,
+                "\n",
+                r#"{"id": 2, "title": "Not downloaded", "url": "https://example.org/2.epub"}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        let options = CatalogOptions {
+            counts_cache: Some(dir.path().join("cache")),
+            min_words: 0,
+        };
+        let first = dir.path().join("first.sqlite");
+        let summary =
+            build_catalog(&list, Some(&books), None, "fr", &first, "x", &options).unwrap();
+        assert_eq!((summary.books, summary.counted), (2, 1));
+        // A second run without the EPUB: the counts come from the cache.
+        std::fs::remove_file(books.join("1.epub")).unwrap();
+        let second = dir.path().join("second.sqlite");
+        let again = build_catalog(&list, Some(&books), None, "fr", &second, "x", &options).unwrap();
+        assert_eq!(
+            (again.counted, again.running_words),
+            (1, summary.running_words)
+        );
+        // With a minimum above the tiny book's length, it is left out.
+        let short = CatalogOptions {
+            min_words: summary.running_words + 1,
+            ..options
+        };
+        let third = dir.path().join("third.sqlite");
+        let filtered = build_catalog(&list, None, None, "fr", &third, "x", &short).unwrap();
+        assert_eq!((filtered.books, filtered.short), (1, 1));
     }
 
     #[test]
@@ -244,6 +449,7 @@ mod tests {
             "fr",
             &dir.path().join("out.sqlite"),
             "x",
+            &keep_all(),
         )
         .unwrap_err();
         assert!(error.contains("line 1"), "{error}");

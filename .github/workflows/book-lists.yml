@@ -2,11 +2,19 @@ name: Book lists
 
 # Builds the book lists for "Find a book" and uploads them, with an updated
 # manifest, to the `dictionaries` release (next to the dictionaries).
-# Step 1 lists the books from French Wikisource's catalog feed without
-# downloading them: the app shows them as "words not counted yet", and a
-# book is counted once it is imported. Run by hand from the Actions tab.
+#
+# French: every finished text of French Wikisource, from its catalog feed.
+# Each run downloads books not counted yet (newest first, one at a time,
+# until `download_hours`), counts them with the app's own counting and the
+# published dictionary, and keeps only the counts (not the books) in the
+# Actions cache for the next run. Books not counted yet are listed too; the
+# app shows them as "words not counted yet". Run it again to count more.
 on:
   workflow_dispatch:
+    inputs:
+      download_hours:
+        description: "Hours to spend downloading books not counted yet (0: only rebuild the list)"
+        default: "5"
 
 permissions:
   contents: write
@@ -18,6 +26,7 @@ jobs:
   build:
     name: Build and publish
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v6
 
@@ -28,15 +37,68 @@ jobs:
       - name: Build dictgen
         run: cargo build --release --locked -p allreads-dictgen
 
+      # Each book's counts from earlier runs, so no book is downloaded twice.
+      - name: Restore the counts
+        uses: actions/cache/restore@v4
+        with:
+          path: counts
+          key: book-counts-fr-${{ github.run_id }}
+          restore-keys: book-counts-fr-
+
+      - name: Get the dictionary and the feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download dictionaries --pattern fr-en.sqlite.gz --output fr-en.sqlite.gz
+          gunzip fr-en.sqlite.gz
+          curl -fsSL --retry 3 -o feed.xml "https://ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml"
+          target/release/wikisource --feed feed.xml --output books.jsonl
+
+      - name: Download and count books not counted yet
+        env:
+          HOURS: ${{ inputs.download_hours }}
+        run: |
+          set -euo pipefail
+          count() {
+            # Counts the downloaded books into the cache, then frees the disk.
+            rm -f scratch.sqlite
+            target/release/catalog --list books.jsonl --books epubs --dictionary fr-en.sqlite \
+              --language fr --counts-cache counts --output scratch.sqlite | tail -1
+            rm -rf epubs scratch.sqlite
+            mkdir -p epubs
+          }
+          target/release/catalog --list books.jsonl --dictionary fr-en.sqlite --language fr \
+            --counts-cache counts --missing missing.txt
+          mkdir -p epubs
+          deadline=$(( $(date +%s) + ${HOURS%%.*} * 3600 ))
+          fetched=0
+          while read -r id url; do
+            [ "$(date +%s)" -lt "$deadline" ] || break
+            # Wikisource builds each EPUB on request; one at a time, with a pause.
+            curl -fsSL --retry 2 -m 300 -A "AllreadsCatalogBuilder/0.1 (https://github.com/${GITHUB_REPOSITORY})" \
+              -o "epubs/$id.epub" "$url" || { echo "failed: $id" >&2; rm -f "epubs/$id.epub"; }
+            fetched=$((fetched + 1))
+            [ $((fetched % 500)) -ne 0 ] || count
+            sleep 1
+          done < missing.txt
+          count
+          echo "downloaded $fetched books this run"
+
+      - name: Save the counts
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: counts
+          key: book-counts-fr-${{ github.run_id }}
+
       - name: Build the French book list
         run: |
           set -euo pipefail
           mkdir -p out
           built="$(date -u +%Y-%m-%d)"
-          # Every finished text of French Wikisource (CC BY-SA), one feed file.
-          curl -fsSL --retry 3 -o feed.xml "https://ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml"
-          target/release/wikisource --feed feed.xml --output books.jsonl
-          target/release/catalog --list books.jsonl --language fr --output out/fr.sqlite --built "$built"
+          target/release/catalog --list books.jsonl --dictionary fr-en.sqlite --language fr \
+            --counts-cache counts --output out/fr.sqlite --built "$built"
           gzip -9 --keep out/fr.sqlite
           echo "BUILT=$built" >> "$GITHUB_ENV"
 
