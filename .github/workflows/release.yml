@@ -1,0 +1,110 @@
+name: Release
+
+# Builds the signed release APK. A pushed tag like v1.0.0 publishes it as a
+# GitHub release; run it by hand for a dry run, which only keeps the APK as a
+# workflow artifact. The release key comes from the repository's secrets and
+# never leaves this job.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Signed release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/cargo-ndk*
+          key: cargo-ndk-4.1.2-${{ runner.os }}
+
+      - name: Install cargo-ndk
+        run: command -v cargo-ndk || cargo install cargo-ndk --locked --version 4.1.2
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build the signed APK
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ALLREADS_KEYSTORE_BASE64 }}
+          ALLREADS_KEYSTORE_PASSWORD: ${{ secrets.ALLREADS_KEYSTORE_PASSWORD }}
+          ALLREADS_KEY_ALIAS: ${{ secrets.ALLREADS_KEY_ALIAS }}
+          ALLREADS_KEY_PASSWORD: ${{ secrets.ALLREADS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "The ALLREADS_KEYSTORE_BASE64 secret is missing" >&2
+            exit 1
+          fi
+          # The key only exists in this runner's temporary folder.
+          export ALLREADS_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ALLREADS_KEYSTORE_FILE"
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          # A tag gives the version; a dry run uses Cargo.toml's.
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml | head -1)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "${GITHUB_REF_NAME#v}" = "$version" ] || { echo "Tag $GITHUB_REF_NAME does not match Cargo.toml's $version" >&2; exit 1; }
+          fi
+          export ALLREADS_RELEASE_VERSION="$version"
+          ./gradlew assembleRelease --no-daemon
+          rm -f "$ALLREADS_KEYSTORE_FILE"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" verify --verbose --print-certs "$apk" | grep -E "Verified using|Signer #1 certificate (DN|SHA-256)"
+          # Never the public debug key.
+          if "$apksigner" verify --print-certs "$apk" | grep -q "CN=Android Debug"; then
+            echo "The release is signed with the debug key" >&2
+            exit 1
+          fi
+          test "$(unzip -l "$apk" | grep -c liballreads_ffi.so)" -eq 3
+          aapt="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" | head -1
+          mv "$apk" "allreads-$VERSION.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: allreads-${{ env.VERSION }}
+          path: allreads-${{ env.VERSION }}.apk
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The changelog's section for this version is the release text.
+          python3 - "$VERSION" > notes.md <<'PY'
+          import re, sys
+          text = open("CHANGELOG.md").read()
+          match = re.search(rf"^## {re.escape(sys.argv[1])}\b.*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
+          print(match.group(1).strip() if match else "")
+          PY
+          gh release create "$GITHUB_REF_NAME" "allreads-$VERSION.apk" \
+            --verify-tag \
+            --title "Allreads $VERSION" \
+            --notes-file notes.md \
+            --latest

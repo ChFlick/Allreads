@@ -29,10 +29,19 @@ android {
         applicationId = "io.github.chflick.allreads"
         minSdk = 26
         targetSdk = 35
-        // CI passes its run number, so every release installs over the last one.
+        // CI passes its run number, so every test build installs over the last one.
+        // A release (tag vX.Y.Z) gets X·10000 + Y·100 + Z, above every test build.
         val build = System.getenv("ALLREADS_BUILD_NUMBER")?.toIntOrNull()
-        versionCode = build ?: 1
-        versionName = if (build != null) "$workspaceVersion-build.$build" else workspaceVersion
+        val release = System.getenv("ALLREADS_RELEASE_VERSION")?.takeIf { it.isNotBlank() }
+        if (release != null) {
+            check(release == workspaceVersion) { "Tag v$release does not match Cargo.toml's version $workspaceVersion" }
+            val (major, minor, patch) = release.split('.').map { it.toInt() }
+            versionCode = major * 10_000 + minor * 100 + patch
+            versionName = release
+        } else {
+            versionCode = build ?: 1
+            versionName = if (build != null) "$workspaceVersion-build.$build" else workspaceVersion
+        }
         // A preview from a feature branch (CI passes the branch's name) installs
         // next to the normal app, as "Allreads Preview" with its own data, so a
         // branch's database changes never reach the real library.
@@ -51,7 +60,8 @@ android {
 
     // A fixed debug key, so each CI-built debug APK installs as an update over
     // the last one instead of needing an uninstall (which would delete your data).
-    // Debug keys are not secret; release builds get their own key at step 27.
+    // Debug keys are not secret. Releases are signed with the release key, which
+    // only the Release workflow has (from the repository's secrets).
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
@@ -59,11 +69,21 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        System.getenv("ALLREADS_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { keystore ->
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("ALLREADS_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ALLREADS_KEY_ALIAS")
+                keyPassword = System.getenv("ALLREADS_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Unsigned without the release key (e.g. a local release build).
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
