@@ -255,14 +255,18 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         _state.update { it.copy(explanations = it.explanations + (key to ExplainState.Loading)) }
         sentenceExplains.remove(key)?.cancel()
         sentenceExplains[key] = viewModelScope.launch {
-            val result = services.explainer.explain(ExplainKind.SENTENCE, row.sentence, row.sentence, contextAround(row), language, fresh)
-            _state.update { state ->
-                // Hidden meanwhile, or another chapter open now (row keys repeat between chapters): drop it.
+            /** Shows [explain] under the sentence, unless it was hidden or another chapter opened meanwhile. */
+            fun show(explain: ExplainState) = _state.update { state ->
+                // Row keys repeat between chapters, so the sentence must match too.
                 val stillShown = state.explanations.containsKey(key) &&
                     state.rows.any { it.key == key && it.sentence == row.sentence }
                 if (!stillShown) return@update state
-                state.copy(explanations = state.explanations + (key to result.toExplainState()))
+                state.copy(explanations = state.explanations + (key to explain))
             }
+            val result = services.explainer.explain(
+                ExplainKind.SENTENCE, row.sentence, row.sentence, contextAround(row), language, fresh,
+            ) { partial -> show(ExplainState.Streaming(partial)) }
+            show(result.toExplainState())
         }
     }
 
@@ -274,11 +278,15 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         wordExplain?.cancel()
         wordExplain = viewModelScope.launch {
             val kind = if (word.isPhrase) ExplainKind.PHRASE else ExplainKind.WORD
-            val result = services.explainer.explain(kind, word.text, word.sentence, word.context, language, fresh)
-            _state.update { state ->
+            /** Shows [explain] in the drawer, unless another word is open there now. */
+            fun show(explain: ExplainState) = _state.update { state ->
                 val current = state.selected?.takeIf { it.text == word.text && it.rowKey == word.rowKey } ?: return@update state
-                state.copy(selected = current.copy(explanation = result.toExplainState()))
+                state.copy(selected = current.copy(explanation = explain))
             }
+            val result = services.explainer.explain(kind, word.text, word.sentence, word.context, language, fresh) { partial ->
+                show(ExplainState.Streaming(partial))
+            }
+            show(result.toExplainState())
         }
     }
 

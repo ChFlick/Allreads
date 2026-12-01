@@ -67,6 +67,8 @@ pub struct Preferences {
     pub ai_model: String,
     /// "Explain" answers in the book's language instead of the native one.
     pub explain_in_book_language: bool,
+    /// "Explain" shows the answer while it is written (experimental).
+    pub stream_explain: bool,
 }
 
 impl Default for Preferences {
@@ -97,6 +99,7 @@ impl Default for Preferences {
             ai_fallbacks: BTreeMap::new(),
             ai_model: String::new(),
             explain_in_book_language: false,
+            stream_explain: false,
         }
     }
 }

@@ -185,3 +185,7 @@ The rule is that Kotlin calls the core on `Dispatchers.IO`. Reading the settings
 ## 2026-12-01: Google Gemini as a second Explain provider
 
 Google's free tier covers its Gemini chat models, so it is a second way to use Explain without paying. It goes through Google's OpenAI-compatible endpoint, so it reuses the same client rather than a new `AiProvider`; only the model list (no prices, many models that do not chat) and the wrong-key answer differ. Each provider keeps its own key, so switching never sends one provider's key to another.
+
+## 2026-12-01: streamed Explain answers through a listener
+
+Streaming is tried next to the whole-answer way, behind an experimental setting, to see whether it is worth keeping. The answer crosses the FFI several times a second through a listener Kotlin implements, against the "few coarse calls" rule; it is throttled to at most one call per 150 ms and only for this feature. The core stays synchronous: the listener is called on the thread Kotlin started the request on (`Dispatchers.IO`), and returns false to stop it. UniFFI's async support was not used, as one callback does the job with less to learn. Streamed answers ask for headed sections instead of JSON, since a half-written JSON object cannot be shown.

@@ -189,6 +189,12 @@ internal fun AiSettings(services: Services) {
         checked = settings.explainInBookLanguage,
         onCheckedChange = { on -> services.settings.update { it.copy(explainInBookLanguage = on) } },
     )
+    SwitchSetting(
+        title = stringResource(R.string.ai_stream),
+        description = stringResource(R.string.ai_stream_description),
+        checked = settings.streamExplain,
+        onCheckedChange = { on -> services.settings.update { it.copy(streamExplain = on) } },
+    )
 }
 
 private fun modelLabel(model: AiModel): String =

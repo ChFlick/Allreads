@@ -108,6 +108,8 @@ data class AppSettings(
     val aiFallbacks: Map<AiProviderChoice, List<String>> = emptyMap(),
     /** "Explain" answers in the book's language instead of [nativeLanguage]. */
     val explainInBookLanguage: Boolean = false,
+    /** "Explain" shows the answer while it is written (experimental). */
+    val streamExplain: Boolean = false,
 ) {
     /** The model "Explain" uses with the chosen provider; empty until one is picked. */
     val aiModel: String get() = aiModels[aiProvider].orEmpty()
@@ -237,6 +239,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     aiModels = aiModels.mapKeys { it.key.name },
     aiFallbacks = aiFallbacks.mapKeys { it.key.name },
     explainInBookLanguage = explainInBookLanguage,
+    streamExplain = streamExplain,
 )
 
 /** These settings from the core's record; an unknown name gets the default. */
@@ -271,6 +274,7 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
             AiProviderChoice.entries.firstOrNull { it.name == name }?.let { it to ids }
         }.toMap(),
         explainInBookLanguage = explainInBookLanguage,
+        streamExplain = streamExplain,
     )
 }
 

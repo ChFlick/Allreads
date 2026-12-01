@@ -108,6 +108,104 @@ fn system_prompt(request: &ExplainRequest) -> String {
     )
 }
 
+/// The instructions for an answer sent in pieces: headed sections instead
+/// of JSON, so each piece can be shown as it comes (half a JSON object
+/// cannot be read). The headings are always these English words, whatever
+/// the answer language, so they can be found.
+fn streaming_system_prompt(request: &ExplainRequest) -> String {
+    format!(
+        "You help someone learning {source} by reading books. Answer in {answer}, briefly and \
+         concretely, for a learner. Reply only with these sections, in this order, each \
+         starting with its heading line exactly as written here, and leave out a section that \
+         has nothing to say:\n\
+         ## literal\na word-for-word rendering into {answer}\n\
+         ## natural\nthe one most natural way to say it in {answer}\n\
+         ## why\nwhy the natural rendering differs from the literal one: at most 3 points, \
+         each on a line starting with \"- \"\n\
+         ## grammar\nthe grammar that matters here (forms, tenses, moods, agreement, word \
+         order, pronouns): at most 3 points, each on a line starting with \"- \"\n\
+         ## expression\nonly if it is or contains an idiom, saying or set phrase: say so, give \
+         its register (casual, literary, dated...) and a near-equivalent in {answer}, in one or \
+         two sentences.\n\
+         Each point is one idea in at most 20 words. Mark {source} words and phrases with \
+         asterisks, like *on a*; write {answer} meanings plainly, without quotes. Do not offer \
+         alternatives with slashes. Skip punctuation, dialogue dashes and speaker tags. Leave a \
+         section out rather than guess. No other text, no code blocks.",
+        source = request.source_name,
+        answer = request.answer_name,
+    )
+}
+
+/// Reads a reply in headed sections (as the streamed prompt asks for), also
+/// while it is still being written: the sections so far, the last perhaps
+/// unfinished. Text before the first heading, or a reply with no headings
+/// (a model that ignored the format), is kept as `plain`. Points are
+/// written "• " as in a JSON reply.
+#[must_use]
+pub fn parse_sections(reply: &str) -> Explanation {
+    let mut answer = Explanation::default();
+    let mut current: Option<&str> = None;
+    let mut lines: Vec<(Option<&str>, String)> = Vec::new();
+    for line in reply.lines() {
+        let trimmed = line.trim();
+        if let Some(field) = heading(trimmed) {
+            current = Some(field);
+            continue;
+        }
+        // A heading still being written ("## gram") is not text either.
+        if trimmed.is_empty() || trimmed.starts_with("```") || trimmed.starts_with('#') {
+            continue;
+        }
+        let point = ["- ", "* ", "• "]
+            .iter()
+            .find_map(|bullet| trimmed.strip_prefix(bullet));
+        let text = match point {
+            Some(rest) => format!("• {}", rest.trim()),
+            None => trimmed.to_string(),
+        };
+        lines.push((current, text));
+    }
+    for field in FIELDS.iter().map(Some).chain([None]) {
+        let text = lines
+            .iter()
+            .filter(|(owner, _)| *owner == field.copied())
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let slot = match field.copied() {
+            Some("literal") => &mut answer.literal,
+            Some("natural") => &mut answer.natural,
+            Some("why") => &mut answer.why,
+            Some("grammar") => &mut answer.grammar,
+            Some("expression") => &mut answer.expression,
+            _ => &mut answer.plain,
+        };
+        *slot = text;
+    }
+    answer
+}
+
+/// The section a heading line starts ("## grammar", "**Grammar:**", "Why:"),
+/// if it is one. Only a line that is nothing but a known name counts, so
+/// "Why don't we..." is text.
+fn heading(line: &str) -> Option<&'static str> {
+    let name = line
+        .trim_start_matches('#')
+        .trim()
+        .trim_matches('*')
+        .trim()
+        .trim_end_matches(':')
+        .trim()
+        .to_lowercase();
+    let name = match name.as_str() {
+        "literally" => "literal",
+        "naturally" => "natural",
+        "idiom" | "saying" => "expression",
+        other => other,
+    };
+    FIELDS.iter().copied().find(|field| *field == name)
+}
+
 /// The question itself. A word saved without a sentence (an import) is
 /// asked about on its own.
 fn user_prompt(request: &ExplainRequest) -> String {
@@ -263,6 +361,70 @@ pub fn ask_any<'m>(
         }
     }
     Err(last)
+}
+
+/// Asks the first of `models` for an answer in pieces, passing what has come
+/// so far to `on_partial` (until it returns false, which stops it with
+/// `Cancelled`). The next model is asked only when one fails before
+/// writing anything, as in [`ask_any`]; a break after that is an error, as
+/// what was shown would otherwise be replaced. Returns the finished answer
+/// with the model that gave it.
+///
+/// # Errors
+/// As for [`ask_any`], or `Cancelled`.
+pub fn ask_streaming<'m>(
+    provider: &dyn AiProvider,
+    models: &'m [String],
+    request: &ExplainRequest,
+    on_partial: &mut dyn FnMut(&Explanation) -> bool,
+) -> Result<(Explanation, &'m str), AiError> {
+    let system = streaming_system_prompt(request);
+    let user = user_prompt(request);
+    let mut last = AiError::BadResponse("no model is chosen".into());
+    for model in models {
+        let mut so_far = String::new();
+        let result = provider.complete_streaming(
+            &ChatRequest {
+                model,
+                system: &system,
+                user: &user,
+            },
+            &mut |piece| {
+                so_far.push_str(piece);
+                on_partial(&parse_sections(&so_far))
+            },
+        );
+        match result {
+            Ok(reply) => return Ok((finish_sections(&reply)?, model)),
+            Err(error) if so_far.is_empty() && error.worth_another_model() => last = error,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last)
+}
+
+/// The finished answer from a reply in sections; a model that answered in
+/// JSON anyway is read as before.
+fn finish_sections(reply: &str) -> Result<Explanation, AiError> {
+    let answer = parse_sections(reply);
+    let only_plain = [
+        &answer.literal,
+        &answer.natural,
+        &answer.why,
+        &answer.grammar,
+        &answer.expression,
+    ]
+    .iter()
+    .all(|section| section.is_empty());
+    if only_plain && reply.contains('{') {
+        return parse(reply);
+    }
+    if answer.is_empty() {
+        return Err(AiError::BadResponse(
+            "the model gave an empty answer".into(),
+        ));
+    }
+    Ok(answer)
 }
 
 /// Caches an answer; a cache that cannot be written only costs a new request later.
@@ -439,6 +601,74 @@ mod tests {
         assert_eq!(
             ask_any(&fake, &models, &request).unwrap_err(),
             AiError::RateLimited
+        );
+    }
+
+    #[test]
+    fn sections_are_read_also_while_they_are_written() {
+        let reply =
+            "## literal\nOne has only to leave it here.\n## natural\nLet's just leave it here.\n\
+                     ## grammar\n- *on* takes *a*\n* *la* goes first\n## expression\nA set phrase.";
+        let answer = parse_sections(reply);
+        assert_eq!(answer.literal, "One has only to leave it here.");
+        assert_eq!(answer.natural, "Let's just leave it here.");
+        assert_eq!(answer.grammar, "• *on* takes *a*\n• *la* goes first");
+        assert_eq!(answer.expression, "A set phrase.");
+        assert!(answer.why.is_empty() && answer.plain.is_empty());
+
+        // Cut in the middle of a heading: what came before is shown, the half heading is not.
+        let partial = parse_sections("## literal\nOne has only\n## natu");
+        assert_eq!(partial.literal, "One has only");
+        assert!(partial.natural.is_empty() && partial.plain.is_empty());
+
+        // Other ways of writing a heading; a sentence starting with a name is text.
+        let loose = parse_sections("**Literally:**\nAs long as\nWhy:\nWhy not, it is idiomatic.");
+        assert_eq!(loose.literal, "As long as");
+        assert_eq!(loose.why, "Why not, it is idiomatic.");
+    }
+
+    #[test]
+    fn a_reply_without_sections_is_plain_and_json_is_still_read() {
+        let plain = parse_sections("It means while you're at it.");
+        assert_eq!(plain.plain, "It means while you're at it.");
+        assert_eq!(
+            finish_sections(r#"{"natural":"while you're at it"}"#)
+                .unwrap()
+                .natural,
+            "while you're at it"
+        );
+        assert!(finish_sections("  \n").is_err());
+    }
+
+    #[test]
+    fn a_streamed_answer_shows_its_pieces_and_falls_back_only_before_the_first() {
+        let request = request(ExplainKind::Phrase);
+        let models = ["a".to_string(), "b".to_string()];
+        // The fake passes each reply whole, as a provider without streaming does.
+        let fake = Fake::new(vec![
+            Err(AiError::Http {
+                status: 503,
+                message: "overloaded".into(),
+            }),
+            Ok("## natural\nwhile you're at it".into()),
+        ]);
+        let mut seen = Vec::new();
+        let (answer, model) = ask_streaming(&fake, &models, &request, &mut |partial| {
+            seen.push(partial.natural.clone());
+            true
+        })
+        .unwrap();
+        assert_eq!(
+            (answer.natural.as_str(), model),
+            ("while you're at it", "b")
+        );
+        assert_eq!(seen, ["while you're at it"]);
+        assert!(fake.asked.borrow()[1].contains("## grammar"));
+
+        let fake = Fake::new(vec![Ok("## natural\nwhile".into())]);
+        assert_eq!(
+            ask_streaming(&fake, &models, &request, &mut |_| false).unwrap_err(),
+            AiError::Cancelled
         );
     }
 

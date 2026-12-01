@@ -354,6 +354,9 @@ pub struct AppPreferences {
     pub ai_fallbacks: std::collections::HashMap<String, Vec<String>>,
     #[uniffi(default = false)]
     pub explain_in_book_language: bool,
+    /// "Explain" shows the answer while it is written (experimental).
+    #[uniffi(default = false)]
+    pub stream_explain: bool,
 }
 
 impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
@@ -383,6 +386,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             ai_models: p.ai_models.into_iter().collect(),
             ai_fallbacks: p.ai_fallbacks.into_iter().collect(),
             explain_in_book_language: p.explain_in_book_language,
+            stream_explain: p.stream_explain,
         }
     }
 }
@@ -415,6 +419,7 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             ai_fallbacks: p.ai_fallbacks.into_iter().collect(),
             ai_model: String::new(),
             explain_in_book_language: p.explain_in_book_language,
+            stream_explain: p.stream_explain,
         }
     }
 }

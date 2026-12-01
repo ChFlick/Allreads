@@ -32,6 +32,8 @@ import uniffi.allreads_ffi.Explanation
 /** An "Explain" request and its answer. */
 sealed interface ExplainState {
     data object Loading : ExplainState
+    /** The answer so far, while it is written. */
+    data class Streaming(val partial: Explanation) : ExplainState
     data class Shown(val explanation: Explanation) : ExplainState
     data class Failed(val message: String) : ExplainState
 }
@@ -115,23 +117,11 @@ fun ExplainBlock(
                 )
                 TextButton(onClick = { onExplain(true) }) { Text(stringResource(R.string.retry)) }
             }
+            is ExplainState.Streaming -> {
+                ExplanationCard(state.partial, writing = true)
+            }
             is ExplainState.Shown -> {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        state.explanation.sections().forEach { (title, text) ->
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (title.isNotEmpty()) {
-                                    Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                                }
-                                SectionBody(text)
-                            }
-                        }
-                    }
-                }
+                ExplanationCard(state.explanation, writing = false)
                 Row {
                     TextButton(onClick = { onExplain(true) }) { Text(stringResource(R.string.explain_again)) }
                     if (onSaveToNotes != null) {
@@ -140,6 +130,30 @@ fun ExplainBlock(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** The answer in its sections; while [writing], with a small indicator that more is coming. */
+@Composable
+private fun ExplanationCard(explanation: Explanation, writing: Boolean) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            explanation.sections().forEach { (title, text) ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (title.isNotEmpty()) {
+                        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                    SectionBody(text)
+                }
+            }
+            if (writing) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
             }
         }
     }
