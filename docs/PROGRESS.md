@@ -87,3 +87,7 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] Participle chains (2026-12-01, from the phone: "perdue" did not follow an imported "perdre"): Wiktionary files feminine and plural participles under the masculine one ("perdue" → "perdu"), which is a form of the verb. Dictionary forms now follow such chains to their end (up to three steps), and a participle used as an adjective ("perdu", lost) belongs to its verb without the ×10 rule. Counting version 5: books are counted again.
 - [x] Wrong cover after switching books (2026-12-01, from the phone): the cover's state outlived the book it was loaded for (the Continue card showed the previous book's cover); it is now kept per book. Cached covers are also keyed by the file's modification time, as a deleted book's id (and cover file name) can be used again.
 
+
+## Sentence cards (branch `feature/sentence-cards`, plan: IMPLEMENTATION_PLAN "Sentence cards")
+
+- [x] 1. Core: card table and migration (V21: each word's sentence, notes and source become its first card; context and notes leave the word table, and deleted words keep their cards for Undo. `save_term` takes the first card only when the word has none; `add_card`, `update_card`, `delete_card`, `cards_for_term`. Tests: the migration from a version 19 database, and cards kept when a word is saved at another level)

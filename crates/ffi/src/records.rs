@@ -1,6 +1,7 @@
 //! The plain records and enums that cross into Kotlin.
 
-use allreads_core::db::term::{Status, Term, TermContext};
+use allreads_core::db::card::CardFields;
+use allreads_core::db::term::{Status, Term};
 
 use crate::error::AllreadsError;
 
@@ -167,7 +168,6 @@ pub struct TermInput {
     /// Any status but `New`; use `forget_term` to un-save a word.
     pub status: WordStatus,
     pub translation: String,
-    pub notes: String,
     pub lemma: Option<String>,
     /// The sentence the word was met in, for the Anki card. The four context
     /// fields are replaced together: give any of them and the ones left `None`
@@ -180,8 +180,9 @@ pub struct TermInput {
 }
 
 impl TermInput {
-    /// The card context, or `None` if no part of it was given.
-    pub(crate) fn context(&self) -> Option<TermContext> {
+    /// The card made from the sentence, if the word has none yet: its meaning
+    /// is the word's translation. `None` if no part of the sentence was given.
+    pub(crate) fn first_card(&self) -> Option<CardFields> {
         if self.sentence.is_none()
             && self.sentence_translation.is_none()
             && self.source_book.is_none()
@@ -190,11 +191,13 @@ impl TermInput {
             return None;
         }
         let text = |value: &Option<String>| value.clone().unwrap_or_default();
-        Some(TermContext {
+        Some(CardFields {
+            meaning: self.translation.clone(),
             sentence: text(&self.sentence),
             sentence_translation: text(&self.sentence_translation),
             source_book: text(&self.source_book),
             source_chapter: text(&self.source_chapter),
+            notes: String::new(),
         })
     }
 }
@@ -210,18 +213,12 @@ pub struct SavedTerm {
     pub display_text: String,
     pub status: WordStatus,
     pub translation: String,
-    pub notes: String,
     pub lemma: Option<String>,
     /// Where an imported word came from, for its badge ("Anki · French
     /// vocabulary"); empty for words saved in Allreads.
     pub imported_from: String,
     /// Still waiting to be sent to `AnkiDroid` (filled by `list_terms` only).
     pub waiting_for_anki: bool,
-    /// The sentence it was saved from, and the book; empty without one.
-    #[uniffi(default = "")]
-    pub sentence: String,
-    #[uniffi(default = "")]
-    pub source_book: String,
 }
 
 impl From<Term> for SavedTerm {
@@ -233,12 +230,9 @@ impl From<Term> for SavedTerm {
             display_text: term.display_text,
             status: term.status.into(),
             translation: term.translation,
-            notes: term.notes,
             lemma: term.lemma,
             imported_from: term.imported_from,
             waiting_for_anki: false,
-            sentence: term.context.sentence,
-            source_book: term.context.source_book,
         }
     }
 }

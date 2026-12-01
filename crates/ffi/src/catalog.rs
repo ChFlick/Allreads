@@ -263,7 +263,6 @@ mod tests {
             text: "le".into(),
             status: WordStatus::WellKnown,
             translation: String::new(),
-            notes: String::new(),
             lemma: None,
             sentence: None,
             sentence_translation: None,

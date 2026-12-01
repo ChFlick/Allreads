@@ -120,16 +120,14 @@ impl Database {
                 &format!(
                     "INSERT OR REPLACE INTO forgotten_term
                          (language_code, text, term_id, display_text, lemma, status, translation,
-                          notes, parent_id, context_sentence, context_translation, source_book,
-                          source_chapter, imported_from, card_elsewhere, note_id, deck_id,
+                          parent_id, imported_from, card_elsewhere, note_id, deck_id,
                           was_queued, forgotten_at, forms_follow, forgotten_with)
                      SELECT t.language_code, t.text, t.id, t.display_text, t.lemma, t.status,
-                            t.translation, t.notes, t.parent_id, t.context_sentence,
-                            t.context_translation, t.source_book, t.source_chapter, t.imported_from,
+                            t.translation, t.parent_id, t.imported_from,
                             t.card_elsewhere, NULL, NULL, 0, {NOW_MS}, t.forms_follow, ?2
                      FROM term t
                      WHERE t.language_code = ?1 AND t.lemma = ?2 AND t.imported_from = ?3
-                       AND t.status = ?4 AND t.translation = '' AND t.notes = ''
+                       AND t.status = ?4 AND t.translation = '' AND t.id NOT IN (SELECT term_id FROM card)
                        AND t.id NOT IN (SELECT term_id FROM anki_link)"
                 ),
                 params![
@@ -143,7 +141,7 @@ impl Database {
         let forms = self.conn().execute(
             "DELETE FROM term
              WHERE language_code = ?1 AND lemma = ?2 AND imported_from = ?3 AND status = ?4
-               AND translation = '' AND notes = ''
+               AND translation = '' AND id NOT IN (SELECT term_id FROM card)
                AND id NOT IN (SELECT term_id FROM anki_link)",
             params![
                 language_code,
@@ -216,7 +214,7 @@ impl Database {
         let deleted = transaction.execute(
             "DELETE FROM term
              WHERE language_code = ?1 AND imported_from = ?2 AND status = ?3
-               AND translation = '' AND notes = ''
+               AND translation = '' AND id NOT IN (SELECT term_id FROM card)
                AND id NOT IN (SELECT term_id FROM anki_link)",
             params![
                 language_code,
@@ -248,7 +246,7 @@ impl Database {
         let count: i64 = self.conn().query_row(
             "SELECT COUNT(*) FROM term
              WHERE language_code = ?1 AND imported_from = ?2 AND status = ?3
-               AND translation = '' AND notes = ''
+               AND translation = '' AND id NOT IN (SELECT term_id FROM card)
                AND id NOT IN (SELECT term_id FROM anki_link)",
             params![
                 language_code,
@@ -264,6 +262,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::card::CardFields;
     use crate::db::tests_support::{french_db, new_term};
 
     /// Words marked on their own, each its own dictionary form.
@@ -297,8 +296,15 @@ mod tests {
         // "lu" got a note: the reader's now, it stays.
         let mut lu = new_term("lu", Status::WellKnown);
         lu.lemma = Some("lire".into());
-        lu.notes = "past participle".into();
-        db.save_term(&lu).unwrap();
+        let lu_id = db.save_term(&lu).unwrap();
+        db.add_card(
+            lu_id,
+            &CardFields {
+                notes: "past participle".into(),
+                ..CardFields::default()
+            },
+        )
+        .unwrap();
 
         db.set_term_status("fr", "lire", Status::Learning(1))
             .unwrap();
@@ -350,9 +356,16 @@ mod tests {
         let db = french_db();
         db.mark_known_from_check("fr", &keys(&["le", "la"]))
             .unwrap();
-        let mut la = new_term("la", Status::WellKnown);
-        la.notes = "article".into();
-        db.save_term(&la).unwrap();
+        let la = new_term("la", Status::WellKnown);
+        let la_id = db.save_term(&la).unwrap();
+        db.add_card(
+            la_id,
+            &CardFields {
+                notes: "article".into(),
+                ..CardFields::default()
+            },
+        )
+        .unwrap();
         db.undo_vocabulary_check("fr").unwrap();
         assert_eq!(db.find_term("fr", "la").unwrap().unwrap().imported_from, "");
         // Changing it later is no correction of any check.
@@ -420,9 +433,16 @@ mod tests {
         let lire = db.find_term("fr", "lire").unwrap().unwrap();
         db.set_term_status("fr", "lire", Status::Learning(1))
             .unwrap();
-        let mut la = new_term("la", Status::WellKnown);
-        la.notes = "article".into();
-        db.save_term(&la).unwrap();
+        let la = new_term("la", Status::WellKnown);
+        let la_id = db.save_term(&la).unwrap();
+        db.add_card(
+            la_id,
+            &CardFields {
+                notes: "article".into(),
+                ..CardFields::default()
+            },
+        )
+        .unwrap();
         let chien = db.find_term("fr", "chien").unwrap().unwrap().id;
         db.link_anki_note(chien, 1001, 77).unwrap();
 

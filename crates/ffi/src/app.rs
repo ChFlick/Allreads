@@ -990,15 +990,14 @@ impl App {
             common_form(input.text.trim(), kinds.as_ref(), &input.language_code)
         };
         let db = self.db()?;
-        let context = input.context();
+        let first_card = input.first_card();
         let id = db.save_term(&NewTerm {
-            context,
+            first_card,
             language_code: input.language_code,
             text,
             lemma: input.lemma,
             status,
             translation: input.translation,
-            notes: input.notes,
             parent_id: None,
         })?;
         let term = db.term(id)?.ok_or_else(|| AllreadsError::Missing {
@@ -1665,9 +1664,8 @@ mod tests {
                 lemma: None,
                 status,
                 translation: String::new(),
-                notes: String::new(),
                 parent_id: None,
-                context: None,
+                first_card: None,
             })
             .unwrap();
     }
@@ -1786,7 +1784,6 @@ mod tests {
             text: text.into(),
             status,
             translation: "man".into(),
-            notes: String::new(),
             lemma: None,
             sentence: None,
             sentence_translation: None,
