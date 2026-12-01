@@ -348,8 +348,8 @@ pub struct AppPreferences {
     pub vocab_checked: Vec<String>,
     #[uniffi(default = "OpenRouter")]
     pub ai_provider: String,
-    #[uniffi(default = "")]
-    pub ai_model: String,
+    /// The model chosen for each provider, by provider name.
+    pub ai_models: std::collections::HashMap<String, String>,
     #[uniffi(default = false)]
     pub explain_in_book_language: bool,
 }
@@ -378,7 +378,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             forms_follow_word: p.forms_follow_word,
             vocab_checked: p.vocab_checked,
             ai_provider: p.ai_provider,
-            ai_model: p.ai_model,
+            ai_models: p.ai_models.into_iter().collect(),
             explain_in_book_language: p.explain_in_book_language,
         }
     }
@@ -408,7 +408,8 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             forms_follow_word: p.forms_follow_word,
             vocab_checked: p.vocab_checked,
             ai_provider: p.ai_provider,
-            ai_model: p.ai_model,
+            ai_models: p.ai_models.into_iter().collect(),
+            ai_model: String::new(),
             explain_in_book_language: p.explain_in_book_language,
         }
     }

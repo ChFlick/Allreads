@@ -102,11 +102,17 @@ data class AppSettings(
     val vocabChecked: Set<String> = emptySet(),
     /** The provider "Explain" uses. */
     val aiProvider: AiProviderChoice = AiProviderChoice.OpenRouter,
-    /** The model "Explain" uses; empty until one is picked. */
-    val aiModel: String = "",
+    /** The model chosen for each provider; a provider without one has none picked yet. */
+    val aiModels: Map<AiProviderChoice, String> = emptyMap(),
     /** "Explain" answers in the book's language instead of [nativeLanguage]. */
     val explainInBookLanguage: Boolean = false,
 ) {
+    /** The model "Explain" uses with the chosen provider; empty until one is picked. */
+    val aiModel: String get() = aiModels[aiProvider].orEmpty()
+
+    /** These settings with [id] as the chosen provider's model. */
+    fun withAiModel(id: String) = copy(aiModels = aiModels + (aiProvider to id))
+
     companion object {
         /** DeepL target languages offered in Settings. */
         val nativeLanguages = listOf("en", "de", "fr", "es", "it", "nl", "pl", "pt", "ru", "ja", "zh")
@@ -210,7 +216,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     formsFollowWord = formsFollowWord,
     vocabChecked = vocabChecked.sorted(),
     aiProvider = aiProvider.name,
-    aiModel = aiModel,
+    aiModels = aiModels.mapKeys { it.key.name },
     explainInBookLanguage = explainInBookLanguage,
 )
 
@@ -239,7 +245,9 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         formsFollowWord = formsFollowWord,
         vocabChecked = vocabChecked.toSet(),
         aiProvider = enumByName(aiProvider, defaults.aiProvider),
-        aiModel = aiModel,
+        aiModels = aiModels.mapNotNull { (name, id) ->
+            AiProviderChoice.entries.firstOrNull { it.name == name }?.let { it to id }
+        }.toMap(),
         explainInBookLanguage = explainInBookLanguage,
     )
 }

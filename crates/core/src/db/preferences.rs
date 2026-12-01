@@ -54,9 +54,14 @@ pub struct Preferences {
     pub forms_follow_word: bool,
     /// Languages a vocabulary check was finished in.
     pub vocab_checked: Vec<String>,
-    /// The provider "Explain" uses: `OpenRouter`.
+    /// The provider "Explain" uses: `OpenRouter` or `Google`.
     pub ai_provider: String,
-    /// The model "Explain" uses, by the provider's id; empty until one is picked.
+    /// The model chosen for each provider (provider → the model's id), so
+    /// switching back keeps the earlier choice.
+    pub ai_models: BTreeMap<String, String>,
+    /// The model chosen before models were kept per provider (always an
+    /// OpenRouter one); moved into `ai_models` when read.
+    #[serde(skip_serializing)]
     pub ai_model: String,
     /// "Explain" answers in the book's language instead of the native one.
     pub explain_in_book_language: bool,
@@ -86,6 +91,7 @@ impl Default for Preferences {
             forms_follow_word: true,
             vocab_checked: Vec::new(),
             ai_provider: "OpenRouter".into(),
+            ai_models: BTreeMap::new(),
             ai_model: String::new(),
             explain_in_book_language: false,
         }
@@ -103,7 +109,15 @@ impl Database {
             return Ok(None);
         };
         // A damaged value falls back to the defaults rather than failing the app.
-        Ok(Some(serde_json::from_str(&json).unwrap_or_default()))
+        let mut preferences: Preferences = serde_json::from_str(&json).unwrap_or_default();
+        let old = std::mem::take(&mut preferences.ai_model);
+        if !old.is_empty() {
+            preferences
+                .ai_models
+                .entry("OpenRouter".to_string())
+                .or_insert(old);
+        }
+        Ok(Some(preferences))
     }
 
     /// The preferences, with defaults when none were stored.
@@ -129,6 +143,22 @@ impl Database {
 mod tests {
     use super::*;
     use crate::db::tests_support::test_database;
+
+    #[test]
+    fn a_model_chosen_before_is_kept_for_openrouter() {
+        let db = test_database();
+        db.set_setting(PREFERENCES_KEY, r#"{"ai_model":"some/model:free"}"#)
+            .unwrap();
+        let read = db.preferences().unwrap();
+        assert_eq!(read.ai_models["OpenRouter"], "some/model:free");
+        assert!(read.ai_model.is_empty());
+        db.set_preferences(&read).unwrap();
+        assert!(!db
+            .setting(PREFERENCES_KEY)
+            .unwrap()
+            .unwrap()
+            .contains("\"ai_model\""));
+    }
 
     #[test]
     fn preferences_round_trip_and_missing_fields_get_defaults() {

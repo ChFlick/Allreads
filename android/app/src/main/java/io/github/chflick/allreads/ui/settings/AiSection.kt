@@ -65,7 +65,7 @@ internal fun AiSettings(services: Services) {
             { list ->
                 // Start with a free model, so Explain works at once.
                 if (settings.aiModel.isBlank() || list.none { it.id == settings.aiModel }) {
-                    list.firstOrNull { it.free }?.let { first -> services.settings.update { it.copy(aiModel = first.id) } }
+                    list.firstOrNull { it.free }?.let { first -> services.settings.update { it.withAiModel(first.id) } }
                 }
                 ModelList.Loaded(list)
             },
@@ -154,7 +154,7 @@ internal fun AiSettings(services: Services) {
                 label = stringResource(R.string.ai_model),
                 selected = chosen?.let(::modelLabel) ?: settings.aiModel,
                 options = shown.map { modelLabel(it) to it.id },
-                onSelect = { id -> services.settings.update { it.copy(aiModel = id) } },
+                onSelect = { id -> services.settings.update { it.withAiModel(id) } },
             )
             if (list.models.none { it.free }) {
                 Text(stringResource(R.string.ai_no_free_models), style = MaterialTheme.typography.bodySmall)
