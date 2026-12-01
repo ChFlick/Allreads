@@ -14,7 +14,8 @@ use std::time::Duration;
 use thiserror::Error;
 
 pub use explain::{
-    ask, ask_any, cached, explain, remember, ExplainKind, ExplainRequest, Explanation,
+    ask, ask_any, ask_streaming, cached, explain, parse_sections, remember, ExplainKind,
+    ExplainRequest, Explanation,
 };
 pub use openai::OpenAiCompatible;
 
