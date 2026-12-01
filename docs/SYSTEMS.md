@@ -92,7 +92,7 @@ Not included: offline dictionaries and book lists (downloaded again), and the De
 | `entry` | A headword and part of speech: "lit" (noun), with IPA |
 | `sense` | The entry's English meanings, in order |
 | `synonym` | Words in the same language with the same meaning |
-| `form` | Inflected forms and their dictionary form: "lisait" → "lire", with grammar tags |
+| `form` | Inflected forms and their dictionary form: "lisait" → "lire", with grammar tags. Each reading is one row's tag set, joined by "; ". A lemma's table gives one precise reading per cell, and it wins over the form's own page, whose one reading lumps every cell together ("rigole" keeps its five readings, not "first-person … third-person"). The page's reading is used only when the table has none (participles, some plurals) |
 | `frequency`, `frequency_form` | Optional: dictionary forms by frequency rank, and the forms counted under each |
 
 **Manifest** (`dictionaries.json`): `format`, then per dictionary `pair`, `language`, `url`, `built`, `download_bytes`, `installed_bytes`, `sha256`, and `frequencies` (the frequency source, if any). Book lists are listed in the same file under `catalogs`.

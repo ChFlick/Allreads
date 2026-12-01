@@ -5,3 +5,6 @@
 {"word": "L’Homme", "pos": "noun", "lang_code": "fr", "senses": [{"glosses": ["Mankind"]}]}
 {"word": "Haus", "pos": "noun", "lang_code": "de", "senses": [{"glosses": ["house"]}]}
 {"word": "bon, ben", "pos": "intj", "lang_code": "fr", "senses": [{"glosses": ["well, then"]}]}
+{"word": "rigoler", "pos": "verb", "lang_code": "fr", "senses": [{"glosses": ["to laugh"]}], "forms": [{"form": "fr-conj-auto", "tags": ["inflection-template"]}, {"form": "rigole", "tags": ["first-person", "indicative", "present", "singular"]}, {"form": "rigole", "tags": ["third-person", "indicative", "present", "singular"]}, {"form": "rigole", "tags": ["first-person", "present", "singular", "subjunctive"]}, {"form": "rigole", "tags": ["third-person", "present", "singular", "subjunctive"]}, {"form": "rigole", "tags": ["imperative", "present", "second-person", "singular"]}]}
+{"word": "rigole", "pos": "verb", "lang_code": "fr", "senses": [{"glosses": ["inflection of rigoler"], "form_of": [{"word": "rigoler"}], "tags": ["form-of", "first-person", "indicative", "present", "singular", "subjunctive", "third-person"]}]}
+{"word": "lue", "pos": "verb", "lang_code": "fr", "senses": [{"glosses": ["feminine singular past participle of lire"], "form_of": [{"word": "lire"}], "tags": ["form-of", "feminine", "participle", "past", "singular"]}]}
