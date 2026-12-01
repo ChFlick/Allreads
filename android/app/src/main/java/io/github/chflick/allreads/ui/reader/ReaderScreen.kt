@@ -411,6 +411,10 @@ private fun SentenceRow(
                     TextButton(onClick = onRetryTranslation) { Text(stringResource(R.string.retry)) }
                 }
             }
+            // Explain works without DeepL too: offered once the panel is open, whatever the translation did.
+            if (translation is SentenceTranslation.Failed && (explainAvailable || explanation != null)) {
+                ExplainBlock(explanation, onExplain, modifier = Modifier.padding(bottom = 6.dp))
+            }
         }
         IconButton(onClick = onSpeak, modifier = Modifier.size(40.dp)) {
             Icon(

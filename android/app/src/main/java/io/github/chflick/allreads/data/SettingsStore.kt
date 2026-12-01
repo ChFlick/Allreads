@@ -37,10 +37,10 @@ enum class BookSort(@StringRes private val labelId: Int) {
     val label: String get() = AppText.get(labelId)
 }
 
-/** How the Words list is ordered (a setting, so the choice is remembered). */
 /** Providers for "Explain"; more can follow behind the core's `AiProvider` trait. */
 enum class AiProviderChoice(val label: String) { OpenRouter("OpenRouter") }
 
+/** How the Words list is ordered (a setting, so the choice is remembered). */
 enum class WordSort(@StringRes private val labelId: Int) {
     /** The words saved last first. */
     Recent(R.string.word_sort_recent),

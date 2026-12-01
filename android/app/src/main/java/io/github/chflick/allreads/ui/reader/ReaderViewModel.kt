@@ -185,6 +185,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                         chapterDifficulty = chapter.difficulty,
                         startBlock = startBlock,
                         translations = emptyMap(),
+                        explanations = emptyMap(),
                     )
                 }
             }
@@ -241,16 +242,25 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         }
     }
 
+    /** Running sentence explanations by row key, so asking again replaces the earlier request. */
+    private val sentenceExplains = mutableMapOf<String, Job>()
+
+    /** The running explanation of the word in the drawer. */
+    private var wordExplain: Job? = null
+
     /** Explains a whole sentence, under its translation; [fresh] asks the model again. */
     fun explainSentence(row: ReaderRow, fresh: Boolean) {
         val key = row.key
         val language = _state.value.book?.languageCode ?: return
         _state.update { it.copy(explanations = it.explanations + (key to ExplainState.Loading)) }
-        viewModelScope.launch {
+        sentenceExplains.remove(key)?.cancel()
+        sentenceExplains[key] = viewModelScope.launch {
             val result = services.explainer.explain(ExplainKind.SENTENCE, row.sentence, row.sentence, contextAround(row), language, fresh)
             _state.update { state ->
-                // Hidden meanwhile: leave it hidden.
-                if (!state.explanations.containsKey(key)) return@update state
+                // Hidden meanwhile, or another chapter open now (row keys repeat between chapters): drop it.
+                val stillShown = state.explanations.containsKey(key) &&
+                    state.rows.any { it.key == key && it.sentence == row.sentence }
+                if (!stillShown) return@update state
                 state.copy(explanations = state.explanations + (key to result.toExplainState()))
             }
         }
@@ -261,7 +271,8 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val word = _state.value.selected ?: return
         val language = _state.value.book?.languageCode ?: return
         _state.update { it.copy(selected = word.copy(explanation = ExplainState.Loading)) }
-        viewModelScope.launch {
+        wordExplain?.cancel()
+        wordExplain = viewModelScope.launch {
             val kind = if (word.isPhrase) ExplainKind.PHRASE else ExplainKind.WORD
             val result = services.explainer.explain(kind, word.text, word.sentence, word.context, language, fresh)
             _state.update { state ->

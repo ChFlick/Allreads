@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -29,6 +30,7 @@ import io.github.chflick.allreads.ui.AppText
 import io.github.chflick.allreads.ui.describe
 import io.github.chflick.allreads.data.aiProviderKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.AiModel
 
@@ -50,30 +52,15 @@ internal fun AiSettings(services: Services) {
     val hasKey by services.apiKeys.hasAiKey.collectAsStateWithLifecycle()
     val hint by services.apiKeys.aiKeyHint.collectAsStateWithLifecycle()
     var input by rememberSaveable { mutableStateOf("") }
-    var saving by remember { mutableStateOf<String?>(null) }
     var models by remember { mutableStateOf<ModelList?>(null) }
     var showPaid by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
 
-    // Saving a key, then loading the models with it (which also checks it).
-    LaunchedEffect(hasKey, saving, settings.aiProvider) {
-        val newKey = saving
-        if (!hasKey && newKey == null) {
-            models = null
-            return@LaunchedEffect
-        }
-        models = ModelList.Loading
-        val key = withContext(Dispatchers.IO) {
-            newKey?.also { services.apiKeys.saveAiKey(it) } ?: services.apiKeys.aiKey()
-        }
-        saving = null
-        if (newKey != null) input = ""
-        if (key == null) {
-            models = null
-            return@LaunchedEffect
-        }
-        models = runCatching { services.repository.aiModels(settings.aiProvider.aiProviderKind(), key) }.fold(
+    /** Loads the models with [key], which also checks it; keeps a free model chosen. */
+    suspend fun load(key: String): ModelList =
+        runCatching { services.repository.aiModels(settings.aiProvider.aiProviderKind(), key) }.fold(
             { list ->
                 // Start with a free model, so Explain works at once.
                 if (settings.aiModel.isBlank() || list.none { it.id == settings.aiModel }) {
@@ -83,6 +70,26 @@ internal fun AiSettings(services: Services) {
             },
             { ModelList.Failed(describe(it)) },
         )
+
+    // The saved key's models, when the page opens or the provider changes.
+    LaunchedEffect(settings.aiProvider) {
+        if (!services.apiKeys.hasAiKey.value) return@LaunchedEffect
+        models = ModelList.Loading
+        val key = withContext(Dispatchers.IO) { services.apiKeys.aiKey() }
+        models = key?.let { load(it) }
+    }
+
+    /** Checks a new key by loading the models with it, and saves it only if that works. */
+    fun save(newKey: String) {
+        models = ModelList.Loading
+        scope.launch {
+            val checked = load(newKey)
+            models = checked
+            if (checked is ModelList.Loaded) {
+                withContext(Dispatchers.IO) { services.apiKeys.saveAiKey(newKey) }
+                input = ""
+            }
+        }
     }
 
     Text(stringResource(R.string.ai_description), style = MaterialTheme.typography.bodyMedium)
@@ -109,7 +116,9 @@ internal fun AiSettings(services: Services) {
         modifier = Modifier.fillMaxWidth(),
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(enabled = input.isNotBlank(), onClick = { saving = input.trim() }) { Text(stringResource(R.string.ai_save_key)) }
+        Button(enabled = input.isNotBlank() && models != ModelList.Loading, onClick = { save(input.trim()) }) {
+            Text(stringResource(R.string.ai_save_key))
+        }
         if (hasKey) TextButton(onClick = { confirmRemove = true }) { Text(stringResource(R.string.remove)) }
     }
     if (confirmRemove) {
@@ -121,6 +130,7 @@ internal fun AiSettings(services: Services) {
                 TextButton(onClick = {
                     confirmRemove = false
                     services.apiKeys.clearAiKey()
+                    models = null
                 }) { Text(stringResource(R.string.remove)) }
             },
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.cancel)) } },

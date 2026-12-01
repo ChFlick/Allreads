@@ -143,7 +143,10 @@ impl App {
             Some(answer) => answer,
             None => {
                 let answer = core::ask(&client, &model, &request)?;
-                core::remember(&*self.db()?, client.name(), &model, &request, &answer);
+                // The answer is returned even if it cannot be cached.
+                if let Ok(db) = self.db() {
+                    core::remember(&db, client.name(), &model, &request, &answer);
+                }
                 answer
             }
         };

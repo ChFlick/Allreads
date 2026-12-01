@@ -99,55 +99,86 @@ fn system_prompt(request: &ExplainRequest) -> String {
     )
 }
 
-/// The question itself.
+/// The question itself. A word saved without a sentence (an import) is
+/// asked about on its own.
 fn user_prompt(request: &ExplainRequest) -> String {
+    let around =
+        if request.context.trim().is_empty() || request.context.trim() == request.sentence.trim() {
+            String::new()
+        } else {
+            format!("\nText around it: «{}»", request.context.trim())
+        };
     match request.kind {
-        ExplainKind::Sentence => format!(
-            "Explain this sentence: «{}»\nText around it: «{}»",
-            request.text, request.context
-        ),
+        ExplainKind::Sentence => format!("Explain this sentence: «{}»{around}", request.text),
+        ExplainKind::Word | ExplainKind::Phrase if request.sentence.trim().is_empty() => {
+            format!("Explain «{}» (no sentence is given).", request.text)
+        }
         ExplainKind::Word | ExplainKind::Phrase => format!(
-            "Explain «{}» in the sentence «{}».\nText around it: «{}»",
-            request.text, request.sentence, request.context
+            "Explain «{}» in the sentence «{}».{around}",
+            request.text, request.sentence
         ),
     }
 }
 
-/// Reads the model's reply: the JSON object in it, or the reply as plain text.
-fn parse(reply: &str) -> Explanation {
-    let object = reply
-        .find('{')
-        .zip(reply.rfind('}'))
-        .filter(|(start, end)| start < end)
-        .and_then(|(start, end)| serde_json::from_str::<Value>(&reply[start..=end]).ok());
-    let field = |value: &Value, name: &str| -> String {
-        match &value[name] {
-            Value::String(text) => text.trim().to_string(),
-            // Some models give a list of points.
-            Value::Array(items) => items
-                .iter()
-                .filter_map(|item| item.as_str().map(|s| format!("• {}", s.trim())))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            _ => String::new(),
+/// Reads the model's reply: the first JSON object in it, or the reply as
+/// plain text. An object with nothing in it is no answer.
+fn parse(reply: &str) -> Result<Explanation, AiError> {
+    // The first complete JSON value from the first brace on; text after it is ignored.
+    let object = reply.find('{').and_then(|start| {
+        serde_json::Deserializer::from_str(&reply[start..])
+            .into_iter::<Value>()
+            .next()
+            .and_then(Result::ok)
+            .filter(Value::is_object)
+    });
+    let Some(value) = object else {
+        let plain = reply.trim().to_string();
+        if plain.is_empty() {
+            return Err(AiError::BadResponse(
+                "the model gave an empty answer".into(),
+            ));
         }
+        return Ok(Explanation {
+            plain,
+            ..Explanation::default()
+        });
     };
-    if let Some(value) = object.filter(Value::is_object) {
-        let explanation = Explanation {
-            literal: field(&value, "literal"),
-            natural: field(&value, "natural"),
-            why: field(&value, "why"),
-            grammar: field(&value, "grammar"),
-            expression: field(&value, "expression"),
-            plain: String::new(),
-        };
-        if !explanation.is_empty() {
-            return explanation;
-        }
+    let explanation = Explanation {
+        literal: flatten(&value["literal"]),
+        natural: flatten(&value["natural"]),
+        why: flatten(&value["why"]),
+        grammar: flatten(&value["grammar"]),
+        expression: flatten(&value["expression"]),
+        plain: String::new(),
+    };
+    if explanation.is_empty() {
+        return Err(AiError::BadResponse(
+            "the model gave an empty answer".into(),
+        ));
     }
-    Explanation {
-        plain: reply.trim().to_string(),
-        ..Explanation::default()
+    Ok(explanation)
+}
+
+/// A section as text: a string as it is, a list or an object as points.
+fn flatten(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.trim().to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Array(items) => items
+            .iter()
+            .map(flatten)
+            .filter(|item| !item.is_empty())
+            .map(|item| format!("• {item}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(name, item)| (name, flatten(item)))
+            .filter(|(_, item)| !item.is_empty())
+            .map(|(name, item)| format!("• {name}: {item}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Bool(_) | Value::Null => String::new(),
     }
 }
 
@@ -194,7 +225,7 @@ pub fn ask(
         system: &system,
         user: &user,
     })?;
-    Ok(parse(&reply))
+    parse(&reply)
 }
 
 /// Caches an answer; a cache that cannot be written only costs a new request later.
@@ -321,6 +352,28 @@ mod tests {
         let answer = explain(&fake, &db, "m", &request(ExplainKind::Sentence), false).unwrap();
         assert_eq!(answer.plain, "It means 'while you're at it'.");
         assert!(fake.asked.borrow()[0].contains("Explain this sentence"));
+    }
+
+    #[test]
+    fn odd_replies_are_read_or_refused() {
+        let section = |reply: &str| parse(reply).map(|e| e.grammar);
+        assert_eq!(
+            section(r#"{"grammar":{"tense":"present","mood":"indicative"}} and {more}"#),
+            Ok("• mood: indicative\n• tense: present".into())
+        );
+        assert!(parse(r#"{"literal":"","natural":""}"#).is_err());
+        assert!(parse("   ").is_err());
+    }
+
+    #[test]
+    fn a_word_without_a_sentence_is_asked_about_on_its_own() {
+        let mut alone = request(ExplainKind::Word);
+        alone.sentence = String::new();
+        alone.context = String::new();
+        assert_eq!(
+            user_prompt(&alone),
+            "Explain «tant que tu y es» (no sentence is given)."
+        );
     }
 
     #[test]

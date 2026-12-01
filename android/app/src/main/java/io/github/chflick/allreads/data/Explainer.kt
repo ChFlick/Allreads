@@ -2,6 +2,7 @@ package io.github.chflick.allreads.data
 
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.AiProviderKind
@@ -36,14 +37,30 @@ class Explainer(
         context: String,
         languageCode: String,
         fresh: Boolean = false,
-    ): Result<Explanation> = runCatching {
+    ): Result<Explanation> = try {
+        Result.success(ask(kind, text, sentence, context, languageCode, fresh))
+    } catch (cancelled: CancellationException) {
+        // A closed screen stops the request; that is not a failure to show.
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    private suspend fun ask(
+        kind: ExplainKind,
+        text: String,
+        sentence: String,
+        context: String,
+        languageCode: String,
+        fresh: Boolean,
+    ): Explanation {
         val current = settings.settings.value
         // Decrypting goes through the Android Keystore, so keep it off the main thread.
         val key = withContext(Dispatchers.IO) { apiKeys.aiKey() }
             ?: throw ExplainNotReady(AppText.get(R.string.ai_needs_a_key))
         if (current.aiModel.isBlank()) throw ExplainNotReady(AppText.get(R.string.ai_needs_a_model))
         val answerLanguage = if (current.explainInBookLanguage) languageCode else current.nativeLanguage
-        repository.explain(
+        return repository.explain(
             ExplainInput(kind, text, sentence, context, languageCode, answerLanguage),
             current.aiProvider.aiProviderKind(),
             current.aiModel,

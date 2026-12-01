@@ -1,5 +1,6 @@
 package io.github.chflick.allreads.ui.words
 
+import kotlinx.coroutines.Job
 import io.github.chflick.allreads.ui.describe
 import io.github.chflick.allreads.ui.reader.ExplainState
 import uniffi.allreads_ffi.ExplainKind
@@ -203,6 +204,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         val scope = rememberCoroutineScope()
         // "Explain" with the sentence the word was saved from.
         var explanation by remember(term.id) { mutableStateOf<ExplainState?>(null) }
+        var explainJob by remember(term.id) { mutableStateOf<Job?>(null) }
         val explainAvailable = services?.explainer?.available?.collectAsStateWithLifecycle()?.value ?: false
         WordSheet(
             word = SelectedWord(
@@ -219,7 +221,8 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
             onExplain = { fresh ->
                 val services = services ?: return@WordSheet
                 explanation = ExplainState.Loading
-                scope.launch {
+                explainJob?.cancel()
+                explainJob = scope.launch {
                     val kind = if (term.termKey.contains(' ')) ExplainKind.PHRASE else ExplainKind.WORD
                     explanation = services.explainer
                         .explain(kind, term.displayText, term.sentence, term.sentence, term.languageCode, fresh)
