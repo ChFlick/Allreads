@@ -136,7 +136,7 @@ fn streaming_system_prompt(request: &ExplainRequest) -> String {
     )
 }
 
-/// Reads a reply in headed sections (see [`streaming_system_prompt`]), also
+/// Reads a reply in headed sections (as the streamed prompt asks for), also
 /// while it is still being written: the sections so far, the last perhaps
 /// unfinished. Text before the first heading, or a reply with no headings
 /// (a model that ignored the format), is kept as `plain`. Points are
