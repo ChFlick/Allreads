@@ -20,6 +20,7 @@ fun describe(error: Throwable): String = when (error) {
     is AllreadsException.AiUnavailable -> AppText.get(R.string.ai_unavailable)
     is AllreadsException.BackupInvalid -> AppText.get(R.string.backup_invalid)
     is AllreadsException.BackupTooNew -> AppText.get(R.string.backup_too_new)
+    is AllreadsException.RestartNeeded -> AppText.get(R.string.restart_needed)
     is AllreadsException.CatalogInvalid -> AppText.get(R.string.this_book_list_cannot_be_used)
     is java.io.IOException -> AppText.get(R.string.the_download_failed_check_the)
     else -> error.message ?: error::class.simpleName ?: AppText.get(R.string.something_went_wrong)

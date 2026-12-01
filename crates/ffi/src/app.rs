@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use allreads_core::catalog::Catalog;
@@ -40,6 +41,9 @@ const OPEN_BOOKS: usize = 3;
 #[derive(uniffi::Object)]
 pub struct App {
     pub(crate) db: Mutex<Database>,
+    /// Set when a restore could not reopen the database: `db` is then an
+    /// empty stand-in, so every call fails until the app restarts.
+    pub(crate) needs_restart: AtomicBool,
     pub(crate) data_dir: PathBuf,
     /// Recently opened books, most recent last, so reading a chapter does not
     /// re-parse the file. Capped at [`OPEN_BOOKS`] to bound memory and file handles.
@@ -84,6 +88,9 @@ impl App {
     }
 
     pub(crate) fn db(&self) -> Result<MutexGuard<'_, Database>, AllreadsError> {
+        if self.needs_restart.load(Ordering::SeqCst) {
+            return Err(AllreadsError::RestartNeeded);
+        }
         self.db.lock().map_err(|_| poisoned())
     }
 
@@ -334,6 +341,7 @@ impl App {
         let db = open_database(&folder)?;
         Ok(Arc::new(Self {
             db: Mutex::new(db),
+            needs_restart: AtomicBool::new(false),
             data_dir: folder,
             open_books: Mutex::new(Vec::new()),
             dictionaries: Mutex::new(HashMap::new()),

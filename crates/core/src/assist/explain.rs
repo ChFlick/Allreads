@@ -304,6 +304,9 @@ mod tests {
             }
             replies.remove(0)
         }
+        fn check_key(&self) -> Result<(), AiError> {
+            Ok(())
+        }
         fn models(&self) -> Result<Vec<AiModel>, AiError> {
             Ok(Vec::new())
         }

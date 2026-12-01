@@ -76,6 +76,9 @@ pub enum AllreadsError {
     /// A backup from a newer version of the app.
     #[error("this backup was made by a newer version of Allreads")]
     BackupTooNew,
+    /// The data could not be opened again after a restore; restart the app.
+    #[error("restart Allreads to open its data again")]
+    RestartNeeded,
 }
 
 impl From<allreads_core::backup::BackupError> for AllreadsError {

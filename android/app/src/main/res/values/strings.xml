@@ -527,4 +527,5 @@
     <string name="ai_no_credits">This model needs credits. Pick a free model in Settings → Explain with AI.</string>
     <string name="ai_busy">The model is busy (free models allow few requests). Try again in a minute.</string>
     <string name="ai_unavailable">Explain needs a network connection.</string>
+    <string name="restart_needed">Allreads needs to restart to open its data again.</string>
 </resources>

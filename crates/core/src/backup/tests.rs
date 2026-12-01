@@ -53,7 +53,7 @@ fn a_backup_moves_words_and_books_to_another_data_folder() {
     assert_eq!((info.books, info.words, info.includes_books), (1, 1, true));
     assert_eq!(inspect_backup(&zip).unwrap(), info);
     // Nothing is left behind in the data folder.
-    assert!(!old.path().join(WORK_DIR).exists());
+    assert!(!old.path().join(SNAPSHOT_DIR).exists());
 
     // The new folder already has data, which the restore replaces.
     fs::create_dir_all(new.path().join("books")).unwrap();
@@ -127,4 +127,42 @@ fn other_files_and_newer_backups_are_refused_and_change_nothing() {
     }
     assert!(matches!(inspect_backup(&newer), Err(BackupError::TooNew)));
     assert!(dir.path().join("books/conte.epub").exists());
+}
+
+#[test]
+fn the_zip_is_written_after_the_database_is_let_go() {
+    let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = library(dir.path());
+    let snapshot = snapshot_backup(&db, dir.path(), true, "1.0.0", 7).unwrap();
+    // A word saved after the snapshot is not in the backup.
+    db.save_term(&NewTerm {
+        language_code: "fr".into(),
+        text: "chien".into(),
+        lemma: None,
+        status: Status::Learning(1),
+        translation: String::new(),
+        notes: String::new(),
+        parent_id: None,
+        context: None,
+    })
+    .unwrap();
+    drop(db);
+    assert_eq!(snapshot.info().words, 1);
+    let zip = out.path().join("later.zip");
+    let info = snapshot.write(&zip).unwrap();
+    assert_eq!(inspect_backup(&zip).unwrap(), info);
+    assert!(!dir.path().join(SNAPSHOT_DIR).exists());
+}
+
+#[test]
+fn a_book_deleted_before_the_zip_leaves_no_file_behind() {
+    let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = library(dir.path());
+    let snapshot = snapshot_backup(&db, dir.path(), true, "1.0.0", 7).unwrap();
+    fs::remove_file(dir.path().join("books/conte.epub")).unwrap();
+    let zip = out.path().join("broken.zip");
+    assert!(snapshot.write(&zip).is_err());
+    assert!(!zip.exists());
+    assert!(!zip.with_extension("partial").exists());
+    assert!(!dir.path().join(SNAPSHOT_DIR).exists());
 }

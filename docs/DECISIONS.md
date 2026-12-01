@@ -177,3 +177,7 @@ French elisions ("s'", "c'", "l'", "qu'") were their own words, so each one was 
 ## 2026-12-01: AI Explain through OpenRouter, behind a provider trait
 
 Explain starts with OpenRouter only, since its free models make the feature usable without paying, and it speaks the OpenAI-compatible API that most hosts and local servers share. Providers sit behind an `AiProvider` trait so others (Anthropic, a local model) can be added or swapped without touching prompts, parsing or the cache. The answer is in the reader's native language unless a setting says otherwise, and does not name the model, which is chosen in Settings. It is asked for from the drawer and the sentence's translation panel rather than a new button on every row.
+
+## 2026-12-01: settings read on the main thread at start
+
+The rule is that Kotlin calls the core on `Dispatchers.IO`. Reading the settings at start is the one exception: the theme, reader font and page colour are needed before the first frame, or dark-mode readers see a white flash on every start. It is one row of under 1 KB from a database that is already open, well under a millisecond; on the first start after the upgrade it also writes the moved settings once. Changes are written on a single background thread, in order. Holding the splash screen until the settings load on IO was rejected: every screen would have to handle "settings not loaded yet" to save less than a millisecond.

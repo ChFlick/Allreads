@@ -58,7 +58,7 @@ internal fun AiSettings(services: Services) {
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
 
-    /** Loads the models with [key], which also checks it; keeps a free model chosen. */
+    /** Loads the models with [key]; keeps a free model chosen. */
     suspend fun load(key: String): ModelList =
         runCatching { services.repository.aiModels(settings.aiProvider.aiProviderKind(), key) }.fold(
             { list ->
@@ -79,11 +79,12 @@ internal fun AiSettings(services: Services) {
         models = key?.let { load(it) }
     }
 
-    /** Checks a new key by loading the models with it, and saves it only if that works. */
+    /** Checks a new key with the provider, then loads the models; saves it only if both work. */
     fun save(newKey: String) {
         models = ModelList.Loading
         scope.launch {
-            val checked = load(newKey)
+            val accepted = runCatching { services.repository.checkAiKey(settings.aiProvider.aiProviderKind(), newKey) }
+            val checked = accepted.fold({ load(newKey) }, { ModelList.Failed(describe(it)) })
             models = checked
             if (checked is ModelList.Loaded) {
                 withContext(Dispatchers.IO) { services.apiKeys.saveAiKey(newKey) }

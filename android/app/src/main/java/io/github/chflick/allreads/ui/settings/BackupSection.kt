@@ -31,6 +31,7 @@ import io.github.chflick.allreads.ui.describe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.allreads_ffi.AllreadsException
 import uniffi.allreads_ffi.BackupInfo
 import java.io.File
 import java.text.DateFormat
@@ -117,7 +118,10 @@ internal fun BackupSettings(services: Services) {
                     scope.launch {
                         val result = runCatching { services.repository.restoreBackup(restore.file) }
                         restore.file.delete()
-                        result.onSuccess { restart(context) }.onFailure { message = describe(it); working = false }
+                        // After a failed reopen the app cannot go on; a restart opens whatever data is in place.
+                        val restartAnyway = result.exceptionOrNull() is AllreadsException.RestartNeeded
+                        if (result.isSuccess || restartAnyway) restart(context)
+                        result.onFailure { message = describe(it); working = false }
                     }
                 }) { Text(stringResource(R.string.restore)) }
             },

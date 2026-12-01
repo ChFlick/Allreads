@@ -31,7 +31,7 @@ const DATABASE: &str = "allreads.db";
 const DATA_MARK: &str = "@data/";
 /// Folders inside the data folder that a backup carries.
 const FOLDERS: [&str; 2] = ["books", "covers"];
-/// Where a backup is put together, and where a restore is unpacked.
+/// Where a restore is unpacked.
 const WORK_DIR: &str = "backup-work";
 /// Where the current data waits while a restore swaps it out.
 const OLD_DIR: &str = "backup-old";
@@ -74,10 +74,16 @@ impl From<serde_json::Error> for BackupError {
     }
 }
 
+/// Where a backup's database snapshot is made (apart from [`WORK_DIR`], so a
+/// restore cannot remove it while the zip is written).
+const SNAPSHOT_DIR: &str = "backup-snapshot";
+
 /// Writes a backup of `db` and the files in `data_dir` to `out`.
 ///
 /// Without `include_books` the backup holds no books at all (their rows go
-/// with their files), only words, settings and the rest.
+/// with their files), only words, settings and the rest. This is
+/// [`snapshot_backup`] followed by [`BackupSnapshot::write`]; callers that
+/// share the database should hold it only for the first.
 ///
 /// # Errors
 /// Returns an error if the snapshot or the zip cannot be written; `out` is
@@ -90,80 +96,123 @@ pub fn create_backup(
     app_version: &str,
     now_ms: i64,
 ) -> Result<BackupInfo, BackupError> {
-    let work = fresh_dir(&data_dir.join(WORK_DIR))?;
-    let result = write_backup(db, data_dir, &work, out, include_books, app_version, now_ms);
-    let _ = fs::remove_dir_all(&work);
-    if result.is_err() {
-        let _ = fs::remove_file(out);
-    }
-    result
+    snapshot_backup(db, data_dir, include_books, app_version, now_ms)?.write(out)
 }
 
-fn write_backup(
+/// A snapshot of the database, ready to be zipped with the files it names.
+/// It needs no database, so the zip can be written without holding one.
+/// Its folder is removed when it is dropped.
+#[derive(Debug)]
+pub struct BackupSnapshot {
+    folder: PathBuf,
+    info: BackupInfo,
+    /// The book and cover files to carry: name in the zip, file on disk.
+    files: Vec<(String, PathBuf)>,
+}
+
+impl Drop for BackupSnapshot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// Takes the snapshot for a backup: the quick part that needs the database.
+///
+/// # Errors
+/// Returns an error if the snapshot cannot be made.
+pub fn snapshot_backup(
     db: &Database,
     data_dir: &Path,
-    work: &Path,
-    out: &Path,
     include_books: bool,
     app_version: &str,
     now_ms: i64,
-) -> Result<BackupInfo, BackupError> {
-    let snapshot = work.join(DATABASE);
-    db.conn()
-        .execute("VACUUM INTO ?1", [snapshot.to_string_lossy()])?;
-
-    // Trim the snapshot and make its paths relative; note the files to carry.
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    let info = {
-        let conn = Connection::open(&snapshot)?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        // Parsed chapters are rebuilt when a book opens.
-        conn.execute("DELETE FROM chapter_cache", [])?;
-        if !include_books {
-            conn.execute("DELETE FROM book", [])?;
-        }
-        let rows: Vec<(i64, String, Option<String>)> = conn
-            .prepare("SELECT id, file_path, cover_path FROM book")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-            .collect::<Result<_, _>>()?;
-        for (id, file, cover) in rows {
-            let file = carry(data_dir, &file, &mut files);
-            let cover = cover.map(|cover| carry(data_dir, &cover, &mut files));
-            conn.execute(
-                "UPDATE book SET file_path = ?1, cover_path = ?2 WHERE id = ?3",
-                rusqlite::params![file, cover, id],
-            )?;
-        }
-        let count = |sql: &str| -> Result<u32, rusqlite::Error> {
-            conn.query_row(sql, [], |row| row.get(0))
-        };
-        let info = BackupInfo {
+) -> Result<BackupSnapshot, BackupError> {
+    let folder = fresh_dir(&data_dir.join(SNAPSHOT_DIR))?;
+    // Made now, so the folder goes away on an early return.
+    let mut snapshot = BackupSnapshot {
+        folder,
+        info: BackupInfo {
             format: FORMAT,
             app_version: app_version.to_string(),
             created_at: now_ms,
             schema_version: db.schema_version()?,
-            books: count("SELECT COUNT(*) FROM book")?,
-            words: count("SELECT COUNT(*) FROM term")?,
+            books: 0,
+            words: 0,
             includes_books: include_books,
-        };
-        conn.execute("VACUUM", [])?;
-        info
+        },
+        files: Vec::new(),
     };
+    let path = snapshot.folder.join(DATABASE);
+    db.conn()
+        .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
 
-    let partial = out.with_extension("partial");
-    {
-        let mut zip = ZipWriter::new(File::create(&partial)?);
+    // Trim the snapshot and make its paths relative; note the files to carry.
+    let conn = Connection::open(&path)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    // Parsed chapters are rebuilt when a book opens.
+    conn.execute("DELETE FROM chapter_cache", [])?;
+    if !include_books {
+        conn.execute("DELETE FROM book", [])?;
+    }
+    let rows: Vec<(i64, String, Option<String>)> = conn
+        .prepare("SELECT id, file_path, cover_path FROM book")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, file, cover) in rows {
+        let file = carry(data_dir, &file, &mut snapshot.files);
+        let cover = cover.map(|cover| carry(data_dir, &cover, &mut snapshot.files));
+        conn.execute(
+            "UPDATE book SET file_path = ?1, cover_path = ?2 WHERE id = ?3",
+            rusqlite::params![file, cover, id],
+        )?;
+    }
+    let count =
+        |sql: &str| -> Result<u32, rusqlite::Error> { conn.query_row(sql, [], |row| row.get(0)) };
+    snapshot.info.books = count("SELECT COUNT(*) FROM book")?;
+    snapshot.info.words = count("SELECT COUNT(*) FROM term")?;
+    conn.execute("VACUUM", [])?;
+    Ok(snapshot)
+}
+
+impl BackupSnapshot {
+    /// What the backup will hold.
+    #[must_use]
+    pub fn info(&self) -> &BackupInfo {
+        &self.info
+    }
+
+    /// Zips the snapshot and its files into `out`: the slow part, which
+    /// needs no database.
+    ///
+    /// # Errors
+    /// Returns an error if the zip cannot be written (for example a book was
+    /// deleted meanwhile); `out` is then left unwritten.
+    pub fn write(self, out: &Path) -> Result<BackupInfo, BackupError> {
+        let partial = out.with_extension("partial");
+        let result = self.write_zip(&partial).and_then(|()| {
+            fs::rename(&partial, out)?;
+            Ok(())
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(&partial);
+            let _ = fs::remove_file(out);
+        }
+        result.map(|()| self.info.clone())
+    }
+
+    fn write_zip(&self, partial: &Path) -> Result<(), BackupError> {
+        let mut zip = ZipWriter::new(File::create(partial)?);
         let options = SimpleFileOptions::default();
         zip.start_file(MANIFEST, options)?;
-        zip.write_all(serde_json::to_string_pretty(&info)?.as_bytes())?;
-        for (name, path) in std::iter::once((DATABASE.to_string(), snapshot)).chain(files) {
-            zip.start_file(name, options)?;
+        zip.write_all(serde_json::to_string_pretty(&self.info)?.as_bytes())?;
+        let database = (DATABASE.to_string(), self.folder.join(DATABASE));
+        for (name, path) in std::iter::once(&database).chain(&self.files) {
+            zip.start_file(name.as_str(), options)?;
             io::copy(&mut File::open(path)?, &mut zip)?;
         }
         zip.finish()?.sync_all()?;
+        Ok(())
     }
-    fs::rename(&partial, out)?;
-    Ok(info)
 }
 
 /// The path to store for `path`: relative to the data folder when it is in

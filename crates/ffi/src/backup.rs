@@ -2,6 +2,7 @@
 //! `allreads_core::backup`).
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use allreads_core::backup as core;
 use allreads_core::db::Database;
@@ -58,16 +59,13 @@ impl App {
         app_version: String,
         now_ms: i64,
     ) -> Result<BackupInfo, AllreadsError> {
-        let db = self.db()?;
-        Ok(core::create_backup(
-            &db,
-            &self.data_dir,
-            Path::new(&out_path),
-            include_books,
-            &app_version,
-            now_ms,
-        )?
-        .into())
+        // Hold the database only for the snapshot; the zip, with every book
+        // and cover, is written without it so the rest of the app can go on.
+        let snapshot = {
+            let db = self.db()?;
+            core::snapshot_backup(&db, &self.data_dir, include_books, &app_version, now_ms)?
+        };
+        Ok(snapshot.write(Path::new(&out_path))?.into())
     }
 
     /// Replaces the database, books and covers with the backup at `path`.
@@ -87,8 +85,15 @@ impl App {
         self.catalog_fits.lock().map_err(|_| poisoned())?.clear();
         let finished = core::finish_restore(prepared, &self.data_dir);
         // Open whichever database is in place now: the backup's, or the old
-        // one put back after a failure.
-        *db = self.open_database()?;
+        // one put back after a failure. If it cannot be opened, the app must
+        // not go on with the stand-in: every later call fails until a restart.
+        match self.open_database() {
+            Ok(opened) => *db = opened,
+            Err(_) => {
+                self.needs_restart.store(true, Ordering::SeqCst);
+                return Err(AllreadsError::RestartNeeded);
+            }
+        }
         Ok(finished?.into())
     }
 }
@@ -145,5 +150,16 @@ mod tests {
             Err(AllreadsError::BackupInvalid { .. })
         ));
         assert_eq!(new.list_terms("fr".into()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn after_a_failed_reopen_every_call_asks_for_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(dir.path().display().to_string()).unwrap();
+        app.needs_restart.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            app.list_terms("fr".into()),
+            Err(AllreadsError::RestartNeeded)
+        ));
     }
 }

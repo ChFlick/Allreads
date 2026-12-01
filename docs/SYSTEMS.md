@@ -39,12 +39,13 @@ API keys are not in there: they live in the Android Keystore and are passed into
 
 ### Explain with AI
 
-Optional, and off until a key is saved in Settings → Explain with AI. The core's `assist` module holds an `AiProvider` trait (`complete`, `models`); the only implementation is `OpenAiCompatible`, used for OpenRouter (`https://openrouter.ai/api/v1`). Prompts, parsing and the cache sit above the trait.
+Optional, and off until a key is saved in Settings → Explain with AI. The core's `assist` module holds an `AiProvider` trait (`complete`, `check_key`, `models`); the only implementation is `OpenAiCompatible`, used for OpenRouter (`https://openrouter.ai/api/v1`). Prompts, parsing and the cache sit above the trait.
 
 - **Asking:** the word drawer explains the tapped word or the long-press selection; a sentence's translation panel explains the whole sentence. The request carries the text, its sentence and the sentences around it, the book's language and the answer language (the native language, or the book's with the setting on).
 - **Answer:** the model is asked for JSON with `literal`, `natural`, `why`, `grammar` and `expression`; a reply that is not JSON is shown as plain text. "Save to notes" adds it to the word's notes (and so its Anki card).
 - **Cache:** table `explanation` (migration V20), keyed by text, context, both languages, kind and provider/model. "Ask again" skips it. The FFI holds the database only for the cache, not during the request.
-- **Models:** Settings loads the provider's list (which also checks the key), shows free ones (prices 0) and preselects the first; paid ones behind a switch.
+- **Key check:** a new key is saved only once the provider accepts it: OpenRouter's `GET /key`, other hosts' `GET /models`. OpenRouter lists its models for any key, so the list is no check. A key without credits (402) counts as valid, as free models work with it.
+- **Models:** Settings loads the provider's list, shows free ones (prices 0) and preselects the first; paid ones behind a switch.
 - **Key:** encrypted with the Android Keystore next to the DeepL key, passed per call, never in the database, logs or backups.
 
 ### Backup and restore
@@ -52,10 +53,10 @@ Optional, and off until a key is saved in Settings → Explain with AI. The core
 Settings → Backup saves one zip (core `backup`) wherever the reader picks (the Storage Access Framework):
 
 - `backup.json`: format, app version, date, schema version, numbers of books and words, whether books are in it.
-- `allreads.db`: a `VACUUM INTO` snapshot without the parsed-chapter cache. Book and cover paths are stored as `@data/books/…`, since the data folder differs between phones and builds (the preview build has its own).
+- `allreads.db`: a `VACUUM INTO` snapshot (made in `backup-snapshot/` while holding the database, which is then let go, so the slow zip of books and covers does not block the app) without the parsed-chapter cache. Book and cover paths are stored as `@data/books/…`, since the data folder differs between phones and builds (the preview build has its own).
 - `books/` and `covers/`: the files the books use. With "Include books" off the snapshot drops the books entirely, keeping words, settings and the rest.
 
-Not included: offline dictionaries and book lists (downloaded again), and the DeepL key (never in the database). Restore copies the file to the cache, reads `backup.json` and asks to confirm; then the core unpacks it into `backup-work/`, checks the database (integrity check, migration to the current schema), makes the paths absolute for this folder, closes the open database, swaps `allreads.db`, `books/` and `covers/` (putting the old ones back if a move fails), and opens it again. The app then restarts so every screen loads the restored data. A backup from a newer format or schema is refused.
+Not included: offline dictionaries and book lists (downloaded again), and the DeepL key (never in the database). Restore copies the file to the cache, reads `backup.json` and asks to confirm; then the core unpacks it into `backup-work/`, checks the database (integrity check, migration to the current schema), makes the paths absolute for this folder, closes the open database, swaps `allreads.db`, `books/` and `covers/` (putting the old ones back if a move fails; `backup-old/` is kept if even that fails), and opens it again. If it cannot be opened again, every later call returns `RestartNeeded` and the app restarts, rather than going on with an empty stand-in database. The app then restarts so every screen loads the restored data. A backup from a newer format or schema is refused.
 
 ## Builds and releases
 

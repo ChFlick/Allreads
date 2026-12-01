@@ -64,6 +64,14 @@ pub trait AiProvider {
     /// Returns an `AiError` if the service cannot be reached or refuses.
     fn complete(&self, request: &ChatRequest) -> Result<String, AiError>;
 
+    /// Checks that the key is accepted, before it is saved. Listing models
+    /// is no check: OpenRouter lists them for any key.
+    ///
+    /// # Errors
+    /// Returns `Unauthorized` for a key the service refuses, or another
+    /// `AiError` if it cannot be asked.
+    fn check_key(&self) -> Result<(), AiError>;
+
     /// The models it offers, free ones first, then by name.
     ///
     /// # Errors

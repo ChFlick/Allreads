@@ -12,6 +12,9 @@ pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 /// A client for an OpenAI-compatible API.
 pub struct OpenAiCompatible {
     name: &'static str,
+    /// The path that only answers for a valid key: OpenRouter's `/key`; other
+    /// hosts' `/models`, which OpenAI and most others guard.
+    key_path: &'static str,
     key: String,
     base_url: String,
     agent: ureq::Agent,
@@ -21,7 +24,10 @@ impl OpenAiCompatible {
     /// A client for OpenRouter with this key.
     #[must_use]
     pub fn openrouter(key: &str) -> Self {
-        Self::with_base_url("openrouter", key, OPENROUTER_URL)
+        OpenAiCompatible {
+            key_path: "/key",
+            ..Self::with_base_url("openrouter", key, OPENROUTER_URL)
+        }
     }
 
     /// A client that talks to `base_url` (for tests, or another host).
@@ -29,6 +35,7 @@ impl OpenAiCompatible {
     pub fn with_base_url(name: &'static str, key: &str, base_url: &str) -> Self {
         OpenAiCompatible {
             name,
+            key_path: "/models",
             key: key.trim().to_string(),
             base_url: base_url.trim_end_matches('/').to_string(),
             agent: http_agent(),
@@ -116,6 +123,23 @@ impl AiProvider for OpenAiCompatible {
             .map(str::to_string)
             .filter(|reply| !reply.trim().is_empty())
             .ok_or_else(|| AiError::BadResponse("no reply in the answer".into()))
+    }
+
+    fn check_key(&self) -> Result<(), AiError> {
+        if self.key.is_empty() {
+            return Err(AiError::Unauthorized);
+        }
+        let (status, text) = Self::read(
+            self.agent
+                .get(format!("{}{}", self.base_url, self.key_path))
+                .header("Authorization", format!("Bearer {}", self.key))
+                .call(),
+        )?;
+        // A key without credits is still a key; free models work with it.
+        if status == 402 {
+            return Ok(());
+        }
+        check_status(status, &text)
     }
 
     fn models(&self) -> Result<Vec<AiModel>, AiError> {
@@ -222,6 +246,27 @@ mod tests {
             assert!(!error.to_string().contains("sk-secret"));
             assert_eq!(error, expected, "{status} {body}");
         }
+    }
+
+    #[test]
+    fn a_key_is_checked_where_it_must_be_valid() {
+        let (url, server) = serve_once(200, r#"{"data":{"label":"sk-or-…"}}"#);
+        let client = OpenAiCompatible {
+            key_path: "/key",
+            ..OpenAiCompatible::with_base_url("test", "sk-good", &url)
+        };
+        client.check_key().unwrap();
+        let raw = server.join().unwrap();
+        assert!(raw.starts_with("GET /key"));
+        assert!(raw.contains("Bearer sk-good"));
+
+        let (url, server) = serve_once(401, r#"{"error":{"message":"No auth"}}"#);
+        let client = OpenAiCompatible::with_base_url("test", "sk-typo", &url);
+        assert_eq!(client.check_key(), Err(AiError::Unauthorized));
+        assert!(server.join().unwrap().starts_with("GET /models"));
+
+        let blank = OpenAiCompatible::with_base_url("test", "  ", "http://127.0.0.1:9");
+        assert_eq!(blank.check_key(), Err(AiError::Unauthorized));
     }
 
     #[test]

@@ -290,6 +290,10 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
         fresh: Boolean,
     ): uniffi.allreads_ffi.Explanation = io { app.explain(input, provider, model, key, fresh) }
 
+    /** Checks that the provider accepts [key], before it is saved. */
+    suspend fun checkAiKey(provider: uniffi.allreads_ffi.AiProviderKind, key: String) =
+        io { app.checkAiKey(provider, key) }
+
     /** The provider's models, free ones first. */
     suspend fun aiModels(provider: uniffi.allreads_ffi.AiProviderKind, key: String): List<uniffi.allreads_ffi.AiModel> =
         io { app.aiModels(provider, key) }

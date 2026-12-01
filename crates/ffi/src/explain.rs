@@ -160,6 +160,14 @@ impl App {
         })
     }
 
+    /// Checks that the provider accepts `key`, before it is saved.
+    ///
+    /// # Errors
+    /// `AiKeyRejected` for a key it refuses; otherwise as for `explain`.
+    pub fn check_ai_key(&self, provider: AiProviderKind, key: String) -> Result<(), AllreadsError> {
+        Ok(provider.client(&key).check_key()?)
+    }
+
     /// The models a provider offers, free ones first.
     ///
     /// # Errors
