@@ -35,6 +35,9 @@ pub enum AiError {
     Http { status: u16, message: String },
     #[error("unexpected answer from the AI service: {0}")]
     BadResponse(String),
+    /// The answer was stopped on purpose (the screen asking for it closed).
+    #[error("the answer was stopped")]
+    Cancelled,
 }
 
 impl AiError {
@@ -47,7 +50,10 @@ impl AiError {
         match self {
             AiError::Network(_) | AiError::RateLimited => true,
             AiError::Http { status, .. } => *status == 404 || *status == 408 || *status >= 500,
-            AiError::Unauthorized | AiError::NoCredits | AiError::BadResponse(_) => false,
+            AiError::Unauthorized
+            | AiError::NoCredits
+            | AiError::BadResponse(_)
+            | AiError::Cancelled => false,
         }
     }
 }
@@ -80,6 +86,26 @@ pub trait AiProvider {
     /// # Errors
     /// Returns an `AiError` if the service cannot be reached or refuses.
     fn complete(&self, request: &ChatRequest) -> Result<String, AiError>;
+
+    /// Asks the model and passes its reply on piece by piece as it is
+    /// written, until `on_text` returns false (which stops it with
+    /// `Cancelled`). Returns the whole reply. Without its own way to do this,
+    /// a provider passes the whole reply at once.
+    ///
+    /// # Errors
+    /// As for `complete`, or `Cancelled`.
+    fn complete_streaming(
+        &self,
+        request: &ChatRequest,
+        on_text: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<String, AiError> {
+        let reply = self.complete(request)?;
+        if on_text(&reply) {
+            Ok(reply)
+        } else {
+            Err(AiError::Cancelled)
+        }
+    }
 
     /// Checks that the key is accepted, before it is saved. Listing models
     /// is no check: OpenRouter lists them for any key.

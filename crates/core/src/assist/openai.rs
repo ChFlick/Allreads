@@ -2,6 +2,8 @@
 //! local servers) offer it: `POST /chat/completions` with a bearer key, and
 //! `GET /models`.
 
+use std::io::{self, BufRead};
+
 use serde_json::{json, Value};
 
 use super::{http_agent, AiError, AiModel, AiProvider, ChatRequest};
@@ -78,7 +80,7 @@ impl OpenAiCompatible {
 
     /// The status and body of a finished request.
     fn read(
-        response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+        response: Result<ureq::http::Response<ureq::Body>, impl std::fmt::Display>,
     ) -> Result<(u16, String), AiError> {
         let mut response = response.map_err(|e| AiError::Network(e.to_string()))?;
         let status = response.status().as_u16();
@@ -97,12 +99,9 @@ fn mentions_thinking(body: &str) -> bool {
 }
 
 impl OpenAiCompatible {
-    /// Sends a chat request, with `thinking` kept short as this host is told to.
-    fn post_chat(
-        &self,
-        request: &ChatRequest,
-        thinking: Thinking,
-    ) -> Result<(u16, String), AiError> {
+    /// The body of a chat request, with `thinking` kept short as this host is
+    /// told to, and the answer sent in pieces when `stream` is set.
+    fn chat_body(request: &ChatRequest, thinking: Thinking, stream: bool) -> Value {
         let mut body = json!({
             "model": request.model,
             "messages": [
@@ -116,14 +115,101 @@ impl OpenAiCompatible {
             Thinking::ReasoningEffort => body["reasoning_effort"] = json!("low"),
             Thinking::OpenRouter => body["reasoning"] = json!({"effort": "low"}),
         }
-        Self::read(
-            self.agent
-                .post(format!("{}/chat/completions", self.base_url))
-                .header("Authorization", format!("Bearer {}", self.key))
-                .header("X-Title", "Allreads")
-                .send_json(&body),
-        )
+        if stream {
+            body["stream"] = json!(true);
+        }
+        body
     }
+
+    /// Sends a chat request; the response is not read yet.
+    fn send_chat(&self, body: &Value) -> Result<ureq::http::Response<ureq::Body>, AiError> {
+        self.agent
+            .post(format!("{}/chat/completions", self.base_url))
+            .header("Authorization", format!("Bearer {}", self.key))
+            .header("X-Title", "Allreads")
+            .send_json(body)
+            .map_err(|e| AiError::Network(e.to_string()))
+    }
+
+    /// Sends a chat request and reads the whole answer.
+    fn post_chat(
+        &self,
+        request: &ChatRequest,
+        thinking: Thinking,
+    ) -> Result<(u16, String), AiError> {
+        Self::read(self.send_chat(&Self::chat_body(request, thinking, false)))
+    }
+
+    /// Sends a chat request whose answer comes in pieces. An error status is
+    /// read whole and returned as `Err((status, body))` for the caller to judge.
+    fn open_stream(
+        &self,
+        request: &ChatRequest,
+        thinking: Thinking,
+    ) -> Result<Result<ureq::http::Response<ureq::Body>, (u16, String)>, AiError> {
+        let response = self.send_chat(&Self::chat_body(request, thinking, true))?;
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
+            return Ok(Ok(response));
+        }
+        let (status, body) = Self::read(Ok::<_, AiError>(response))?;
+        Ok(Err((status, body)))
+    }
+}
+
+/// Reads an answer sent in pieces (server-sent events: `data: {…}` lines,
+/// ending with `data: [DONE]`), passing each piece of text to `on_text`
+/// until it returns false. Returns the whole text.
+///
+/// # Errors
+/// `Network` if the connection breaks, `Cancelled` if `on_text` stopped it,
+/// or the error the service sent in the middle of the answer.
+pub(crate) fn read_stream(
+    reader: impl io::Read,
+    on_text: &mut dyn FnMut(&str) -> bool,
+) -> Result<String, AiError> {
+    let mut text = String::new();
+    for line in io::BufReader::new(reader).lines() {
+        let line = line.map_err(|e| AiError::Network(e.to_string()))?;
+        // Blank lines end an event; lines starting with ':' keep the connection open.
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            break;
+        }
+        let Ok(event) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        if let Some(message) = event["error"]["message"].as_str() {
+            let code = event["error"]["code"]
+                .as_u64()
+                .and_then(|c| u16::try_from(c).ok());
+            return Err(match code {
+                Some(429) => AiError::RateLimited,
+                Some(status) => AiError::Http {
+                    status,
+                    message: message.to_string(),
+                },
+                None => AiError::BadResponse(message.to_string()),
+            });
+        }
+        let piece = event["choices"][0]["delta"]["content"]
+            .as_str()
+            .unwrap_or("");
+        if piece.is_empty() {
+            continue;
+        }
+        text.push_str(piece);
+        if !on_text(piece) {
+            return Err(AiError::Cancelled);
+        }
+    }
+    if text.trim().is_empty() {
+        return Err(AiError::BadResponse("no reply in the answer".into()));
+    }
+    Ok(text)
 }
 
 /// Turns an error status into an `AiError`, with the service's message.
@@ -193,6 +279,30 @@ impl AiProvider for OpenAiCompatible {
             .map(str::to_string)
             .filter(|reply| !reply.trim().is_empty())
             .ok_or_else(|| AiError::BadResponse("no reply in the answer".into()))
+    }
+
+    fn complete_streaming(
+        &self,
+        request: &ChatRequest,
+        on_text: &mut dyn FnMut(&str) -> bool,
+    ) -> Result<String, AiError> {
+        let opened = match self.open_stream(request, self.thinking)? {
+            // A model that does not take the thinking setting is asked again without it.
+            Err((400, body)) if self.thinking != Thinking::Default && mentions_thinking(&body) => {
+                self.open_stream(request, Thinking::Default)?
+            }
+            other => other,
+        };
+        match opened {
+            Ok(mut response) => read_stream(response.body_mut().as_reader(), on_text),
+            Err((status, body)) => {
+                check_status(status, &body)?;
+                Err(AiError::Http {
+                    status,
+                    message: error_message(&body),
+                })
+            }
+        }
     }
 
     fn check_key(&self) -> Result<(), AiError> {
@@ -353,6 +463,62 @@ mod tests {
         assert_eq!(client.complete(&request()).unwrap(), "ok");
         let raw = server.join().unwrap();
         assert!(body_of(&raw[1]).get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn an_answer_in_pieces_is_passed_on_as_it_comes() {
+        let events = ": OPENROUTER PROCESSING\n\n\
+            data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n\
+            data: {\"choices\":[{\"delta\":{\"content\":\"## natural\\nwhile \"}}]}\n\n\
+            data: {\"choices\":[{\"delta\":{\"content\":\"you're at it\"}}]}\n\n\
+            data: [DONE]\n\n";
+        let (url, server) = serve_once(200, events);
+        let client = OpenAiCompatible {
+            thinking: Thinking::ReasoningEffort,
+            ..OpenAiCompatible::with_base_url("test", "k", &url)
+        };
+        let mut pieces = Vec::new();
+        let reply = client
+            .complete_streaming(&request(), &mut |piece| {
+                pieces.push(piece.to_string());
+                true
+            })
+            .unwrap();
+        assert_eq!(reply, "## natural\nwhile you're at it");
+        assert_eq!(pieces, ["## natural\nwhile ", "you're at it"]);
+        let body = body_of(&server.join().unwrap());
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["reasoning_effort"], "low");
+    }
+
+    #[test]
+    fn a_stream_can_be_stopped_or_break_with_an_error() {
+        let piece = "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n";
+        assert_eq!(
+            read_stream(format!("{piece}{piece}").as_bytes(), &mut |_| false),
+            Err(AiError::Cancelled)
+        );
+        let broken =
+            format!("{piece}data: {{\"error\":{{\"message\":\"Overloaded\",\"code\":503}}}}\n\n");
+        assert_eq!(
+            read_stream(broken.as_bytes(), &mut |_| true),
+            Err(AiError::Http {
+                status: 503,
+                message: "Overloaded".into()
+            })
+        );
+        assert!(read_stream("data: [DONE]\n".as_bytes(), &mut |_| true).is_err());
+    }
+
+    #[test]
+    fn a_refused_stream_is_an_error_like_any_other() {
+        let (url, server) = serve_once(429, r#"{"error":{"message":"Slow down"}}"#);
+        let client = OpenAiCompatible::with_base_url("test", "k", &url);
+        assert_eq!(
+            client.complete_streaming(&request(), &mut |_| true),
+            Err(AiError::RateLimited)
+        );
+        server.join().unwrap();
     }
 
     #[test]
