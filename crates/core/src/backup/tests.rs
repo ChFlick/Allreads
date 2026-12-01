@@ -26,9 +26,8 @@ fn library(dir: &Path) -> Database {
         lemma: None,
         status: Status::Learning(2),
         translation: "cat".into(),
-        notes: String::new(),
         parent_id: None,
-        context: None,
+        first_card: None,
     })
     .unwrap();
     db
@@ -141,9 +140,8 @@ fn the_zip_is_written_after_the_database_is_let_go() {
         lemma: None,
         status: Status::Learning(1),
         translation: String::new(),
-        notes: String::new(),
         parent_id: None,
-        context: None,
+        first_card: None,
     })
     .unwrap();
     drop(db);
@@ -165,4 +163,72 @@ fn a_book_deleted_before_the_zip_leaves_no_file_behind() {
     assert!(!zip.exists());
     assert!(!zip.with_extension("partial").exists());
     assert!(!dir.path().join(SNAPSHOT_DIR).exists());
+}
+
+/// Copies a backup, replacing its database with `database` and its schema
+/// version with `schema_version`, as an app from an older version would have
+/// written it.
+fn rewrite_backup(from: &Path, to: &Path, database: &Path, schema_version: i64) {
+    let mut source = ZipArchive::new(File::open(from).unwrap()).unwrap();
+    let mut writer = ZipWriter::new(File::create(to).unwrap());
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let name = entry.name().unwrap().to_string();
+        writer
+            .start_file(name.as_str(), SimpleFileOptions::default())
+            .unwrap();
+        if name == MANIFEST {
+            let mut json = String::new();
+            entry.read_to_string(&mut json).unwrap();
+            let json = json.replace(
+                &format!("\"schema_version\": {SCHEMA_VERSION}"),
+                &format!("\"schema_version\": {schema_version}"),
+            );
+            writer.write_all(json.as_bytes()).unwrap();
+        } else if name == DATABASE {
+            writer.write_all(&fs::read(database).unwrap()).unwrap();
+        } else {
+            io::copy(&mut entry, &mut writer).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn a_backup_from_before_sentence_cards_restores_one_card_per_word() {
+    let (old, new, out) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let db = library(old.path());
+    let zip = out.path().join("current.zip");
+    create_backup(&db, old.path(), &zip, false, "1.0.0", 42).unwrap();
+
+    // The database an app before sentence cards wrote, with words in context.
+    let previous = out.path().join("previous.db");
+    crate::db::migration_tests::write_database_at_previous_schema(&previous);
+    let old_backup = out.path().join("previous.zip");
+    rewrite_backup(&zip, &old_backup, &previous, 20);
+    assert_eq!(inspect_backup(&old_backup).unwrap().schema_version, 20);
+
+    let restored = restore(&old_backup, new.path());
+    let cards = |text: &str| {
+        let id = restored.find_term("fr", text).unwrap().unwrap().id;
+        restored.cards_for_term(id).unwrap()
+    };
+    // Each word with a sentence or notes has exactly one card with its context.
+    let homme = cards("homme");
+    assert_eq!(homme.len(), 1);
+    assert_eq!(homme[0].fields.sentence, "L’Homme s’arrêta.");
+    assert_eq!(homme[0].fields.meaning, "man");
+    assert_eq!(cards("lit").len(), 1);
+    assert_eq!(cards("lit")[0].fields.notes, "a bed");
+    assert_eq!(cards("chien").len(), 1);
+    // A word without context gets none. A word with an Anki note has its
+    // card made, and its link is moved to that card by the next migration.
+    assert!(cards("oiseau").is_empty());
+    assert_eq!(cards("chat").len(), 1);
+    let chat = restored.find_term("fr", "chat").unwrap().unwrap().id;
+    assert_eq!(restored.anki_link(chat).unwrap().unwrap().note_id, 555);
 }

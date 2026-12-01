@@ -139,9 +139,8 @@ mod tests {
                 lemma: None,
                 status,
                 translation: String::new(),
-                notes: String::new(),
                 parent_id: None,
-                context: None,
+                first_card: None,
             })
             .unwrap();
         }

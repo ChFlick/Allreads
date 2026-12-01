@@ -109,7 +109,6 @@ mod tests {
             text: text.into(),
             status: WordStatus::Learning { level: 1 },
             translation: String::new(),
-            notes: String::new(),
             lemma: None,
             sentence: None,
             sentence_translation: None,

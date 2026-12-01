@@ -176,9 +176,8 @@ mod tests {
                 lemma: None,
                 status: Status::Learning(1),
                 translation: "cat".into(),
-                notes: String::new(),
                 parent_id: None,
-                context: None,
+                first_card: None,
             })
             .unwrap();
         (db, term_id)
@@ -239,9 +238,8 @@ mod tests {
                 lemma: None,
                 status: Status::Learning(1),
                 translation: String::new(),
-                notes: String::new(),
                 parent_id: None,
-                context: None,
+                first_card: None,
             })
             .unwrap();
         db.queue_for_anki(first).unwrap();
@@ -272,9 +270,8 @@ mod tests {
                     lemma: None,
                     status: Status::Learning(1),
                     translation: String::new(),
-                    notes: String::new(),
                     parent_id: None,
-                    context: None,
+                    first_card: None,
                 })
                 .unwrap();
             db.queue_for_anki(id).unwrap();
@@ -304,9 +301,8 @@ mod tests {
                 lemma: None,
                 status: Status::Learning(1),
                 translation: "dog".into(),
-                notes: String::new(),
                 parent_id: None,
-                context: None,
+                first_card: None,
             })
             .unwrap();
         db.link_anki_note(other, 1001, 77).unwrap();

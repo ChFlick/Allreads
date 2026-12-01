@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use crate::db::card::CardFields;
 use crate::db::term::Term;
 use crate::db::{Database, DbError};
 use crate::presets::LanguagePreset;
@@ -108,29 +109,30 @@ pub struct AnkiNote {
     pub tags: Vec<String>,
 }
 
-/// Builds a term's note. The word is found in its sentence by tokenizing and
-/// matching term keys, so case and apostrophe style do not matter. A word
-/// saved without a sentence uses the word itself, so the card still exists.
+/// Builds a note for a term from one of its cards. The word is found in the
+/// card's sentence by tokenizing and matching term keys, so case and apostrophe
+/// style do not matter. A card without a sentence uses the word itself, so the
+/// note still exists.
 #[must_use]
 pub fn build_note(
     term: &Term,
+    card: &CardFields,
     rules: &LanguageRules,
     queue_id: i64,
     note_id: Option<i64>,
 ) -> AnkiNote {
-    let context = &term.context;
-    let sentence = if context.sentence.trim().is_empty() {
+    let sentence = if card.sentence.trim().is_empty() {
         format!("<b>{}</b>", escape_html(&term.display_text))
     } else {
-        bold_word(&context.sentence, &term.text, rules)
+        bold_word(&card.sentence, &term.text, rules)
     };
-    let source = match (context.source_book.trim(), context.source_chapter.trim()) {
+    let source = match (card.source_book.trim(), card.source_chapter.trim()) {
         ("", _) => String::new(),
         (book, "") => book.to_string(),
         (book, chapter) => format!("{book} — {chapter}"),
     };
     let mut tags = vec!["allreads".to_string(), term.language_code.clone()];
-    if let Some(tag) = book_tag(&context.source_book) {
+    if let Some(tag) = book_tag(&card.source_book) {
         tags.push(tag);
     }
     AnkiNote {
@@ -141,9 +143,9 @@ pub fn build_note(
         fields: vec![
             escape_html(&term.display_text),
             escape_html(term.lemma.as_deref().unwrap_or("")),
-            escape_html(&term.translation),
+            escape_html(&card.meaning),
             sentence,
-            escape_html(&context.sentence_translation),
+            escape_html(&card.sentence_translation),
             escape_html(&source),
         ],
         tags,
@@ -240,7 +242,22 @@ pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
             continue;
         };
         let note_id = db.anki_link(term.id)?.map(|link| link.note_id);
-        notes.push(build_note(&term, term_rules, queued.queue_id, note_id));
+        // Until the queue holds cards, a word's note is built from its first
+        // card, or from the word alone when it has none.
+        let fields = match db.cards_for_term(term.id)?.into_iter().next() {
+            Some(card) => card.fields,
+            None => CardFields {
+                meaning: term.translation.clone(),
+                ..CardFields::default()
+            },
+        };
+        notes.push(build_note(
+            &term,
+            &fields,
+            term_rules,
+            queued.queue_id,
+            note_id,
+        ));
     }
     Ok(notes)
 }
@@ -248,7 +265,7 @@ pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::term::{NewTerm, Status, TermContext};
+    use crate::db::term::{NewTerm, Status};
     use crate::db::tests_support::french_db;
     use crate::text::test_rules::builtin;
 
@@ -274,13 +291,14 @@ mod tests {
             lemma: None,
             status,
             translation: "man".into(),
-            notes: String::new(),
             parent_id: None,
-            context: Some(TermContext {
+            first_card: Some(CardFields {
+                meaning: "man".into(),
                 sentence: sentence.into(),
                 sentence_translation: "The man stopped.".into(),
                 source_book: "Le Comte de Monte-Cristo".into(),
                 source_chapter: "Chapitre I".into(),
+                notes: String::new(),
             }),
         })
         .unwrap()
@@ -345,15 +363,15 @@ mod tests {
             lemma: Some("<chat>".into()),
             status: Status::Learning(1),
             translation: "cat & \"kitty\"".into(),
-            notes: String::new(),
             parent_id: None,
-            context: TermContext {
-                sentence: "Le chat <i>dort</i>.".into(),
-                ..TermContext::default()
-            },
             imported_from: String::new(),
         };
-        let note = build_note(&term, &builtin("fr"), 1, Some(9));
+        let card = CardFields {
+            meaning: "cat & \"kitty\"".into(),
+            sentence: "Le chat <i>dort</i>.".into(),
+            ..CardFields::default()
+        };
+        let note = build_note(&term, &card, &builtin("fr"), 1, Some(9));
         assert_eq!(note.fields[1], "&lt;chat&gt;");
         assert_eq!(note.fields[2], "cat &amp; &quot;kitty&quot;");
         assert_eq!(note.fields[3], "Le <b>chat</b> &lt;i&gt;dort&lt;/i&gt;.");
@@ -370,12 +388,10 @@ mod tests {
             lemma: None,
             status: Status::Learning(1),
             translation: "cat".into(),
-            notes: String::new(),
             parent_id: None,
-            context: TermContext::default(),
             imported_from: String::new(),
         };
-        let note = build_note(&term, &builtin("fr"), 1, None);
+        let note = build_note(&term, &CardFields::default(), &builtin("fr"), 1, None);
         assert_eq!(note.fields[3], "<b>Chat</b>");
         assert_eq!(note.fields[5], "");
         assert_eq!(note.tags, ["allreads", "fr"]);
