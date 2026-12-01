@@ -38,6 +38,9 @@ pub struct FormOf {
     pub pos: String,
     /// Readings separated by "; ", e.g. "imperfect indicative singular third-person".
     pub tags: String,
+    /// The dictionary form's first meaning ("to read"), so the drawer shows
+    /// what the form means without another tap.
+    pub meaning: Option<String>,
 }
 
 /// A dictionary phrase found around a tapped word, e.g. "pierre précieuse".
@@ -521,6 +524,25 @@ impl Dictionary {
         Ok(self.has_frequency_table)
     }
 
+    /// The first meaning of `lemma`, from its entry with the part of speech
+    /// `pos` if it has one, without the notes in brackets ("to read").
+    fn first_meaning(&self, lemma: &str, pos: &str) -> Result<Option<String>, DictionaryError> {
+        use rusqlite::OptionalExtension;
+        let gloss: Option<String> = self
+            .conn
+            .prepare_cached(
+                "SELECT s.gloss FROM entry e JOIN sense s ON s.entry_id = e.id
+                 WHERE e.key = ?1 ORDER BY e.pos = ?2 DESC, e.id, s.position LIMIT 1",
+            )?
+            .query_row(rusqlite::params![lemma.to_lowercase(), pos], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(gloss
+            .map(|gloss| without_brackets(&gloss))
+            .filter(|g| !g.is_empty()))
+    }
+
     /// Entries and form links for a term key (as the reader's tokens carry).
     ///
     /// # Errors
@@ -574,6 +596,7 @@ impl Dictionary {
                     lemma: row.get(0)?,
                     pos: row.get(1)?,
                     tags: row.get(2)?,
+                    meaning: None,
                 })
             })?
             .collect::<Result<Vec<FormOf>, _>>()?;
@@ -583,6 +606,9 @@ impl Dictionary {
             .into_iter()
             .filter(|f| !f.lemma.starts_with('-') && !f.lemma.ends_with('-'))
             .collect();
+        for form in &mut forms {
+            form.meaning = self.first_meaning(&form.lemma, &form.pos)?;
+        }
         let mut lemmas: Vec<String> = forms.iter().map(|f| f.lemma.clone()).collect();
         lemmas.dedup();
         let dictionary_form = self.dictionary_form(key, !entries.is_empty(), &lemmas)?;
@@ -596,8 +622,31 @@ impl Dictionary {
     }
 }
 
+/// `text` without its bracketed notes: "furrow (small trench)" → "furrow".
+fn without_brackets(text: &str) -> String {
+    let mut kept = String::new();
+    let mut depth = 0u32;
+    for c in text.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => kept.push(c),
+            _ => {}
+        }
+    }
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bracketed_notes_are_left_out_of_a_meaning() {
+        assert_eq!(
+            super::without_brackets("furrow, channel (small trench (for seeds))"),
+            "furrow, channel"
+        );
+    }
+
     use super::*;
     use crate::dictionary::test_support::write_tiny;
 
@@ -744,7 +793,8 @@ mod tests {
             [FormOf {
                 lemma: "lire".into(),
                 pos: "verb".into(),
-                tags: "imperfect indicative singular third-person".into()
+                tags: "imperfect indicative singular third-person".into(),
+                meaning: Some("to read".into()),
             }]
         );
     }

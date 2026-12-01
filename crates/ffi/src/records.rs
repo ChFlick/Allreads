@@ -708,6 +708,12 @@ pub struct DictionaryForm {
     pub part_of_speech: String,
     /// Readings separated by "; ", e.g. "imperfect indicative singular third-person".
     pub tags: String,
+    /// The readings as a reader would write them: "imperfect indicative, 3rd sg.".
+    #[uniffi(default = "")]
+    pub readings: String,
+    /// The dictionary form's first meaning ("to read"), if the dictionary has one.
+    #[uniffi(default = None)]
+    pub meaning: Option<String>,
 }
 
 /// What the offline dictionary says about a word.
@@ -744,7 +750,9 @@ impl DictionaryLookup {
                 .map(|f| DictionaryForm {
                     lemma: f.lemma,
                     part_of_speech: f.pos,
+                    readings: allreads_core::dictionary::describe_readings(&f.tags),
                     tags: f.tags,
+                    meaning: f.meaning,
                 })
                 .collect(),
             suggested_lemma,

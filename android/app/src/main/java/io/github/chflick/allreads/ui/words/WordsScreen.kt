@@ -223,7 +223,6 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                     )
                 }
             },
-            onShowLemma = {},
             onDownloadDictionary = {},
             dictionaryDownload = null,
             onChoosePhrase = {},

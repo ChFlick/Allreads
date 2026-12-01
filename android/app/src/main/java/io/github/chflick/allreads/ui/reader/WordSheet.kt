@@ -126,7 +126,6 @@ fun WordSheet(
     onTranslate: () -> Unit,
     speakingWord: Boolean,
     onSpeak: () -> Unit,
-    onShowLemma: (String) -> Unit,
     onDownloadDictionary: () -> Unit,
     dictionaryDownload: DownloadState?,
     onChoosePhrase: (PhraseChoice) -> Unit,
@@ -144,7 +143,6 @@ fun WordSheet(
             onTranslate = onTranslate,
             speakingWord = speakingWord,
             onSpeak = onSpeak,
-            onShowLemma = onShowLemma,
             onDownloadDictionary = onDownloadDictionary,
             dictionaryDownload = dictionaryDownload,
             onChoosePhrase = onChoosePhrase,
@@ -165,7 +163,6 @@ fun WordSheetContent(
     onTranslate: () -> Unit,
     speakingWord: Boolean,
     onSpeak: () -> Unit,
-    onShowLemma: (String) -> Unit,
     onDownloadDictionary: () -> Unit,
     dictionaryDownload: DownloadState?,
     onChoosePhrase: (PhraseChoice) -> Unit,
@@ -353,7 +350,7 @@ fun WordSheetContent(
         }
         // Dictionary phrases around the word, as quiet rows: visible, but not louder than the word.
         word.phraseSuggestions.forEach { choice -> PhraseRow(choice, showGloss = revealed, onClick = { onChoosePhrase(choice) }) }
-        OfflineDictionary(word, dictionaryDownload, onShowLemma, onDownloadDictionary, revealed)
+        OfflineDictionary(word, dictionaryDownload, onDownloadDictionary, revealed)
 
         // --- Pull the drawer up for more context ---
         // A word saved without a sentence (an import) has none to show.
@@ -500,7 +497,6 @@ private fun EditableRow(label: String, value: String, placeholder: String, singl
 private fun OfflineDictionary(
     word: SelectedWord,
     download: DownloadState?,
-    onShowLemma: (String) -> Unit,
     onDownload: () -> Unit,
     revealed: Boolean,
 ) {
@@ -559,24 +555,25 @@ private fun OfflineDictionary(
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         lookup.forms.forEach { form ->
-            // "→ lire (verb): imperfect indicative singular third-person", tap for lire's entry.
-            TextButton(onClick = { onShowLemma(form.lemma) }, contentPadding = PaddingValues(0.dp)) {
-                Text(
-                    "→ ${form.lemma} (${form.partOfSpeech})" + if (form.tags.isBlank()) "" else ": ${form.tags}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            // "→ rigoler (verb) to laugh · present indicative & subjunctive, 1st/3rd sg."
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("→ ${form.lemma}") }
+                    append(" (${form.partOfSpeech})")
+                    form.meaning?.let { append(": $it") }
+                    val readings = form.readings.ifBlank { form.tags }
+                    if (readings.isNotBlank()) {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" · $readings") }
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         // The first entry's part of speech and pronunciation are in the drawer's header already.
         lookup.entries.forEachIndexed { i, entry -> DictionaryEntryText(entry, revealed, showHeader = i > 0) }
-        word.lemmaEntry?.let { (lemma, entry) ->
-            HorizontalDivider()
-            Text(lemma, style = MaterialTheme.typography.titleMedium)
-            entry.entries.forEach { DictionaryEntryText(it, revealed) }
-        }
         if (lookup.entries.isEmpty() && lookup.forms.isEmpty()) {
             Text(stringResource(R.string.not_in_the_offline_dictionary), style = MaterialTheme.typography.bodySmall)
-        } else if (!revealed && (lookup.entries + word.lemmaEntry?.second?.entries.orEmpty()).all { it.synonyms.isEmpty() }) {
+        } else if (!revealed && lookup.entries.all { it.synonyms.isEmpty() }) {
             Text(stringResource(R.string.no_synonyms_in_the_dictionary), style = MaterialTheme.typography.bodySmall)
         }
     }

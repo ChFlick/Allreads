@@ -15,6 +15,14 @@ impl Database {
     /// # Errors
     /// Returns a database error if the statement fails.
     pub fn upsert_language(&self, language: &LanguagePreset) -> Result<(), DbError> {
+        let old_elisions: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT elision_prefixes FROM language WHERE code = ?1",
+                [&language.code],
+                |row| row.get(0),
+            )
+            .optional()?;
         self.forget_rules();
         self.conn().execute(
             "INSERT INTO language (code, name, word_characters, sentence_end_chars,
@@ -53,6 +61,51 @@ impl Database {
                 language.articles,
             ],
         )?;
+        if old_elisions.is_some_and(|old| old != language.elision_prefixes) {
+            self.rekey_elided_terms(&language.code)?;
+        }
+        Ok(())
+    }
+
+    /// Gives saved words with an elision the keys the language's rules give
+    /// now, after its elisions changed ("s'" saved before becomes "se"). A
+    /// word whose new key is already saved is dropped: the saved one stays.
+    fn rekey_elided_terms(&self, code: &str) -> Result<(), DbError> {
+        let Some(rules) = self.rules(code)? else {
+            return Ok(());
+        };
+        let terms: Vec<(i64, String)> = self
+            .conn()
+            .prepare("SELECT id, text FROM term WHERE language_code = ?1 AND text LIKE '%''%'")?
+            .query_map([code], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, text) in terms {
+            let full = rules.elided_word(&text).map(str::to_string);
+            let key = match &full {
+                Some(full) => rules.key(full),
+                None => rules.term_key(&text),
+            };
+            if key == text {
+                continue;
+            }
+            let taken: bool = self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM term WHERE language_code = ?1 AND text = ?2)",
+                params![code, key],
+                |row| row.get(0),
+            )?;
+            if taken {
+                self.conn()
+                    .execute("DELETE FROM term WHERE id = ?1", [id])?;
+            } else if let Some(full) = full {
+                self.conn().execute(
+                    "UPDATE term SET text = ?1, display_text = ?2 WHERE id = ?3",
+                    params![key, full, id],
+                )?;
+            } else {
+                self.conn()
+                    .execute("UPDATE term SET text = ?1 WHERE id = ?2", params![key, id])?;
+            }
+        }
         Ok(())
     }
 
@@ -154,6 +207,42 @@ mod tests {
             "#
         ))
         .expect("test preset parses")
+    }
+
+    #[test]
+    fn saved_elisions_take_their_full_word_when_the_preset_maps_them() {
+        let db = test_database();
+        let mut french = preset("fr", "French");
+        french.character_substitutions = String::new();
+        french.split_each_char = false;
+        french.elision_prefixes = "l|s|d".into();
+        db.upsert_language(&french).unwrap();
+        for (text, status) in [("l'", 2), ("s'", 3), ("se", 99), ("d'une pierre", 1)] {
+            db.conn()
+                .execute(
+                    "INSERT INTO term (language_code, text, display_text, status) VALUES ('fr', ?1, ?1, ?2)",
+                    params![text, status],
+                )
+                .unwrap();
+        }
+        french.elision_prefixes = "l=le|s=se|d=de".into();
+        db.upsert_language(&french).unwrap();
+        let terms: Vec<(String, String, i64)> = db
+            .conn()
+            .prepare("SELECT text, display_text, status FROM term ORDER BY text")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            terms,
+            [
+                ("de une pierre".into(), "d'une pierre".into(), 1),
+                ("le".into(), "le".into(), 2),
+                ("se".into(), "se".into(), 99),
+            ]
+        );
     }
 
     #[test]

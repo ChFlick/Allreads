@@ -146,8 +146,8 @@ class Screenshots(private val dark: Boolean) {
                     dictionary = DictionaryLookup(
                         entries = emptyList(),
                         forms = listOf(
-                            DictionaryForm("croire", "verb", "first-person indicative present singular"),
-                            DictionaryForm("croître", "verb", "first-person indicative present singular"),
+                            DictionaryForm("croire", "verb", "first-person indicative present singular", "present indicative, 1st sg.", "to believe"),
+                            DictionaryForm("croître", "verb", "first-person indicative present singular", "present indicative, 1st sg.", "to grow"),
                         ),
                         suggestedLemma = "croire",
                         commonForm = "crois",
@@ -156,7 +156,6 @@ class Screenshots(private val dark: Boolean) {
                 onTranslate = {},
                 speakingWord = false,
                 onSpeak = {},
-                onShowLemma = {},
                 onDownloadDictionary = {},
                 dictionaryDownload = null,
                 onChoosePhrase = {},
@@ -183,7 +182,6 @@ class Screenshots(private val dark: Boolean) {
                             onTranslate = {},
                             speakingWord = false,
                             onSpeak = {},
-                            onShowLemma = {},
                             onDownloadDictionary = {},
                             dictionaryDownload = null,
                             onChoosePhrase = {},

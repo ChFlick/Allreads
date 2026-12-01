@@ -647,7 +647,7 @@ mod tests {
             db.term_key("fr", "d’une pierre, précieuse")
                 .unwrap()
                 .as_deref(),
-            Some("d'une pierre précieuse")
+            Some("de une pierre précieuse")
         );
         // A single word keeps its key; trailing punctuation is not part of it.
         assert_eq!(db.term_key("fr", "Chat.").unwrap().as_deref(), Some("chat"));

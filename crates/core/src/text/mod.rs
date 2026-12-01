@@ -15,7 +15,7 @@ use regex::Regex;
 
 /// Version of the parser's output. Bump it whenever blocks, sentences or
 /// tokens change, so cached chapters from older versions are parsed again.
-pub const PARSER_VERSION: i64 = 1;
+pub const PARSER_VERSION: i64 = 2;
 
 use crate::presets::LanguagePreset;
 
@@ -43,8 +43,9 @@ pub struct LanguageRules {
     /// Patterns like `Mr.` that never end a sentence.
     exceptions: Option<Regex>,
     end_chars: Vec<char>,
-    /// Lower-case prefixes split off before an apostrophe, e.g. `l` in `l'homme`.
-    elisions: Vec<String>,
+    /// Lower-case prefixes split off before an apostrophe, e.g. `l` in
+    /// `l'homme`, each with the full word it stands for, if given (`le`).
+    elisions: Vec<(String, Option<String>)>,
     substitutions: Vec<(String, String)>,
 }
 
@@ -74,12 +75,7 @@ impl LanguageRules {
                     .map_err(|e| format!("sentence_exceptions is not a valid pattern: {e}"))?,
             )
         };
-        let elisions = preset
-            .elision_prefixes
-            .split('|')
-            .map(|prefix| prefix.trim().to_lowercase())
-            .filter(|prefix| !prefix.is_empty())
-            .collect();
+        let elisions = parse_elisions(&preset.elision_prefixes);
         Ok(Self {
             word_run,
             exceptions,
@@ -87,6 +83,17 @@ impl LanguageRules {
             elisions,
             substitutions: key::parse_substitutions(&preset.character_substitutions),
         })
+    }
+
+    /// The full word an elided prefix stands for ("le" for "l'"), if the
+    /// language maps it.
+    #[must_use]
+    pub fn elided_word(&self, text: &str) -> Option<&str> {
+        let prefix = text.strip_suffix(['\'', '’'])?.to_lowercase();
+        self.elisions
+            .iter()
+            .find(|(known, _)| *known == prefix)
+            .and_then(|(_, full)| full.as_deref())
     }
 
     /// The term key for a single word (or any text, normalised as one).
@@ -109,6 +116,21 @@ impl LanguageRules {
             phrases::join_keys(&keys)
         }
     }
+}
+
+/// Reads `elision_prefixes`: prefixes separated by `|`, each optionally
+/// followed by `=` and the full word it is keyed as (`s=se` keys "s'" as "se").
+fn parse_elisions(text: &str) -> Vec<(String, Option<String>)> {
+    text.split('|')
+        .filter_map(|item| {
+            let (prefix, full) = match item.split_once('=') {
+                Some((prefix, full)) => (prefix, Some(full.trim().to_lowercase())),
+                None => (item, None),
+            };
+            let prefix = prefix.trim().to_lowercase();
+            (!prefix.is_empty()).then(|| (prefix, full.filter(|f| !f.is_empty())))
+        })
+        .collect()
 }
 
 /// Languages that capitalise every noun ("das Haus"), where a capital letter

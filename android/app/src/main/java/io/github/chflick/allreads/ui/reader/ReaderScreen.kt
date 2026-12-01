@@ -242,7 +242,6 @@ fun ReaderScreen(
             onTranslate = viewModel::translateSelected,
             speakingWord = speaking == WORD_UTTERANCE,
             onSpeak = viewModel::speakWord,
-            onShowLemma = viewModel::showLemma,
             onDownloadDictionary = viewModel::downloadDictionary,
             onChoosePhrase = viewModel::choosePhrase,
             dictionaryDownload = word.dictionaryOffer?.let { downloads[it.pair] },

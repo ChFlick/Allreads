@@ -43,6 +43,8 @@ data class SelectedWord(
     val sentence: String,
     /** The [ReaderRow.key] of the sentence, to find its shown translation. */
     val rowKey: String,
+    /** The sentence with the ones before and after it, for DeepL's context. */
+    val context: String = sentence,
     val status: WordStatus,
     val saved: SavedTerm?,
     /** DeepL's in-context translation, when it has arrived. */
@@ -58,8 +60,6 @@ data class SelectedWord(
     val follows: String? = null,
     /** True while the list of dictionaries is still being fetched, with none installed. */
     val lookingForDictionary: Boolean = false,
-    /** The entry of a dictionary form tapped in the drawer, e.g. "lire" for "lisait". */
-    val lemmaEntry: Pair<String, DictionaryLookup>? = null,
     /** True for a phrase of several words. */
     val isPhrase: Boolean = false,
     /** Dictionary phrases around a tapped word, e.g. "pierre précieuse", to save instead. */
@@ -274,6 +274,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 text = text,
                 sentence = row.sentence,
                 rowKey = row.key,
+                context = contextAround(row),
                 status = saved?.status ?: status,
                 saved = saved,
                 dictionaryUrl = dictionaryLink(dictionaryTemplate, text),
@@ -287,6 +288,18 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             // Unsaved (or untranslated) words get DeepL's translation in context.
             if (saved?.translation.isNullOrBlank()) translateSelected()
         }
+    }
+
+    /**
+     * The row's sentence with its neighbours, so DeepL sees who speaks in
+     * "rigole Geoffroy." DeepL neither translates nor bills the context.
+     */
+    private fun contextAround(row: ReaderRow): String {
+        val rows = _state.value.rows
+        val index = rows.indexOfFirst { it.key == row.key }.takeIf { it >= 0 } ?: return row.sentence
+        return listOfNotNull(rows.getOrNull(index - 1)?.sentence, row.sentence, rows.getOrNull(index + 1)?.sentence)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
     }
 
     /** Adds the dictionary's phrases around the tapped word to the drawer. */
@@ -342,19 +355,6 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         }
     }
 
-    /** Shows a dictionary form's entry in the drawer (tapping "lire" under "lisait"). */
-    fun showLemma(lemma: String) {
-        val word = _state.value.selected ?: return
-        val language = _state.value.book?.languageCode ?: return
-        viewModelScope.launch {
-            val lookup = runCatching { repository.lookupWord(language, lemma) }.getOrNull() ?: return@launch
-            _state.update { state ->
-                val current = state.selected?.takeIf { it.text == word.text } ?: return@update state
-                state.copy(selected = current.copy(lemmaEntry = lemma to lookup))
-            }
-        }
-    }
-
     /** Downloads the offered dictionary in the background; the drawer updates when it is installed. */
     fun downloadDictionary() {
         val offer = _state.value.selected?.dictionaryOffer ?: return
@@ -377,7 +377,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             // The dictionary's entry was added before this runs, when one is installed.
             // The core's common form: "coq" for a capitalised "Coq", so DeepL does not read it as a name.
             val text = _state.value.selected?.dictionary?.commonForm ?: word.text
-            val result = translate(text, context = word.sentence)
+            val result = translate(text, context = word.context)
             _state.update { state ->
                 val current = state.selected?.takeIf { it.text == word.text } ?: return@update state
                 state.copy(

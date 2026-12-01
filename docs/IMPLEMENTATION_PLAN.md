@@ -375,3 +375,14 @@ Steps, each with its check:
 6. **`.apkg` import.** Read the zip's `collection.anki21` / `collection.anki2` SQLite (notes, note types, cards with intervals and queue). Newer exports (`collection.anki21b`) are zstd-compressed; either support that (a zstd dependency) or ask for Anki's "Support older Anki versions" export option.
    - **Done when** core tests import a small legacy `.apkg` with review states, and the newer format is either read or explained to the user.
    - *Done 2026-11-26:* `apkg::read_apkg` reads both, the newer one with `ruzstd` (pure Rust); tests build both kinds of file.
+
+### Separate readings in the dictionary (planned 2026-12-01)
+
+The drawer formats a form's grammar at display time (core `describe_readings`), but dictgen still merges a form's readings into sets of tags whose order is lost. "rigole" of "rigoler" comes out as one reading "first-person indicative present singular subjunctive third-person" plus "imperative second-person singular", so the drawer can only say "present indicative & subjunctive, 1st/3rd sg.", which happens to be right here but would mix up a form that is 1st person in one mood and 3rd in another.
+
+1. dictgen keeps each kaikki reading as its own tag set (drop `merge_tags`'s merging of different readings; still drop a reading covered by another).
+2. The `form` table stores readings one per row, or as before joined by "; " with each reading intact (no format change needed for the second).
+3. `describe_readings` then combines readings that differ only in mood or person, so the drawer stays short.
+4. Run the Dictionaries workflow and check "rigole", "est", "lisait", "perdue" in the drawer.
+
+**Done when:** a form with readings in different persons per mood shows them apart, and the dictgen tests cover it.

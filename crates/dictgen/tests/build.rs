@@ -89,9 +89,9 @@ fn forms_point_to_their_lemma_once_with_their_tags() {
 #[test]
 fn keys_match_the_app_s_term_keys() {
     let (_dir, conn) = built();
-    // Lower case, with the curly apostrophe made straight, as the reader's tokens are.
+    // Lower case, the elided "L’" keyed as its full word, as the reader's tokens are.
     assert_eq!(
-        rows(&conn, "SELECT word FROM entry WHERE key = ?1", "l'homme"),
+        rows(&conn, "SELECT word FROM entry WHERE key = ?1", "le homme"),
         ["L’Homme"]
     );
 }

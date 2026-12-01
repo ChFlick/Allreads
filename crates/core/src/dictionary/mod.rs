@@ -6,11 +6,13 @@
 //! - `manifest`: the list of dictionaries offered for download.
 
 mod common_form;
+mod grammar;
 mod install;
 mod lookup;
 mod manifest;
 
 pub use common_form::common_form;
+pub use grammar::describe_readings;
 pub use install::{file_sha256, install, installed, remove, valid_pair, InstalledDictionary};
 pub use lookup::{
     pick_dictionary_form, Dictionary, DictionaryEntry, FormOf, FormVerdict, Lookup, PhraseHit,

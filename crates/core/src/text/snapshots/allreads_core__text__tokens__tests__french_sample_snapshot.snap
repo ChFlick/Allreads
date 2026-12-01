@@ -2,10 +2,10 @@
 source: crates/core/src/text/tokens.rs
 expression: "render(text, &builtin(\"fr\"))"
 ---
-0 W "L’" l'
+0 W "L’" le
 0 W "homme" homme
 0 - " " 
-0 W "s'" s'
+0 W "s'" se
 0 W "arrêta" arrêta
 0 - " :" 
 1 - " « " 

@@ -33,9 +33,11 @@ pub fn tokenize(text: &str, rules: &LanguageRules) -> Vec<Token> {
                 tokens.push(non_word(&slice[last..word.start()], sentence));
             }
             for part in split_elision(word.as_str(), &rules.elisions) {
+                // An elided word is keyed as its full word: "s'" as "se".
+                let key = rules.key(rules.elided_word(part).unwrap_or(part));
                 tokens.push(Token {
                     text: part.to_string(),
-                    key: Some(rules.key(part)),
+                    key: Some(key),
                     sentence,
                 });
             }
@@ -58,13 +60,13 @@ fn non_word(text: &str, sentence: usize) -> Token {
 
 /// Splits an elided prefix off a word: `l'homme` becomes `l'` and `homme`.
 /// Only listed prefixes split, so `aujourd'hui` stays whole.
-fn split_elision<'a>(word: &'a str, elisions: &[String]) -> Vec<&'a str> {
+fn split_elision<'a>(word: &'a str, elisions: &[(String, Option<String>)]) -> Vec<&'a str> {
     let Some((index, apostrophe)) = word.char_indices().find(|&(_, c)| c == '\'' || c == '’')
     else {
         return vec![word];
     };
     let prefix = word[..index].to_lowercase();
-    if elisions.contains(&prefix) {
+    if elisions.iter().any(|(known, _)| *known == prefix) {
         let split = index + apostrophe.len_utf8();
         vec![&word[..split], &word[split..]]
     } else {
@@ -119,8 +121,17 @@ mod tests {
     fn curly_apostrophes_elide_and_share_the_straight_key() {
         let tokens = tokenize("L’Homme", &builtin("fr"));
         assert_eq!(tokens[0].text, "L’");
-        assert_eq!(tokens[0].key.as_deref(), Some("l'"));
+        assert_eq!(tokens[0].key.as_deref(), Some("le"));
         assert_eq!(tokens[1].key.as_deref(), Some("homme"));
+    }
+
+    #[test]
+    fn an_elided_word_is_keyed_as_its_full_word() {
+        let keys: Vec<String> = tokenize("s'amuser, c'est jusqu'ici", &builtin("fr"))
+            .into_iter()
+            .filter_map(|t| t.key)
+            .collect();
+        assert_eq!(keys, ["se", "amuser", "ce", "est", "jusque", "ici"]);
     }
 
     #[test]
