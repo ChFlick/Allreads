@@ -340,16 +340,22 @@ pub fn finish_restore(
     })();
 
     if let Err(error) = swap {
-        // Put back what was there.
+        // Put back what was there, and take out what came from the backup.
+        let mut put_back = true;
         for name in names.iter().chain(&journals) {
             let target = data_dir.join(name);
             if moved.contains(name) {
                 let _ = remove_any(&target);
-                let _ = fs::rename(old.join(name), &target);
+                put_back &= fs::rename(old.join(name), &target).is_ok();
+            } else if names.contains(name) && target.exists() && !prepared.dir.join(name).exists() {
+                let _ = remove_any(&target);
             }
         }
         let _ = fs::remove_dir_all(&prepared.dir);
-        let _ = fs::remove_dir_all(&old);
+        // Anything that could not be put back stays in `old` rather than being lost.
+        if put_back {
+            let _ = fs::remove_dir_all(&old);
+        }
         return Err(error.into());
     }
     let _ = fs::remove_dir_all(&prepared.dir);

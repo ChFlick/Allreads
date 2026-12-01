@@ -15,6 +15,18 @@ impl Database {
     /// # Errors
     /// Returns a database error if the statement fails.
     pub fn upsert_language(&self, language: &LanguagePreset) -> Result<(), DbError> {
+        // One transaction: if re-keying saved words fails, the old elisions
+        // stay too, so the next start tries again.
+        let transaction = self.conn().unchecked_transaction()?;
+        let result = self.upsert_language_unchecked(language);
+        // The rules cached meanwhile may hold settings that are rolled back.
+        self.forget_rules();
+        result?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn upsert_language_unchecked(&self, language: &LanguagePreset) -> Result<(), DbError> {
         let old_elisions: Option<String> = self
             .conn()
             .query_row(

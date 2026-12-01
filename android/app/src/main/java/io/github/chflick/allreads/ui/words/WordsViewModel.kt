@@ -163,8 +163,12 @@ class WordsViewModel(
                     val arranged = runCatching { repository.arrangeWords(language, view) }.getOrNull()
                     _state.update {
                         if (it.language != language) return@update it
-                        it.copy(terms = terms, arranged = arranged, waitingOnly = it.waitingOnly && ankiInUse)
+                        val next = it.copy(terms = terms, waitingOnly = it.waitingOnly && ankiInUse)
+                        // The view may have changed meanwhile (typing): an arrangement for
+                        // another view would show the wrong words, so the next one is awaited.
+                        next.copy(arranged = arranged?.takeIf { next.view == view })
                     }
+                    if (_state.value.arranged == null) arrange()
                 }
                 .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             runCatching { repository.wordProgress(language) }.onSuccess { progress ->

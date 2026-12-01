@@ -390,8 +390,15 @@ impl App {
     /// # Errors
     /// Returns `Database` if the database cannot be read.
     pub fn list_terms(&self, language_code: String) -> Result<Vec<SavedTerm>, AllreadsError> {
+        // Words only wait for AnkiDroid once a deck is chosen; read before
+        // locking the database, as `setting_id` locks it too.
+        let anki_in_use = self.setting_id(ANKI_DECK)?.is_some();
         let db = self.db()?;
-        let waiting = db.waiting_for_anki(&language_code)?;
+        let waiting = if anki_in_use {
+            db.waiting_for_anki(&language_code)?
+        } else {
+            Default::default()
+        };
         let terms = db.terms(&language_code)?;
         let listed = terms
             .iter()

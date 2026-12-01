@@ -120,16 +120,20 @@ fn user_prompt(request: &ExplainRequest) -> String {
     }
 }
 
+/// The sections a reply's JSON object is read from.
+const FIELDS: [&str; 5] = ["literal", "natural", "why", "grammar", "expression"];
+
 /// Reads the model's reply: the first JSON object in it, or the reply as
 /// plain text. An object with nothing in it is no answer.
 fn parse(reply: &str) -> Result<Explanation, AiError> {
-    // The first complete JSON value from the first brace on; text after it is ignored.
-    let object = reply.find('{').and_then(|start| {
+    // The first brace that starts a complete JSON object; text around it is
+    // ignored, so a stray brace in a preamble ("{word}") does not hide the answer.
+    let object = reply.match_indices('{').find_map(|(start, _)| {
         serde_json::Deserializer::from_str(&reply[start..])
             .into_iter::<Value>()
             .next()
             .and_then(Result::ok)
-            .filter(Value::is_object)
+            .filter(|value| FIELDS.iter().any(|field| value.get(field).is_some()))
     });
     let Some(value) = object else {
         let plain = reply.trim().to_string();
@@ -360,6 +364,10 @@ mod tests {
         assert_eq!(
             section(r#"{"grammar":{"tense":"present","mood":"indicative"}} and {more}"#),
             Ok("• mood: indicative\n• tense: present".into())
+        );
+        assert_eq!(
+            parse(r#"About {tant}: {"natural":"while you're at it"}"#).map(|e| e.natural),
+            Ok("while you're at it".into())
         );
         assert!(parse(r#"{"literal":"","natural":""}"#).is_err());
         assert!(parse("   ").is_err());

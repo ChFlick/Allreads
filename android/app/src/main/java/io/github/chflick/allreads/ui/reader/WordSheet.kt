@@ -577,7 +577,8 @@ private fun OfflineDictionary(
                 buildAnnotatedString {
                     withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("→ ${form.lemma}") }
                     append(" (${form.partOfSpeech})")
-                    form.meaning?.let { append(": $it") }
+                    // A meaning is a translation: it waits for Reveal like the others.
+                    form.meaning?.takeIf { revealed }?.let { append(": $it") }
                     val readings = form.readings.ifBlank { form.tags }
                     if (readings.isNotBlank()) {
                         withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(" · $readings") }

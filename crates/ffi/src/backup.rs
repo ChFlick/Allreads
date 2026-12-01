@@ -83,6 +83,8 @@ impl App {
         *db = Database::open_in_memory()?;
         self.open_books.lock().map_err(|_| poisoned())?.clear();
         self.listed_words.lock().map_err(|_| poisoned())?.clear();
+        // Book-list fits were worked out from the old words.
+        self.catalog_fits.lock().map_err(|_| poisoned())?.clear();
         let finished = core::finish_restore(prepared, &self.data_dir);
         // Open whichever database is in place now: the backup's, or the old
         // one put back after a failure.
