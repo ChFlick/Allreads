@@ -132,6 +132,7 @@ fun ReaderScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val speaking by viewModel.speaking.collectAsStateWithLifecycle()
     val downloads by viewModel.dictionaryDownloads.collectAsStateWithLifecycle()
+    val explainAvailable by viewModel.explainAvailable.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Speech stops when the reader closes.
     DisposableEffect(Unit) { onDispose { viewModel.stopSpeaking() } }
@@ -201,6 +202,7 @@ fun ReaderScreen(
         speaking = speaking,
         listState = listState,
         snackbar = snackbar,
+        explainAvailable = explainAvailable,
         actions = ReaderActions(
             onBack = onBack,
             onMarkRestKnown = viewModel::markRestKnown,
@@ -211,6 +213,7 @@ fun ReaderScreen(
             onSelectRange = viewModel::selectRange,
             onTranslate = viewModel::toggleTranslation,
             onRetryTranslation = viewModel::retryTranslation,
+            onExplainSentence = viewModel::explainSentence,
             onSpeak = viewModel::toggleSpeaking,
             onPreviousChapter = viewModel::previousChapter,
             onNextChapter = viewModel::nextChapter,
@@ -250,6 +253,8 @@ fun ReaderScreen(
             hideTranslations = settings.hideTranslations,
             showPhraseHint = !settings.phraseHintSeen && !word.isPhrase,
             onPhraseHintSeen = viewModel::phraseHintSeen,
+            explainAvailable = explainAvailable,
+            onExplain = viewModel::explainSelected,
         )
     }
 }
@@ -270,6 +275,9 @@ private fun SentenceRow(
     row: ReaderRow,
     style: TextStyle,
     translation: SentenceTranslation?,
+    explanation: ExplainState?,
+    explainAvailable: Boolean,
+    onExplain: (fresh: Boolean) -> Unit,
     playing: Boolean,
     onWord: (Int) -> Unit,
     onRaise: (Int) -> Unit,
@@ -388,6 +396,10 @@ private fun SentenceRow(
                             }
                             .padding(start = 10.dp),
                     )
+                    // The whole sentence explained, under its translation.
+                    if (explainAvailable || explanation != null) {
+                        ExplainBlock(explanation, onExplain, modifier = Modifier.padding(bottom = 6.dp))
+                    }
                 }
                 is SentenceTranslation.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -572,6 +584,8 @@ data class ReaderActions(
     val onSelectRange: (ReaderRow, IntRange) -> Unit = { _, _ -> },
     val onTranslate: (ReaderRow) -> Unit = {},
     val onRetryTranslation: (ReaderRow) -> Unit = {},
+    /** Explains a whole sentence under its translation; `fresh` asks the model again. */
+    val onExplainSentence: (ReaderRow, fresh: Boolean) -> Unit = { _, _ -> },
     val onSpeak: (ReaderRow) -> Unit = {},
     val onPreviousChapter: () -> Unit = {},
     val onNextChapter: () -> Unit = {},
@@ -587,6 +601,8 @@ fun ReaderContent(
     listState: LazyListState,
     snackbar: SnackbarHostState,
     actions: ReaderActions,
+    /** A key for "Explain" is saved: offer it under sentence translations. */
+    explainAvailable: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val textStyle = readerTextStyle(settings)
@@ -697,6 +713,9 @@ fun ReaderContent(
                         row = row,
                         style = textStyle,
                         translation = state.translations[row.key],
+                        explanation = state.explanations[row.key],
+                        explainAvailable = explainAvailable,
+                        onExplain = { fresh -> actions.onExplainSentence(row, fresh) },
                         playing = speaking == row.key,
                         onWord = { tokenIndex -> actions.onWord(row, tokenIndex) },
                         onRaise = { tokenIndex -> actions.onRaise(row, tokenIndex) },

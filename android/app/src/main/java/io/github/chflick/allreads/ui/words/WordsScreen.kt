@@ -1,5 +1,8 @@
 package io.github.chflick.allreads.ui.words
 
+import io.github.chflick.allreads.ui.describe
+import io.github.chflick.allreads.ui.reader.ExplainState
+import uniffi.allreads_ffi.ExplainKind
 import io.github.chflick.allreads.ui.SortChip
 import io.github.chflick.allreads.data.WordSort
 import androidx.compose.animation.core.tween
@@ -198,6 +201,9 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
             lookup = services?.let { runCatching { it.repository.lookupWord(term.languageCode, term.termKey) }.getOrNull() }
         }
         val scope = rememberCoroutineScope()
+        // "Explain" with the sentence the word was saved from.
+        var explanation by remember(term.id) { mutableStateOf<ExplainState?>(null) }
+        val explainAvailable = services?.explainer?.available?.collectAsStateWithLifecycle()?.value ?: false
         WordSheet(
             word = SelectedWord(
                 text = term.displayText,
@@ -206,7 +212,20 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                 status = term.status,
                 saved = term,
                 dictionary = lookup,
+                isPhrase = term.termKey.contains(' '),
+                explanation = explanation,
             ),
+            explainAvailable = explainAvailable,
+            onExplain = { fresh ->
+                val services = services ?: return@WordSheet
+                explanation = ExplainState.Loading
+                scope.launch {
+                    val kind = if (term.termKey.contains(' ')) ExplainKind.PHRASE else ExplainKind.WORD
+                    explanation = services.explainer
+                        .explain(kind, term.displayText, term.sentence, term.sentence, term.languageCode, fresh)
+                        .fold({ ExplainState.Shown(it) }, { ExplainState.Failed(describe(it)) })
+                }
+            },
             onTranslate = {},
             speakingWord = false,
             onSpeak = {

@@ -64,6 +64,9 @@ class Services(
 
     private val fetcher = HttpFetcher()
 
+    /** "Explain" with the provider, model and key from Settings. */
+    val explainer = Explainer(repository, settings, apiKeys)
+
     val dictionaries = Dictionaries(repository, fetcher, cacheDir, scope, ::describe)
 
     /** Book catalogs for "Find a book", from the same published list. */

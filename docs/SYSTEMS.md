@@ -37,6 +37,16 @@ In the app's private data folder:
 
 API keys are not in there: they live in the Android Keystore and are passed into Rust per call.
 
+### Explain with AI
+
+Optional, and off until a key is saved in Settings → Explain with AI. The core's `assist` module holds an `AiProvider` trait (`complete`, `models`); the only implementation is `OpenAiCompatible`, used for OpenRouter (`https://openrouter.ai/api/v1`). Prompts, parsing and the cache sit above the trait.
+
+- **Asking:** the word drawer explains the tapped word or the long-press selection; a sentence's translation panel explains the whole sentence. The request carries the text, its sentence and the sentences around it, the book's language and the answer language (the native language, or the book's with the setting on).
+- **Answer:** the model is asked for JSON with `literal`, `natural`, `why`, `grammar` and `expression`; a reply that is not JSON is shown as plain text. "Save to notes" adds it to the word's notes (and so its Anki card).
+- **Cache:** table `explanation` (migration V20), keyed by text, context, both languages, kind and provider/model. "Ask again" skips it. The FFI holds the database only for the cache, not during the request.
+- **Models:** Settings loads the provider's list (which also checks the key), shows free ones (prices 0) and preselects the first; paid ones behind a switch.
+- **Key:** encrypted with the Android Keystore next to the DeepL key, passed per call, never in the database, logs or backups.
+
 ### Backup and restore
 
 Settings → Backup saves one zip (core `backup`) wherever the reader picks (the Storage Access Framework):

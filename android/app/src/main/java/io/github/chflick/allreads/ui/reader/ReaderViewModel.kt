@@ -28,6 +28,8 @@ import uniffi.allreads_ffi.BookSummary
 import uniffi.allreads_ffi.SavedTerm
 import uniffi.allreads_ffi.TermInput
 import uniffi.allreads_ffi.WordStatus
+import uniffi.allreads_ffi.ExplainKind
+import uniffi.allreads_ffi.Explanation
 import uniffi.allreads_ffi.BookDifficulty
 
 /** A sentence's translation, as shown under it. */
@@ -64,6 +66,8 @@ data class SelectedWord(
     val isPhrase: Boolean = false,
     /** Dictionary phrases around a tapped word, e.g. "pierre précieuse", to save instead. */
     val phraseSuggestions: List<PhraseChoice> = emptyList(),
+    /** "Explain" for this word or phrase, once asked. */
+    val explanation: ExplainState? = null,
 )
 
 /** A word's level before and after a double tap. */
@@ -83,6 +87,8 @@ data class ReaderState(
     val startBlock: Int = 0,
     /** Translations shown under sentences, by [ReaderRow.key]. */
     val translations: Map<String, SentenceTranslation> = emptyMap(),
+    /** "Explain" for whole sentences, by [ReaderRow.key], under their translation. */
+    val explanations: Map<String, ExplainState> = emptyMap(),
     val selected: SelectedWord? = null,
     val message: String? = null,
     /** A level just raised by a double tap, offered for undo in a snackbar. */
@@ -112,6 +118,9 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     private val repository = services.repository
     private val _state = MutableStateFlow(ReaderState())
     val state: StateFlow<ReaderState> = _state.asStateFlow()
+
+    /** True when a key for "Explain" is saved, so its buttons are offered. */
+    val explainAvailable: StateFlow<Boolean> = services.explainer.available
 
     private var bookId: Long = -1
     private var openId: Int = -1
@@ -215,7 +224,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     fun toggleTranslation(row: ReaderRow) {
         val key = row.key
         if (_state.value.translations.containsKey(key)) {
-            _state.update { it.copy(translations = it.translations - key) }
+            _state.update { it.copy(translations = it.translations - key, explanations = it.explanations - key) }
             return
         }
         _state.update { it.copy(translations = it.translations + (key to SentenceTranslation.Loading)) }
@@ -231,6 +240,39 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             }
         }
     }
+
+    /** Explains a whole sentence, under its translation; [fresh] asks the model again. */
+    fun explainSentence(row: ReaderRow, fresh: Boolean) {
+        val key = row.key
+        val language = _state.value.book?.languageCode ?: return
+        _state.update { it.copy(explanations = it.explanations + (key to ExplainState.Loading)) }
+        viewModelScope.launch {
+            val result = services.explainer.explain(ExplainKind.SENTENCE, row.sentence, row.sentence, contextAround(row), language, fresh)
+            _state.update { state ->
+                // Hidden meanwhile: leave it hidden.
+                if (!state.explanations.containsKey(key)) return@update state
+                state.copy(explanations = state.explanations + (key to result.toExplainState()))
+            }
+        }
+    }
+
+    /** Explains the word or phrase in the drawer; [fresh] asks the model again. */
+    fun explainSelected(fresh: Boolean) {
+        val word = _state.value.selected ?: return
+        val language = _state.value.book?.languageCode ?: return
+        _state.update { it.copy(selected = word.copy(explanation = ExplainState.Loading)) }
+        viewModelScope.launch {
+            val kind = if (word.isPhrase) ExplainKind.PHRASE else ExplainKind.WORD
+            val result = services.explainer.explain(kind, word.text, word.sentence, word.context, language, fresh)
+            _state.update { state ->
+                val current = state.selected?.takeIf { it.text == word.text && it.rowKey == word.rowKey } ?: return@update state
+                state.copy(selected = current.copy(explanation = result.toExplainState()))
+            }
+        }
+    }
+
+    private fun Result<Explanation>.toExplainState(): ExplainState =
+        fold({ ExplainState.Shown(it) }, { ExplainState.Failed(describe(it)) })
 
     /** Opens the drawer for a tapped word, or for the saved phrase it is part of. */
     fun select(row: ReaderRow, tokenIndex: Int) {

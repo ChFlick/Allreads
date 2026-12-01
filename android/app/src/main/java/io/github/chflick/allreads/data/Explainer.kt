@@ -1,0 +1,58 @@
+package io.github.chflick.allreads.data
+
+import io.github.chflick.allreads.R
+import io.github.chflick.allreads.ui.AppText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.allreads_ffi.AiProviderKind
+import uniffi.allreads_ffi.ExplainInput
+import uniffi.allreads_ffi.ExplainKind
+import uniffi.allreads_ffi.Explanation
+
+/** The core's provider for a choice in Settings. */
+fun AiProviderChoice.aiProviderKind(): AiProviderKind = when (this) {
+    AiProviderChoice.OpenRouter -> AiProviderKind.OpenRouter
+}
+
+/** Why Explain cannot run yet: no key, or no model chosen. */
+class ExplainNotReady(message: String) : IllegalStateException(message)
+
+/**
+ * "Explain" with the provider, model and answer language from Settings and
+ * the key from the Keystore. Fails with [ExplainNotReady] until both are set.
+ */
+class Explainer(
+    private val repository: Repository,
+    private val settings: SettingsStore,
+    private val apiKeys: ApiKeyStore,
+) {
+    /** True when a key is saved, so the Explain buttons are offered. */
+    val available get() = apiKeys.hasAiKey
+
+    suspend fun explain(
+        kind: ExplainKind,
+        text: String,
+        sentence: String,
+        context: String,
+        languageCode: String,
+        fresh: Boolean = false,
+    ): Result<Explanation> = runCatching {
+        val current = settings.settings.value
+        // Decrypting goes through the Android Keystore, so keep it off the main thread.
+        val key = withContext(Dispatchers.IO) { apiKeys.aiKey() }
+            ?: throw ExplainNotReady(AppText.get(R.string.ai_needs_a_key))
+        if (current.aiModel.isBlank()) throw ExplainNotReady(AppText.get(R.string.ai_needs_a_model))
+        val answerLanguage = if (current.explainInBookLanguage) languageCode else current.nativeLanguage
+        repository.explain(
+            ExplainInput(kind, text, sentence, context, languageCode, answerLanguage),
+            current.aiProvider.aiProviderKind(),
+            current.aiModel,
+            key,
+            fresh,
+        )
+    }
+}
+
+/** True when the answer has nothing to show. */
+val Explanation.isEmpty: Boolean
+    get() = listOf(literal, natural, why, grammar, expression, plain).all { it.isBlank() }

@@ -100,4 +100,25 @@ class SettingsScreenshot(private val dark: Boolean) {
             }
         }
     }
+
+    @Test
+    fun settingsAi() = paparazzi.snapshot(name = if (dark) "ai-dark" else "ai-light") {
+        val context = LocalContext.current
+        AppText.init(context.resources)
+        val repository = Repository(temp.newFolder("data"))
+        val services = Services(
+            repository = repository,
+            cacheDir = temp.newFolder("cache"),
+            settings = SettingsStore(context, repository, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)),
+            apiKeys = ApiKeyStore(context),
+            anki = FakeAnki(),
+            speech = QuietSpeech(),
+        )
+        AllreadsTheme(if (dark) ThemeMode.Dark else ThemeMode.Light, wallpaperColors = false) {
+            // The AnkiDroid permission prompt needs a result registry; nothing is launched here.
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides NoResults) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { SettingsScreen(services, openPage = io.github.chflick.allreads.ui.settings.SettingsPage.Ai) }
+            }
+        }
+    }
 }

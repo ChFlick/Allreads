@@ -1,5 +1,7 @@
 package io.github.chflick.allreads.screenshots
 
+import io.github.chflick.allreads.ui.reader.ExplainState
+import uniffi.allreads_ffi.Explanation
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
@@ -179,6 +181,47 @@ class Screenshots(private val dark: Boolean) {
                     Column(Modifier.padding(top = 20.dp)) {
                         WordSheetContent(
                             word = Samples.pierre,
+                            onTranslate = {},
+                            speakingWord = false,
+                            onSpeak = {},
+                            onDownloadDictionary = {},
+                            dictionaryDownload = null,
+                            onChoosePhrase = {},
+                            onSave = {},
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun wordDrawerExplained() = shot {
+        Box(Modifier.fillMaxSize()) {
+            // The reader dimmed behind the drawer, as on the phone.
+            ReaderContent(Samples.reader, AppSettings(), null, LazyListState(), SnackbarHostState(), ReaderActions())
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                Surface(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 1.dp,
+                ) {
+                    Column(Modifier.padding(top = 20.dp)) {
+                        WordSheetContent(
+                            word = Samples.pierre.copy(
+                                explanation = ExplainState.Shown(
+                                    Explanation(
+                                        literal = "pearl",
+                                        natural = "pearl",
+                                        why = "",
+                                        grammar = "• une Perle: feminine noun, capitalised as a character of the fable",
+                                        expression = "Also means a gem or a treasure, as in « une perle rare » (a rare find).",
+                                        plain = "",
+                                    ),
+                                ),
+                            ),
+                            explainAvailable = true,
                             onTranslate = {},
                             speakingWord = false,
                             onSpeak = {},

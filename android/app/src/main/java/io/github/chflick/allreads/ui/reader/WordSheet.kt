@@ -134,6 +134,8 @@ fun WordSheet(
     hideTranslations: Boolean = false,
     showPhraseHint: Boolean = false,
     onPhraseHintSeen: () -> Unit = {},
+    explainAvailable: Boolean = false,
+    onExplain: (fresh: Boolean) -> Unit = {},
 ) {
     val draft = remember(word.text) { WordDraft(word) }
     val close = { draft.toSaveOnClose()?.let { onSave(it, true) } ?: onDismiss() }
@@ -151,6 +153,8 @@ fun WordSheet(
             hideTranslations = hideTranslations,
             showPhraseHint = showPhraseHint,
             onPhraseHintSeen = onPhraseHintSeen,
+            explainAvailable = explainAvailable,
+            onExplain = onExplain,
         )
     }
 }
@@ -171,6 +175,8 @@ fun WordSheetContent(
     hideTranslations: Boolean = false,
     showPhraseHint: Boolean = false,
     onPhraseHintSeen: () -> Unit = {},
+    explainAvailable: Boolean = false,
+    onExplain: (fresh: Boolean) -> Unit = {},
 ) {
     // With "meanings in the book's language" on, translations wait for a tap on Reveal.
     var revealed by rememberSaveable(word.text) { mutableStateOf(!hideTranslations) }
@@ -351,6 +357,17 @@ fun WordSheetContent(
         // Dictionary phrases around the word, as quiet rows: visible, but not louder than the word.
         word.phraseSuggestions.forEach { choice -> PhraseRow(choice, showGloss = revealed, onClick = { onChoosePhrase(choice) }) }
         OfflineDictionary(word, dictionaryDownload, onDownloadDictionary, revealed)
+        // Offered only with a key saved for "Explain".
+        if (explainAvailable || word.explanation != null) {
+            ExplainBlock(
+                state = word.explanation,
+                onExplain = onExplain,
+                onSaveToNotes = { text ->
+                    draft.notes = if (draft.notes.isBlank()) text else draft.notes.trimEnd() + "\n\n" + text
+                    draft.typed = true
+                },
+            )
+        }
 
         // --- Pull the drawer up for more context ---
         // A word saved without a sentence (an import) has none to show.

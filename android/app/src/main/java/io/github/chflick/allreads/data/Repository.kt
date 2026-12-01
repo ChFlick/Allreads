@@ -281,6 +281,19 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     /** Replaces the words, books and settings with the backup at [file]. Restart the app after. */
     suspend fun restoreBackup(file: File): uniffi.allreads_ffi.BackupInfo = io { app.restoreBackup(file.absolutePath) }
 
+    /** Explains a word, phrase or sentence with the chosen model; the key is used for this call only. */
+    suspend fun explain(
+        input: uniffi.allreads_ffi.ExplainInput,
+        provider: uniffi.allreads_ffi.AiProviderKind,
+        model: String,
+        key: String,
+        fresh: Boolean,
+    ): uniffi.allreads_ffi.Explanation = io { app.explain(input, provider, model, key, fresh) }
+
+    /** The provider's models, free ones first. */
+    suspend fun aiModels(provider: uniffi.allreads_ffi.AiProviderKind, key: String): List<uniffi.allreads_ffi.AiModel> =
+        io { app.aiModels(provider, key) }
+
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
 }

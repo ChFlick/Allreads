@@ -88,6 +88,7 @@ import kotlinx.coroutines.withContext
 /** The settings pages; other screens can open one directly (the library's getting-started steps). */
 enum class SettingsPage(@StringRes val title: Int) {
     Translation(R.string.translation),
+    Ai(R.string.ai_settings),
     Anki(R.string.ankidroid),
     Dictionaries(R.string.dictionaries),
     Learning(R.string.learning_settings),
@@ -159,6 +160,7 @@ private fun SettingsPageScreen(
         ) {
             when (open) {
                 SettingsPage.Translation -> TranslationSettings(services)
+                SettingsPage.Ai -> AiSettings(services)
                 SettingsPage.Anki -> AnkiSection(services)
                 SettingsPage.Dictionaries -> DictionarySettings(services, onVocabCheck, refresh)
                 SettingsPage.Learning -> LearningSettings(services)
@@ -189,6 +191,9 @@ private fun SettingsOverview(services: Services, onOpen: (SettingsPage) -> Unit)
             OverviewRow("文A", AppText.get(R.string.translation), onClick = { onOpen(SettingsPage.Translation) },
                 summary = if (keyHint == null) AppText.get(R.string.no_deepl_key_yet) else AppText.get(R.string.deepl_into, languageName(settings.nativeLanguage)),
                 problem = keyHint == null)
+            val aiKey by services.apiKeys.hasAiKey.collectAsStateWithLifecycle()
+            OverviewRow("✦", AppText.get(R.string.ai_settings), onClick = { onOpen(SettingsPage.Ai) },
+                summary = if (aiKey) AppText.get(R.string.ai_summary_on, settings.aiProvider.label) else AppText.get(R.string.ai_summary_off))
             OverviewRow("A", AppText.get(R.string.ankidroid), onClick = { onOpen(SettingsPage.Anki) },
                 summary = when (ankiAccess) {
                     null -> ""
