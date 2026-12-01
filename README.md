@@ -31,6 +31,7 @@ It works like LingQ or Smart Book, but it's free, open source, and keeps your da
 - **Flashcards in AnkiDroid.** Saved words become sentence cards in a deck you choose, with the word in bold, its translation and the sentence's translation, and Anki reads the sentence aloud. Editing a word updates its card. Words saved while AnkiDroid is closed are sent later.
 - **Bring your words.** Import the words you already know from an AnkiDroid deck, an `.apkg` file or a text/CSV export, with levels from your Anki reviews or one level for all.
 - **Read aloud.** Hear any sentence or word with your phone's voices, at the speed you like.
+- **Backup.** Save your words, books and settings to one file and restore it on a new phone (Settings → Backup).
 - **Offline dictionary.** Download the French → English dictionary (about 12 MB) in Settings. It's built from Wiktionary, and more languages can follow.
 - **Languages.** French, German, Spanish and English presets. The offline dictionary, the vocabulary check and Find a book are French only for now.
 
@@ -44,7 +45,7 @@ It works like LingQ or Smart Book, but it's free, open source, and keeps your da
 
 Download the APK from the [latest release](https://github.com/ChFlick/Allreads/releases/latest) and open it on your phone (Android 8.0 or newer). You may need to allow installing apps from your browser or file manager.
 
-Releases from 1.0 on are signed with the project's release key. The test builds published before 1.0 (and the pre-releases built from `main`) use a different key, so Android won't update one into the other: uninstall a test build before installing a release, which deletes its data.
+Releases from 1.0 on are signed with the project's release key. The test builds published before 1.0 (and the pre-releases built from `main`) use a different key, so Android won't update one into the other. To keep your data, save a backup in the test build (Settings → Backup), uninstall it, install the release and restore the backup.
 
 Then, optionally:
 
