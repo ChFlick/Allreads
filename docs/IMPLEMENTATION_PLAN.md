@@ -70,33 +70,35 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
 - **TalkBack support** (2026-11-27): make the app usable with Android's screen reader. Today the menus, buttons and lists read out, but the reader's words do not: a sentence is one drawn text, so there is nothing for TalkBack to tap, and swipes and double taps have no spoken equivalent. Plan: give each sentence row TalkBack actions ("Look up a word…" opening a list of its words, Read aloud, Translate); speak a word's level with it ("perle, level 3"); offer menu actions for the Words swipes (raise a level, forget) and for the double-tap raise; then a pass over labels, heading semantics and 48 dp touch targets, checked with TalkBack on a phone.
 - **Word families** (2026-11-26): treat the forms of a word as one word, so "lisait", "lis" and "lu" share the status of "lire" in the reader, can be marked known together, and do not each make their own card. Builds on the dictionary's form → lemma links (already used for the book difficulty) and on sentence cards (a form met in a new sentence adds a card to the family instead of a new word). Open questions: whether a form keeps its own status once saved on its own, how a family shows in Words, and what happens to forms already saved separately.
 
-### Sentence cards (planned 2026-11-26)
+### Sentence cards (planned 2026-11-26, replanned 2026-12-02)
 
 **Why.** Allreads is used for sentence mining, where the unit is the sentence card, not the word. Today a word (one per spelling and language) has one translation, one example sentence and one Anki note. Meeting "lit" again in another sentence with another meaning ("bed" in *« Il dort dans son lit »*, "reads" in *« Il lit un livre »*) can only overwrite. Worse, re-saving a word at a new level replaces its sentence but keeps the old translation, so the Anki card can pair *« Il lit un livre »* with "bed".
 
-**Model.** The word keeps what is about the word: status (level and colour in the reader), lemma, display text. A new **card** holds what is about one sentence: the sentence, the word's meaning in it, the sentence translation, the book and chapter, notes, and its own AnkiDroid note. A word has zero or more cards.
+**Model.** The word (`term`) keeps what is about the word: status (level and colour in the reader), lemma, display text, its general translation (shown in the reader and Words). A new **card** holds what is about one sentence: the sentence, the word's meaning in it, the sentence translation, the book and chapter, notes, and its own AnkiDroid note. A word has zero or more cards.
 
-**Decisions (recommended defaults, to confirm before starting):**
-1. The first save of a word in a sentence makes its first card automatically (mining stays one tap). Later sentences get a card only through "+ Card for this sentence".
-2. "+ Card" also works for known words, for a meaning not known yet. The automatic first card still follows today's rule (levels 1–4).
-3. Notes belong to the card (they usually explain that sentence).
+**Decisions (the recommended defaults, taken 2026-12-02):**
+1. The first save of a word in a sentence makes its first card automatically (mining stays one tap). Later sentences get a card only through "+ Card for this sentence" in the drawer.
+2. "+ Card" works for any saved word, known ones included, for a meaning not known yet. The automatic first card follows today's rule (levels 1–4 queue it for AnkiDroid); a card added by hand is always queued.
+3. Notes belong to the card (they usually explain that sentence). Explain's "Save to notes" writes to the card of the sentence in the drawer.
 4. Changing a word's level never changes its cards.
+5. Words imported from Anki (`card_elsewhere`) get no automatic card; "+ Card" still adds one on purpose, and that one is sent.
+6. Backups carry cards with no change (they are in the database snapshot).
 
-**Steps**, each with its check:
-1. **Core: card table and migration.** New `card` table (term id, sentence, meaning, sentence translation, book, chapter, notes, created). A migration turns every saved word's current context (sentence, translation, sentence translation, source, notes) into its first card, keeping its Anki note link. `save_term` stops touching context; new `add_card`, `update_card`, `delete_card`, `cards_for_term`.
-   - **Done when** core tests show: a migrated database has one card per word with context; re-saving a word at another level leaves its cards alone; two cards for one word are listed in order.
-2. **Core: Anki per card.** The outbox and the note link move from the word to the card (`anki_outbox.card_id`, `anki_note.card_id`); `pending_anki_notes` builds one note per card (Word, Meaning = card meaning, Sentence, Sentence translation, Source, Notes). Forgetting a word removes its queued cards; sent notes stay in AnkiDroid as today.
-   - **Done when** core tests show a word with two cards yields two pending notes, and recording a push for one leaves the other queued.
-3. **FFI.** `SavedTerm` gains its cards (or a `cards(term_id)` call); `TermInput` loses the context fields and a `CardInput` is added. Small and coarse, as the FFI rules ask.
-   - **Done when** the Kotlin bindings build and the FFI tests cover adding and listing cards.
-4. **Android: AnkiSync per card.** Drain per card. The duplicate check (`findNote`) matches on the Sentence field instead of Word, so a second card for "lit" is not mistaken for the first.
-   - **Done when** `AnkiSyncTest` covers two cards for one word becoming two notes, and a re-queued card updating its own note. **Phone check:** AnkiDroid marks notes with the same first field (Word) as duplicates; confirm both notes are added and how the duplicate marker looks.
-5. **Android: drawer.** A saved word tapped in a new sentence shows its cards ("1 card: « Il dort dans son lit », bed") and "+ Card for this sentence" with DeepL's in-context meaning, editable with ✎. In a sentence that already has a card, the drawer shows that card's meaning and notes. Level chips change only the status.
-   - **Done when** screenshots show both cases and, on the phone, adding a second card for a word sends a second note to AnkiDroid.
+**Steps**, each with its check (migration V21 at the time of writing):
+1. **Core: card table and migration.** New `card` table: id, term id (`ON DELETE CASCADE`), sentence, meaning, sentence translation, source book, source chapter, notes, created. The migration turns every saved word with context (`context_sentence`, `context_translation`, `source_book`, `source_chapter`, `notes`) into its first card, with the word's translation as the card's meaning. `save_term` with a sentence makes the first card if the word has none, and otherwise leaves cards alone; new `add_card`, `update_card`, `delete_card`, `cards_for_term`, and `card_for_sentence(term, sentence)`. The old term columns stay (unused) so older backups still restore.
+   - **Done when** core tests show: a migrated database has one card per word with context; re-saving a word at another level or in another sentence leaves its cards alone; two cards for one word are listed in order; forgetting a word removes its cards.
+2. **Core: Anki per card.** `anki_link` and `anki_outbox` move from the term to the card (migration: existing links and queue rows move to the word's first card). `pending_notes` builds one note per queued card (Word = the term's display text, Meaning = the card's meaning, Sentence, Sentence translation, Source, Notes). Suspending (`anki_suspend`, keyed by term) suspends every card's note of a forgotten word. Everything that today queues a term (`queue_for_anki`, re-queue on edit, "waiting for AnkiDroid" counts) works per card; a word counts as waiting while any of its cards waits.
+   - **Done when** core tests show a word with two cards yields two pending notes, recording a push for one leaves the other queued, editing a card re-queues only that card, and the waiting count is right.
+3. **FFI.** `SavedTerm` gains `cards: Vec<SavedCard>` (filled by `list_terms` and the drawer's lookup); `TermInput` keeps its context fields (they make the first card); new `add_card(term_id, CardInput)`, `update_card(card_id, CardInput)`, `delete_card(card_id)`. Anki calls take card ids where they took term ids. Few and coarse, as the FFI rules ask.
+   - **Done when** the Kotlin bindings build and FFI tests cover adding, editing, listing and deleting cards and the pending notes per card.
+4. **Android: AnkiSync per card.** Drain per card. The duplicate check (`findNote`) matches on the Sentence field and the Word together, so a second card for "lit" is not mistaken for the first.
+   - **Done when** `AnkiSyncTest` covers two cards for one word becoming two notes, and a re-queued card updating its own note. **Phone check:** AnkiDroid marks notes with the same first field (Word) as duplicates; check that both notes are added and how the marker looks.
+5. **Android: drawer.** A saved word tapped in a sentence it has a card for shows that card's meaning and notes. In a new sentence it shows its cards ("1 card: « Il dort dans son lit », bed") and "+ Card for this sentence" with DeepL's in-context meaning, editable with ✎. Level chips change only the status.
+   - **Done when** screenshots show both cases and, on the phone, adding a second card sends a second note to AnkiDroid.
 6. **Android: Words.** A word lists all its meanings ("lit: bed; reads") and its number of cards; the editor lists the cards, each editable and deletable.
-   - **Done when** the editor can change and delete a card, and the change reaches AnkiDroid.
+   - **Done when** the editor can change and delete a card, and the change reaches AnkiDroid (phone check).
 
-**Risks.** The migration touches every saved word and the Anki links; it needs a test on a copy of a real database before release. AnkiDroid's duplicate marker (step 4) may push the note type's first field towards something unique per card, which would mean a new note-type version.
+**Risks.** The migration touches every saved word and the Anki links; test it on a copy of a real database (a backup) before merging. AnkiDroid's duplicate marker (step 4) may push the note type's first field towards something unique per card, which would mean a new note-type version.
 
 - **Backup and restore** (F27, from step 26): the database, books and covers as one zip, saved through the system file picker or shared; restore on a new phone. Dropped from v1 on 2026-11-25.
 - **Book browser** (from step 26): find and download books from Standard Ebooks and Project Gutenberg (OPDS catalogues) without leaving the app.
@@ -376,16 +378,23 @@ Steps, each with its check:
    - **Done when** core tests import a small legacy `.apkg` with review states, and the newer format is either read or explained to the user.
    - *Done 2026-11-26:* `apkg::read_apkg` reads both, the newer one with `ruzstd` (pure Rust); tests build both kinds of file.
 
-### Separate readings in the dictionary (planned 2026-12-01)
+### Separate readings in the dictionary (planned 2026-12-01, replanned 2026-12-02)
 
-The drawer formats a form's grammar at display time (core `describe_readings`), but dictgen still merges a form's readings into sets of tags whose order is lost. "rigole" of "rigoler" comes out as one reading "first-person indicative present singular subjunctive third-person" plus "imperative second-person singular", so the drawer can only say "present indicative & subjunctive, 1st/3rd sg.", which happens to be right here but would mix up a form that is 1st person in one mood and 3rd in another.
+**Problem.** The drawer can show a form's grammar wrongly combined: a form that is 1st person in one mood and 3rd in another would read as "1st/3rd" in both.
 
-1. dictgen keeps each kaikki reading as its own tag set (drop `merge_tags`'s merging of different readings; still drop a reading covered by another).
-2. The `form` table stores readings one per row, or as before joined by "; " with each reading intact (no format change needed for the second).
-3. `describe_readings` then combines readings that differ only in mood or person, so the drawer stays short.
-4. Run the Dictionaries workflow and check "rigole", "est", "lisait", "perdue" in the drawer.
+**Cause (found 2026-12-02).** A form's readings come from two places in kaikki.org's data:
+- the lemma's conjugation table (`forms` of "rigoler"), one precise reading per cell: "first-person indicative present singular", "indicative present singular third-person", "first-person present singular subjunctive", …;
+- the form's own page ("rigole", a sense with `form_of` "rigoler"), whose tags lump every reading into one list: "first-person indicative present singular subjunctive third-person".
 
-**Done when:** a form with readings in different persons per mood shows them apart, and the dictgen tests cover it.
+`dictgen::writer::merge_tags` keeps a reading unless another contains all its tags. The lumped sense reading contains every precise one, so the precise readings are dropped and only the lumped one is stored.
+
+**Steps**, each with its check:
+1. **dictgen: prefer the table.** `FormLink` records where it came from (table or sense). When a form has table readings for a lemma, its sense readings for that lemma are dropped; sense readings are kept only when there is no table (forms with no conjugation table, e.g. some participles and plurals). `merge_tags` still drops a table reading covered by another table reading.
+   - **Done when** dictgen tests show "rigole" → "rigoler" stored with its separate readings (indicative 1st, indicative 3rd, subjunctive 1st, subjunctive 3rd, imperative 2nd), and a form known only from a sense keeps its sense reading.
+2. **Core: combine for display.** `describe_readings` combines readings that differ only in person (same everything else → "1st/3rd sg."), then readings that differ only in mood with the same persons ("present indicative & subjunctive, 1st/3rd sg."). It never puts persons together that belong to different moods: "1st sg. present indicative · 3rd sg. present subjunctive" stays two parts.
+   - **Done when** core tests cover "rigole" (one short line as today), a form whose persons differ by mood (two parts), and the existing describe tests still pass.
+3. **Publish.** Run the Dictionaries workflow; check "rigole", "est", "lisait", "perdue" in the drawer.
+   - **Done when** the new dictionary is published and the drawer shows those four correctly (phone check).
 
 ### Explain with AI (planned 2026-12-01)
 
