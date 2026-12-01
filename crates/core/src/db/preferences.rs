@@ -54,6 +54,12 @@ pub struct Preferences {
     pub forms_follow_word: bool,
     /// Languages a vocabulary check was finished in.
     pub vocab_checked: Vec<String>,
+    /// The provider "Explain" uses: `OpenRouter`.
+    pub ai_provider: String,
+    /// The model "Explain" uses, by the provider's id; empty until one is picked.
+    pub ai_model: String,
+    /// "Explain" answers in the book's language instead of the native one.
+    pub explain_in_book_language: bool,
 }
 
 impl Default for Preferences {
@@ -79,6 +85,9 @@ impl Default for Preferences {
             setup_dismissed: false,
             forms_follow_word: true,
             vocab_checked: Vec::new(),
+            ai_provider: "OpenRouter".into(),
+            ai_model: String::new(),
+            explain_in_book_language: false,
         }
     }
 }

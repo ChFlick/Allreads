@@ -58,6 +58,21 @@ pub enum AllreadsError {
     /// A file that is not an Allreads backup, or a damaged one.
     #[error("not an Allreads backup: {reason}")]
     BackupInvalid { reason: String },
+    /// The AI service could not be reached.
+    #[error("the AI service cannot be reached: {reason}")]
+    AiUnavailable { reason: String },
+    /// The AI service rejected the API key.
+    #[error("the AI service rejected the API key")]
+    AiKeyRejected,
+    /// The chosen model needs credits the account does not have.
+    #[error("the AI service needs credits for this model")]
+    AiNoCredits,
+    /// Too many requests; free models allow few.
+    #[error("the AI service is busy; try again in a moment")]
+    AiRateLimited,
+    /// Any other failure of the AI service.
+    #[error("the AI service failed: {reason}")]
+    AiFailed { reason: String },
     /// A backup from a newer version of the app.
     #[error("this backup was made by a newer version of Allreads")]
     BackupTooNew,
@@ -177,6 +192,21 @@ impl From<TranslateError> for AllreadsError {
             TranslateError::QuotaExceeded => AllreadsError::TranslationQuotaExceeded,
             TranslateError::RateLimited => AllreadsError::TranslationRateLimited,
             other => AllreadsError::TranslationFailed {
+                reason: other.to_string(),
+            },
+        }
+    }
+}
+
+impl From<allreads_core::assist::AiError> for AllreadsError {
+    fn from(error: allreads_core::assist::AiError) -> Self {
+        use allreads_core::assist::AiError;
+        match error {
+            AiError::Network(reason) => AllreadsError::AiUnavailable { reason },
+            AiError::Unauthorized => AllreadsError::AiKeyRejected,
+            AiError::NoCredits => AllreadsError::AiNoCredits,
+            AiError::RateLimited => AllreadsError::AiRateLimited,
+            other => AllreadsError::AiFailed {
                 reason: other.to_string(),
             },
         }

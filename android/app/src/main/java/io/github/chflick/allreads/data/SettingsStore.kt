@@ -38,6 +38,9 @@ enum class BookSort(@StringRes private val labelId: Int) {
 }
 
 /** How the Words list is ordered (a setting, so the choice is remembered). */
+/** Providers for "Explain"; more can follow behind the core's `AiProvider` trait. */
+enum class AiProviderChoice(val label: String) { OpenRouter("OpenRouter") }
+
 enum class WordSort(@StringRes private val labelId: Int) {
     /** The words saved last first. */
     Recent(R.string.word_sort_recent),
@@ -91,6 +94,12 @@ data class AppSettings(
     val formsFollowWord: Boolean = true,
     /** Languages a vocabulary check was finished in, so the library stops offering it. */
     val vocabChecked: Set<String> = emptySet(),
+    /** The provider "Explain" uses. */
+    val aiProvider: AiProviderChoice = AiProviderChoice.OpenRouter,
+    /** The model "Explain" uses; empty until one is picked. */
+    val aiModel: String = "",
+    /** "Explain" answers in the book's language instead of [nativeLanguage]. */
+    val explainInBookLanguage: Boolean = false,
 ) {
     companion object {
         /** DeepL target languages offered in Settings. */
@@ -194,6 +203,9 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     setupDismissed = setupDismissed,
     formsFollowWord = formsFollowWord,
     vocabChecked = vocabChecked.sorted(),
+    aiProvider = aiProvider.name,
+    aiModel = aiModel,
+    explainInBookLanguage = explainInBookLanguage,
 )
 
 /** These settings from the core's record; an unknown name gets the default. */
@@ -220,6 +232,9 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         setupDismissed = setupDismissed,
         formsFollowWord = formsFollowWord,
         vocabChecked = vocabChecked.toSet(),
+        aiProvider = enumByName(aiProvider, defaults.aiProvider),
+        aiModel = aiModel,
+        explainInBookLanguage = explainInBookLanguage,
     )
 }
 

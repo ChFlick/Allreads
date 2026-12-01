@@ -7,6 +7,7 @@
 pub mod anki;
 pub mod book;
 pub mod chapter_cache;
+pub mod explanation_cache;
 pub mod import;
 pub mod language;
 pub mod preferences;
@@ -45,7 +46,7 @@ pub enum DbError {
 }
 
 /// The schema version after all migrations. Bump it with each new migration.
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 /// An open `SQLite` database with the schema applied.
 pub struct Database {

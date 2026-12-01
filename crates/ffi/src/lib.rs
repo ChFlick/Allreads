@@ -13,6 +13,7 @@ mod arrange;
 mod backup;
 mod catalog;
 mod error;
+mod explain;
 mod records;
 mod vocab_check;
 

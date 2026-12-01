@@ -1,0 +1,246 @@
+//! The OpenAI-compatible chat API, as OpenRouter (and many other hosts and
+//! local servers) offer it: `POST /chat/completions` with a bearer key, and
+//! `GET /models`.
+
+use serde_json::{json, Value};
+
+use super::{http_agent, AiError, AiModel, AiProvider, ChatRequest};
+
+/// OpenRouter's API.
+pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+
+/// A client for an OpenAI-compatible API.
+pub struct OpenAiCompatible {
+    name: &'static str,
+    key: String,
+    base_url: String,
+    agent: ureq::Agent,
+}
+
+impl OpenAiCompatible {
+    /// A client for OpenRouter with this key.
+    #[must_use]
+    pub fn openrouter(key: &str) -> Self {
+        Self::with_base_url("openrouter", key, OPENROUTER_URL)
+    }
+
+    /// A client that talks to `base_url` (for tests, or another host).
+    #[must_use]
+    pub fn with_base_url(name: &'static str, key: &str, base_url: &str) -> Self {
+        OpenAiCompatible {
+            name,
+            key: key.trim().to_string(),
+            base_url: base_url.trim_end_matches('/').to_string(),
+            agent: http_agent(),
+        }
+    }
+
+    /// The status and body of a finished request.
+    fn read(
+        response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<(u16, String), AiError> {
+        let mut response = response.map_err(|e| AiError::Network(e.to_string()))?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| AiError::Network(e.to_string()))?;
+        Ok((status, body))
+    }
+}
+
+/// Turns an error status into an `AiError`, with the service's message.
+fn check_status(status: u16, body: &str) -> Result<(), AiError> {
+    if (200..300).contains(&status) {
+        return Ok(());
+    }
+    Err(match status {
+        401 | 403 => AiError::Unauthorized,
+        402 => AiError::NoCredits,
+        429 => AiError::RateLimited,
+        _ => AiError::Http {
+            status,
+            message: error_message(body),
+        },
+    })
+}
+
+/// `error.message` from the body, or the start of the body.
+fn error_message(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+        .unwrap_or_else(|| body.chars().take(200).collect())
+}
+
+impl AiProvider for OpenAiCompatible {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn complete(&self, request: &ChatRequest) -> Result<String, AiError> {
+        let body = json!({
+            "model": request.model,
+            "messages": [
+                {"role": "system", "content": request.system},
+                {"role": "user", "content": request.user},
+            ],
+            "temperature": 0.2,
+        });
+        let (status, text) = Self::read(
+            self.agent
+                .post(format!("{}/chat/completions", self.base_url))
+                .header("Authorization", format!("Bearer {}", self.key))
+                .header("X-Title", "Allreads")
+                .send_json(&body),
+        )?;
+        check_status(status, &text)?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|e| AiError::BadResponse(e.to_string()))?;
+        // OpenRouter can answer 200 with an error from the model's host.
+        if let Some(message) = value["error"]["message"].as_str() {
+            let code = value["error"]["code"]
+                .as_u64()
+                .and_then(|c| u16::try_from(c).ok());
+            return Err(match code {
+                Some(429) => AiError::RateLimited,
+                Some(status) => AiError::Http {
+                    status,
+                    message: message.to_string(),
+                },
+                None => AiError::BadResponse(message.to_string()),
+            });
+        }
+        value["choices"][0]["message"]["content"]
+            .as_str()
+            .map(str::to_string)
+            .filter(|reply| !reply.trim().is_empty())
+            .ok_or_else(|| AiError::BadResponse("no reply in the answer".into()))
+    }
+
+    fn models(&self) -> Result<Vec<AiModel>, AiError> {
+        let (status, text) = Self::read(
+            self.agent
+                .get(format!("{}/models", self.base_url))
+                .header("Authorization", format!("Bearer {}", self.key))
+                .call(),
+        )?;
+        check_status(status, &text)?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|e| AiError::BadResponse(e.to_string()))?;
+        let data = value["data"]
+            .as_array()
+            .ok_or_else(|| AiError::BadResponse("no model list".into()))?;
+        let is_zero = |price: &Value| {
+            price
+                .as_str()
+                .and_then(|p| p.parse::<f64>().ok())
+                .or_else(|| price.as_f64())
+                .is_some_and(|p| p == 0.0)
+        };
+        let mut models: Vec<AiModel> = data
+            .iter()
+            .filter_map(|model| {
+                let id = model["id"].as_str()?.to_string();
+                let name = model["name"].as_str().unwrap_or(&id).to_string();
+                let pricing = &model["pricing"];
+                let free = is_zero(&pricing["prompt"]) && is_zero(&pricing["completion"]);
+                Some(AiModel { id, name, free })
+            })
+            .collect();
+        models.sort_by(|a, b| b.free.cmp(&a.free).then_with(|| a.name.cmp(&b.name)));
+        Ok(models)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::translate::mock_server::serve_once;
+
+    fn request() -> ChatRequest<'static> {
+        ChatRequest {
+            model: "some/model:free",
+            system: "Be brief.",
+            user: "Explain « chat ».",
+        }
+    }
+
+    #[test]
+    fn a_reply_is_returned_and_the_request_is_well_formed() {
+        let (url, server) = serve_once(
+            200,
+            r#"{"choices":[{"message":{"role":"assistant","content":"A cat."}}]}"#,
+        );
+        let client = OpenAiCompatible::with_base_url("test", "sk-secret", &url);
+        assert_eq!(client.complete(&request()).unwrap(), "A cat.");
+        let raw = server.join().unwrap();
+        assert!(raw.starts_with("POST /chat/completions"));
+        assert!(raw.contains("Bearer sk-secret"));
+        let body: Value = serde_json::from_str(&raw[raw.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        assert_eq!(body["model"], "some/model:free");
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert_eq!(body["messages"][1]["content"], "Explain « chat ».");
+    }
+
+    #[test]
+    fn errors_are_told_apart_and_never_hold_the_key() {
+        for (status, body, expected) in [
+            (
+                401,
+                r#"{"error":{"message":"No auth"}}"#,
+                AiError::Unauthorized,
+            ),
+            (
+                402,
+                r#"{"error":{"message":"Credits"}}"#,
+                AiError::NoCredits,
+            ),
+            (
+                429,
+                r#"{"error":{"message":"Slow down"}}"#,
+                AiError::RateLimited,
+            ),
+            (
+                200,
+                r#"{"error":{"message":"Provider busy","code":429}}"#,
+                AiError::RateLimited,
+            ),
+            (
+                500,
+                r#"{"error":{"message":"Oops"}}"#,
+                AiError::Http {
+                    status: 500,
+                    message: "Oops".into(),
+                },
+            ),
+        ] {
+            let (url, server) = serve_once(status, body);
+            let client = OpenAiCompatible::with_base_url("test", "sk-secret", &url);
+            let error = client.complete(&request()).unwrap_err();
+            server.join().unwrap();
+            assert!(!error.to_string().contains("sk-secret"));
+            assert_eq!(error, expected, "{status} {body}");
+        }
+    }
+
+    #[test]
+    fn free_models_come_first() {
+        let (url, server) = serve_once(
+            200,
+            r#"{"data":[
+                {"id":"b/paid","name":"Paid","pricing":{"prompt":"0.000001","completion":"0.000002"}},
+                {"id":"a/free:free","name":"Zed (free)","pricing":{"prompt":"0","completion":"0"}},
+                {"id":"c/free","name":"Alpha (free)","pricing":{"prompt":"0","completion":"0"}}
+            ]}"#,
+        );
+        let client = OpenAiCompatible::with_base_url("test", "k", &url);
+        let models = client.models().unwrap();
+        assert!(server.join().unwrap().starts_with("GET /models"));
+        let ids: Vec<(&str, bool)> = models.iter().map(|m| (m.id.as_str(), m.free)).collect();
+        assert_eq!(
+            ids,
+            [("c/free", true), ("a/free:free", true), ("b/paid", false)]
+        );
+    }
+}

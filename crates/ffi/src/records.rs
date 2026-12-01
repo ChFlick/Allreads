@@ -346,6 +346,12 @@ pub struct AppPreferences {
     pub setup_dismissed: bool,
     pub forms_follow_word: bool,
     pub vocab_checked: Vec<String>,
+    #[uniffi(default = "OpenRouter")]
+    pub ai_provider: String,
+    #[uniffi(default = "")]
+    pub ai_model: String,
+    #[uniffi(default = false)]
+    pub explain_in_book_language: bool,
 }
 
 impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
@@ -371,6 +377,9 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             setup_dismissed: p.setup_dismissed,
             forms_follow_word: p.forms_follow_word,
             vocab_checked: p.vocab_checked,
+            ai_provider: p.ai_provider,
+            ai_model: p.ai_model,
+            explain_in_book_language: p.explain_in_book_language,
         }
     }
 }
@@ -398,6 +407,9 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             setup_dismissed: p.setup_dismissed,
             forms_follow_word: p.forms_follow_word,
             vocab_checked: p.vocab_checked,
+            ai_provider: p.ai_provider,
+            ai_model: p.ai_model,
+            explain_in_book_language: p.explain_in_book_language,
         }
     }
 }

@@ -4,6 +4,7 @@ pub mod anki;
 pub mod apkg;
 pub mod arrange;
 pub mod article;
+pub mod assist;
 pub mod backup;
 pub mod book;
 pub mod catalog;
