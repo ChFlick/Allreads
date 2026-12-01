@@ -65,7 +65,7 @@ class Services(
     private val fetcher = HttpFetcher()
 
     /** "Explain" with the provider, model and key from Settings. */
-    val explainer = Explainer(repository, settings, apiKeys)
+    val explainer = Explainer(repository, settings, apiKeys, scope)
 
     val dictionaries = Dictionaries(repository, fetcher, cacheDir, scope, ::describe)
 

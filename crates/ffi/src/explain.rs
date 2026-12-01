@@ -9,6 +9,8 @@ use crate::error::AllreadsError;
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum AiProviderKind {
     OpenRouter,
+    /// Google's Gemini API.
+    Google,
     /// Any OpenAI-compatible API at `base_url` (a local model, or tests).
     OpenAiCompatible {
         base_url: String,
@@ -19,6 +21,7 @@ impl AiProviderKind {
     fn client(&self, key: &str) -> OpenAiCompatible {
         match self {
             AiProviderKind::OpenRouter => OpenAiCompatible::openrouter(key),
+            AiProviderKind::Google => OpenAiCompatible::google(key),
             AiProviderKind::OpenAiCompatible { base_url } => {
                 OpenAiCompatible::with_base_url("openai-compatible", key, base_url)
             }

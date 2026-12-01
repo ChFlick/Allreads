@@ -3,6 +3,11 @@ package io.github.chflick.allreads.data
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.AiProviderKind
@@ -13,6 +18,7 @@ import uniffi.allreads_ffi.Explanation
 /** The core's provider for a choice in Settings. */
 fun AiProviderChoice.aiProviderKind(): AiProviderKind = when (this) {
     AiProviderChoice.OpenRouter -> AiProviderKind.OpenRouter
+    AiProviderChoice.Google -> AiProviderKind.Google
 }
 
 /** Why Explain cannot run yet: no key, or no model chosen. */
@@ -26,9 +32,12 @@ class Explainer(
     private val repository: Repository,
     private val settings: SettingsStore,
     private val apiKeys: ApiKeyStore,
+    scope: CoroutineScope,
 ) {
-    /** True when a key is saved, so the Explain buttons are offered. */
-    val available get() = apiKeys.hasAiKey
+    /** True when the chosen provider has a key, so the Explain buttons are offered. */
+    val available: StateFlow<Boolean> = combine(settings.settings, apiKeys.aiKeyHints) { current, hints ->
+        current.aiProvider in hints
+    }.stateIn(scope, SharingStarted.Eagerly, settings.settings.value.aiProvider in apiKeys.aiKeyHints.value)
 
     suspend fun explain(
         kind: ExplainKind,
@@ -56,7 +65,7 @@ class Explainer(
     ): Explanation {
         val current = settings.settings.value
         // Decrypting goes through the Android Keystore, so keep it off the main thread.
-        val key = withContext(Dispatchers.IO) { apiKeys.aiKey() }
+        val key = withContext(Dispatchers.IO) { apiKeys.aiKey(current.aiProvider) }
             ?: throw ExplainNotReady(AppText.get(R.string.ai_needs_a_key))
         if (current.aiModel.isBlank()) throw ExplainNotReady(AppText.get(R.string.ai_needs_a_model))
         val answerLanguage = if (current.explainInBookLanguage) languageCode else current.nativeLanguage

@@ -191,7 +191,7 @@ private fun SettingsOverview(services: Services, onOpen: (SettingsPage) -> Unit)
             OverviewRow("文A", AppText.get(R.string.translation), onClick = { onOpen(SettingsPage.Translation) },
                 summary = if (keyHint == null) AppText.get(R.string.no_deepl_key_yet) else AppText.get(R.string.deepl_into, languageName(settings.nativeLanguage)),
                 problem = keyHint == null)
-            val aiKey by services.apiKeys.hasAiKey.collectAsStateWithLifecycle()
+            val aiKey by services.explainer.available.collectAsStateWithLifecycle()
             OverviewRow("✦", AppText.get(R.string.ai_settings), onClick = { onOpen(SettingsPage.Ai) },
                 summary = if (aiKey) AppText.get(R.string.ai_summary_on, settings.aiProvider.label) else AppText.get(R.string.ai_summary_off))
             OverviewRow("A", AppText.get(R.string.ankidroid), onClick = { onOpen(SettingsPage.Anki) },

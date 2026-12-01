@@ -37,8 +37,14 @@ enum class BookSort(@StringRes private val labelId: Int) {
     val label: String get() = AppText.get(labelId)
 }
 
-/** Providers for "Explain"; more can follow behind the core's `AiProvider` trait. */
-enum class AiProviderChoice(val label: String) { OpenRouter("OpenRouter") }
+/**
+ * Providers for "Explain"; more can follow behind the core's `AiProvider` trait.
+ * Each has its own key, stored under [storageId].
+ */
+enum class AiProviderChoice(val label: String, val storageId: String, val keyUrl: String) {
+    OpenRouter("OpenRouter", "openrouter", "https://openrouter.ai/keys"),
+    Google("Google Gemini", "google", "https://aistudio.google.com/apikey"),
+}
 
 /** How the Words list is ordered (a setting, so the choice is remembered). */
 enum class WordSort(@StringRes private val labelId: Int) {

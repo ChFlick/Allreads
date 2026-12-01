@@ -181,3 +181,7 @@ Explain starts with OpenRouter only, since its free models make the feature usab
 ## 2026-12-01: settings read on the main thread at start
 
 The rule is that Kotlin calls the core on `Dispatchers.IO`. Reading the settings at start is the one exception: the theme, reader font and page colour are needed before the first frame, or dark-mode readers see a white flash on every start. It is one row of under 1 KB from a database that is already open, well under a millisecond; on the first start after the upgrade it also writes the moved settings once. Changes are written on a single background thread, in order. Holding the splash screen until the settings load on IO was rejected: every screen would have to handle "settings not loaded yet" to save less than a millisecond.
+
+## 2026-12-01: Google Gemini as a second Explain provider
+
+Google's free tier covers its Gemini chat models, so it is a second way to use Explain without paying. It goes through Google's OpenAI-compatible endpoint, so it reuses the same client rather than a new `AiProvider`; only the model list (no prices, many models that do not chat) and the wrong-key answer differ. Each provider keeps its own key, so switching never sends one provider's key to another.

@@ -8,6 +8,8 @@ use super::{http_agent, AiError, AiModel, AiProvider, ChatRequest};
 
 /// OpenRouter's API.
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
+/// Google's Gemini API, through its OpenAI-compatible endpoint.
+pub const GOOGLE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 
 /// A client for an OpenAI-compatible API.
 pub struct OpenAiCompatible {
@@ -15,6 +17,10 @@ pub struct OpenAiCompatible {
     /// The path that only answers for a valid key: OpenRouter's `/key`; other
     /// hosts' `/models`, which OpenAI and most others guard.
     key_path: &'static str,
+    /// Google lists its models without prices; its free tier covers every
+    /// chat model, so they all count as free, and models that do not chat
+    /// (embeddings, speech, images) are left out.
+    google_models: bool,
     key: String,
     base_url: String,
     agent: ureq::Agent,
@@ -30,12 +36,22 @@ impl OpenAiCompatible {
         }
     }
 
+    /// A client for Google's Gemini API with this key.
+    #[must_use]
+    pub fn google(key: &str) -> Self {
+        OpenAiCompatible {
+            google_models: true,
+            ..Self::with_base_url("google", key, GOOGLE_URL)
+        }
+    }
+
     /// A client that talks to `base_url` (for tests, or another host).
     #[must_use]
     pub fn with_base_url(name: &'static str, key: &str, base_url: &str) -> Self {
         OpenAiCompatible {
             name,
             key_path: "/models",
+            google_models: false,
             key: key.trim().to_string(),
             base_url: base_url.trim_end_matches('/').to_string(),
             agent: http_agent(),
@@ -61,22 +77,30 @@ fn check_status(status: u16, body: &str) -> Result<(), AiError> {
     if (200..300).contains(&status) {
         return Ok(());
     }
+    let message = error_message(body);
     Err(match status {
         401 | 403 => AiError::Unauthorized,
+        // Google answers a wrong key with 400 "API key not valid".
+        400 if message.to_lowercase().contains("api key") => AiError::Unauthorized,
         402 => AiError::NoCredits,
         429 => AiError::RateLimited,
-        _ => AiError::Http {
-            status,
-            message: error_message(body),
-        },
+        _ => AiError::Http { status, message },
     })
 }
 
-/// `error.message` from the body, or the start of the body.
+/// `error.message` from the body (Google may wrap it in a list), or the
+/// start of the body.
 fn error_message(body: &str) -> String {
     serde_json::from_str::<Value>(body)
         .ok()
-        .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+        .and_then(|v| {
+            let error = if v.is_array() {
+                &v[0]["error"]
+            } else {
+                &v["error"]
+            };
+            error["message"].as_str().map(str::to_string)
+        })
         .unwrap_or_else(|| body.chars().take(200).collect())
 }
 
@@ -165,16 +189,49 @@ impl AiProvider for OpenAiCompatible {
         let mut models: Vec<AiModel> = data
             .iter()
             .filter_map(|model| {
-                let id = model["id"].as_str()?.to_string();
-                let name = model["name"].as_str().unwrap_or(&id).to_string();
+                let id = model["id"].as_str()?;
+                if self.google_models {
+                    return google_model(id);
+                }
+                let name = model["name"].as_str().unwrap_or(id).to_string();
                 let pricing = &model["pricing"];
                 let free = is_zero(&pricing["prompt"]) && is_zero(&pricing["completion"]);
-                Some(AiModel { id, name, free })
+                Some(AiModel {
+                    id: id.to_string(),
+                    name,
+                    free,
+                })
             })
             .collect();
         models.sort_by(|a, b| b.free.cmp(&a.free).then_with(|| a.name.cmp(&b.name)));
         Ok(models)
     }
+}
+
+/// A Gemini chat model from Google's list (ids like `models/gemini-2.5-flash`),
+/// or `None` for one that does not chat.
+fn google_model(id: &str) -> Option<AiModel> {
+    let id = id.strip_prefix("models/").unwrap_or(id);
+    let skip = ["embedding", "tts", "image", "audio", "live"];
+    if !id.starts_with("gemini") || skip.iter().any(|word| id.contains(word)) {
+        return None;
+    }
+    // "gemini-2.5-flash" → "Gemini 2.5 Flash"
+    let name = id
+        .split('-')
+        .map(|part| {
+            let mut chars = part.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().collect::<String>() + chars.as_str()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(AiModel {
+        id: id.to_string(),
+        name,
+        free: true,
+    })
 }
 
 #[cfg(test)]
@@ -267,6 +324,47 @@ mod tests {
 
         let blank = OpenAiCompatible::with_base_url("test", "  ", "http://127.0.0.1:9");
         assert_eq!(blank.check_key(), Err(AiError::Unauthorized));
+    }
+
+    #[test]
+    fn google_lists_its_chat_models_as_free_and_names_them() {
+        let (url, server) = serve_once(
+            200,
+            r#"{"object":"list","data":[
+                {"id":"models/gemini-2.5-flash","object":"model","owned_by":"google"},
+                {"id":"models/text-embedding-004","object":"model"},
+                {"id":"models/gemini-2.5-flash-preview-tts","object":"model"},
+                {"id":"models/gemini-2.5-pro","object":"model"}
+            ]}"#,
+        );
+        let client = OpenAiCompatible {
+            google_models: true,
+            ..OpenAiCompatible::with_base_url("google", "k", &url)
+        };
+        let models = client.models().unwrap();
+        server.join().unwrap();
+        let listed: Vec<(&str, &str, bool)> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.name.as_str(), m.free))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("gemini-2.5-flash", "Gemini 2.5 Flash", true),
+                ("gemini-2.5-pro", "Gemini 2.5 Pro", true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_google_key_is_rejected() {
+        let (url, server) = serve_once(
+            400,
+            r#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}]"#,
+        );
+        let client = OpenAiCompatible::with_base_url("google", "typo", &url);
+        assert_eq!(client.check_key(), Err(AiError::Unauthorized));
+        server.join().unwrap();
     }
 
     #[test]

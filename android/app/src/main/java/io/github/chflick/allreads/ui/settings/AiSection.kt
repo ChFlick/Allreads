@@ -49,8 +49,9 @@ private sealed interface ModelList {
 @Composable
 internal fun AiSettings(services: Services) {
     val settings by services.settings.settings.collectAsStateWithLifecycle()
-    val hasKey by services.apiKeys.hasAiKey.collectAsStateWithLifecycle()
-    val hint by services.apiKeys.aiKeyHint.collectAsStateWithLifecycle()
+    val hints by services.apiKeys.aiKeyHints.collectAsStateWithLifecycle()
+    val hint = hints[settings.aiProvider]
+    val hasKey = hint != null
     var input by rememberSaveable { mutableStateOf("") }
     var models by remember { mutableStateOf<ModelList?>(null) }
     var showPaid by rememberSaveable { mutableStateOf(false) }
@@ -73,21 +74,23 @@ internal fun AiSettings(services: Services) {
 
     // The saved key's models, when the page opens or the provider changes.
     LaunchedEffect(settings.aiProvider) {
-        if (!services.apiKeys.hasAiKey.value) return@LaunchedEffect
+        models = null
+        if (settings.aiProvider !in services.apiKeys.aiKeyHints.value) return@LaunchedEffect
         models = ModelList.Loading
-        val key = withContext(Dispatchers.IO) { services.apiKeys.aiKey() }
+        val key = withContext(Dispatchers.IO) { services.apiKeys.aiKey(settings.aiProvider) }
         models = key?.let { load(it) }
     }
 
     /** Checks a new key with the provider, then loads the models; saves it only if both work. */
     fun save(newKey: String) {
         models = ModelList.Loading
+        val provider = settings.aiProvider
         scope.launch {
-            val accepted = runCatching { services.repository.checkAiKey(settings.aiProvider.aiProviderKind(), newKey) }
+            val accepted = runCatching { services.repository.checkAiKey(provider.aiProviderKind(), newKey) }
             val checked = accepted.fold({ load(newKey) }, { ModelList.Failed(describe(it)) })
             models = checked
             if (checked is ModelList.Loaded) {
-                withContext(Dispatchers.IO) { services.apiKeys.saveAiKey(newKey) }
+                withContext(Dispatchers.IO) { services.apiKeys.saveAiKey(provider, newKey) }
                 input = ""
             }
         }
@@ -106,7 +109,9 @@ internal fun AiSettings(services: Services) {
         style = MaterialTheme.typography.bodyMedium,
     )
     if (hint == null) {
-        TextButton(onClick = { uri.openUri("https://openrouter.ai/keys") }) { Text(stringResource(R.string.ai_get_a_key)) }
+        TextButton(onClick = { uri.openUri(settings.aiProvider.keyUrl) }) {
+            Text(stringResource(R.string.ai_get_a_key, settings.aiProvider.label))
+        }
     }
     OutlinedTextField(
         value = input,
@@ -130,7 +135,7 @@ internal fun AiSettings(services: Services) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmRemove = false
-                    services.apiKeys.clearAiKey()
+                    services.apiKeys.clearAiKey(settings.aiProvider)
                     models = null
                 }) { Text(stringResource(R.string.remove)) }
             },

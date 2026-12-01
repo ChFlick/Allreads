@@ -30,11 +30,13 @@ class ApiKeyStore(context: Context) {
     private val _deeplKeyHint = MutableStateFlow(prefs.getString(DEEPL_HINT, null))
     val deeplKeyHint: StateFlow<String?> = _deeplKeyHint.asStateFlow()
 
-    /** The OpenRouter key for "Explain", stored the same way. */
-    private val _hasAiKey = MutableStateFlow(prefs.contains(AI))
-    val hasAiKey: StateFlow<Boolean> = _hasAiKey.asStateFlow()
-    private val _aiKeyHint = MutableStateFlow(prefs.getString(AI_HINT, null))
-    val aiKeyHint: StateFlow<String?> = _aiKeyHint.asStateFlow()
+    /** Each AI provider's key for "Explain", stored the same way; here the hints of those saved. */
+    private val _aiKeyHints = MutableStateFlow(
+        AiProviderChoice.entries.mapNotNull { provider ->
+            prefs.getString(aiHint(provider), null)?.takeIf { prefs.contains(ai(provider)) }?.let { provider to it }
+        }.toMap(),
+    )
+    val aiKeyHints: StateFlow<Map<AiProviderChoice, String>> = _aiKeyHints.asStateFlow()
 
     /**
      * The saved key, or null if there is none. A key that can no longer be
@@ -55,19 +57,22 @@ class ApiKeyStore(context: Context) {
         _deeplKeyHint.value = null
     }
 
-    /** The AI key, as [deeplKey]. Call off the main thread. */
-    fun aiKey(): String? = read(AI) ?: null.also { if (prefs.contains(AI)) clearAiKey() }
+    /** [provider]'s AI key, as [deeplKey]. Call off the main thread. */
+    fun aiKey(provider: AiProviderChoice): String? =
+        read(ai(provider)) ?: null.also { if (prefs.contains(ai(provider))) clearAiKey(provider) }
 
-    fun saveAiKey(key: String) {
-        _aiKeyHint.value = write(AI, AI_HINT, key)
-        _hasAiKey.value = true
+    fun saveAiKey(provider: AiProviderChoice, key: String) {
+        val hint = write(ai(provider), aiHint(provider), key)
+        _aiKeyHints.value = _aiKeyHints.value + (provider to hint)
     }
 
-    fun clearAiKey() {
-        prefs.edit().remove(AI).remove(AI_HINT).apply()
-        _hasAiKey.value = false
-        _aiKeyHint.value = null
+    fun clearAiKey(provider: AiProviderChoice) {
+        prefs.edit().remove(ai(provider)).remove(aiHint(provider)).apply()
+        _aiKeyHints.value = _aiKeyHints.value - provider
     }
+
+    private fun ai(provider: AiProviderChoice) = "ai_${provider.storageId}"
+    private fun aiHint(provider: AiProviderChoice) = "ai_${provider.storageId}_hint"
 
     /** The decrypted secret stored under [name], or null. */
     private fun read(name: String): String? {
@@ -113,7 +118,5 @@ class ApiKeyStore(context: Context) {
         const val IV_SIZE = 12
         const val DEEPL = "deepl"
         const val DEEPL_HINT = "deepl_hint"
-        const val AI = "ai_openrouter"
-        const val AI_HINT = "ai_openrouter_hint"
     }
 }
