@@ -350,6 +350,8 @@ pub struct AppPreferences {
     pub ai_provider: String,
     /// The model chosen for each provider, by provider name.
     pub ai_models: std::collections::HashMap<String, String>,
+    /// Models to ask, in order, when a provider's chosen one is busy or down.
+    pub ai_fallbacks: std::collections::HashMap<String, Vec<String>>,
     #[uniffi(default = false)]
     pub explain_in_book_language: bool,
 }
@@ -379,6 +381,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             vocab_checked: p.vocab_checked,
             ai_provider: p.ai_provider,
             ai_models: p.ai_models.into_iter().collect(),
+            ai_fallbacks: p.ai_fallbacks.into_iter().collect(),
             explain_in_book_language: p.explain_in_book_language,
         }
     }
@@ -409,6 +412,7 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             vocab_checked: p.vocab_checked,
             ai_provider: p.ai_provider,
             ai_models: p.ai_models.into_iter().collect(),
+            ai_fallbacks: p.ai_fallbacks.into_iter().collect(),
             ai_model: String::new(),
             explain_in_book_language: p.explain_in_book_language,
         }

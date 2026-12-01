@@ -95,7 +95,8 @@ fn known_name(code: &str) -> Option<&'static str> {
 #[allow(clippy::needless_pass_by_value)]
 impl App {
     /// Explains a word, phrase or sentence, from the cache unless `fresh`.
-    /// The key is used for this call only, never stored.
+    /// `models` holds the chosen model, then its fallbacks: the next is asked
+    /// when one is busy or down. The key is used for this call only, never stored.
     ///
     /// # Errors
     /// Returns `AiKeyRejected`, `AiNoCredits`, `AiRateLimited`,
@@ -104,7 +105,7 @@ impl App {
         &self,
         input: ExplainInput,
         provider: AiProviderKind,
-        model: String,
+        models: Vec<String>,
         key: String,
         fresh: bool,
     ) -> Result<Explanation, AllreadsError> {
@@ -139,16 +140,19 @@ impl App {
             if fresh {
                 None
             } else {
-                core::cached(&db, client.name(), &model, &request)
+                // An answer from any of the models will do.
+                models
+                    .iter()
+                    .find_map(|model| core::cached(&db, client.name(), model, &request))
             }
         };
         let answer = match cached {
             Some(answer) => answer,
             None => {
-                let answer = core::ask(&client, &model, &request)?;
+                let (answer, model) = core::ask_any(&client, &models, &request)?;
                 // The answer is returned even if it cannot be cached.
                 if let Ok(db) = self.db() {
-                    core::remember(&db, client.name(), &model, &request, &answer);
+                    core::remember(&db, client.name(), model, &request, &answer);
                 }
                 answer
             }
@@ -222,7 +226,7 @@ mod tests {
             app.explain(
                 input.clone(),
                 provider.clone(),
-                "m".into(),
+                vec!["m".into()],
                 "k".into(),
                 fresh,
             )

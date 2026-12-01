@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.data.AiProviderChoice
+import io.github.chflick.allreads.data.AppSettings
 import io.github.chflick.allreads.data.Services
 import io.github.chflick.allreads.ui.AppText
 import io.github.chflick.allreads.ui.describe
@@ -156,6 +157,21 @@ internal fun AiSettings(services: Services) {
                 options = shown.map { modelLabel(it) to it.id },
                 onSelect = { id -> services.settings.update { it.withAiModel(id) } },
             )
+            // Asked in order when the chosen model is busy or down.
+            repeat(AppSettings.MAX_FALLBACKS) { index ->
+                // A second fallback only once there is a first.
+                if (index > settings.aiFallbackModels.size) return@repeat
+                val current = settings.aiFallbackModels.getOrNull(index)
+                val others = shown.filter { it.id != settings.aiModel && (it.id == current || it.id !in settings.aiFallbackModels) }
+                SettingsDropdown(
+                    label = stringResource(R.string.ai_fallback, index + 1),
+                    selected = current?.let { id -> list.models.firstOrNull { it.id == id }?.let(::modelLabel) ?: id }
+                        ?: stringResource(R.string.ai_fallback_none),
+                    options = listOf(AppText.get(R.string.ai_fallback_none) to null) + others.map { modelLabel(it) to it.id },
+                    onSelect = { id: String? -> services.settings.update { it.withAiFallback(index, id) } },
+                )
+            }
+            Text(stringResource(R.string.ai_fallback_description), style = MaterialTheme.typography.bodySmall)
             if (list.models.none { it.free }) {
                 Text(stringResource(R.string.ai_no_free_models), style = MaterialTheme.typography.bodySmall)
             }

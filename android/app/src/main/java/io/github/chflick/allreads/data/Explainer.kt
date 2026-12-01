@@ -72,7 +72,7 @@ class Explainer(
         return repository.explain(
             ExplainInput(kind, text, sentence, context, languageCode, answerLanguage),
             current.aiProvider.aiProviderKind(),
-            current.aiModel,
+            current.aiModelsToAsk,
             key,
             fresh,
         )

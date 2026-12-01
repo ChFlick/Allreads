@@ -59,6 +59,8 @@ pub struct Preferences {
     /// The model chosen for each provider (provider → the model's id), so
     /// switching back keeps the earlier choice.
     pub ai_models: BTreeMap<String, String>,
+    /// Models to ask, in order, when a provider's chosen one is busy or down.
+    pub ai_fallbacks: BTreeMap<String, Vec<String>>,
     /// The model chosen before models were kept per provider (always an
     /// OpenRouter one); moved into `ai_models` when read.
     #[serde(skip_serializing)]
@@ -92,6 +94,7 @@ impl Default for Preferences {
             vocab_checked: Vec::new(),
             ai_provider: "OpenRouter".into(),
             ai_models: BTreeMap::new(),
+            ai_fallbacks: BTreeMap::new(),
             ai_model: String::new(),
             explain_in_book_language: false,
         }

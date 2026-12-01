@@ -507,6 +507,9 @@
     <string name="ai_loading_models">Checking the key and loading the models…</string>
     <string name="ai_model">Model</string>
     <string name="ai_model_free">%1$s · free</string>
+    <string name="ai_fallback">Fallback model %1$d</string>
+    <string name="ai_fallback_none">None</string>
+    <string name="ai_fallback_description">Asked in order when the chosen model is busy or down (overloaded, rate-limited, unreachable).</string>
     <string name="ai_no_free_models">No free models are offered right now; turn on paid models to pick one.</string>
     <string name="ai_show_paid">Show paid models</string>
     <string name="ai_show_paid_description">They need credits on your account.</string>

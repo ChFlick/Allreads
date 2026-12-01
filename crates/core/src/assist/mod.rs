@@ -13,11 +13,13 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-pub use explain::{ask, cached, explain, remember, ExplainKind, ExplainRequest, Explanation};
+pub use explain::{
+    ask, ask_any, cached, explain, remember, ExplainKind, ExplainRequest, Explanation,
+};
 pub use openai::OpenAiCompatible;
 
 /// Errors from a model provider. None of them contain the API key.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum AiError {
     #[error("could not reach the AI service: {0}")]
     Network(String),
@@ -33,6 +35,21 @@ pub enum AiError {
     Http { status: u16, message: String },
     #[error("unexpected answer from the AI service: {0}")]
     BadResponse(String),
+}
+
+impl AiError {
+    /// A failure another model may not have: the service is overloaded or
+    /// down, rate-limits this model, cannot be reached, or no longer offers
+    /// it. A rejected key or missing credits are not: another model of the
+    /// same provider would fail the same way.
+    #[must_use]
+    pub fn worth_another_model(&self) -> bool {
+        match self {
+            AiError::Network(_) | AiError::RateLimited => true,
+            AiError::Http { status, .. } => *status == 404 || *status == 408 || *status >= 500,
+            AiError::Unauthorized | AiError::NoCredits | AiError::BadResponse(_) => false,
+        }
+    }
 }
 
 /// One question for a model: instructions and the question itself.

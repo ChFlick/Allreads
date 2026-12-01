@@ -242,6 +242,29 @@ pub fn ask(
     parse(&reply)
 }
 
+/// Asks the first of `models`, and the next one whenever a model fails in a
+/// way another may not (see [`AiError::worth_another_model`]). Returns the
+/// answer with the model that gave it, or the last model's error.
+///
+/// # Errors
+/// Returns an `AiError` if every model fails, or the first that fails for
+/// good (a rejected key, no credits). No models is a `BadResponse`.
+pub fn ask_any<'m>(
+    provider: &dyn AiProvider,
+    models: &'m [String],
+    request: &ExplainRequest,
+) -> Result<(Explanation, &'m str), AiError> {
+    let mut last = AiError::BadResponse("no model is chosen".into());
+    for model in models {
+        match ask(provider, model, request) {
+            Ok(answer) => return Ok((answer, model)),
+            Err(error) if error.worth_another_model() => last = error,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last)
+}
+
 /// Caches an answer; a cache that cannot be written only costs a new request later.
 pub fn remember(
     db: &Database,
@@ -384,6 +407,39 @@ mod tests {
         );
         assert!(parse(r#"{"literal":"","natural":""}"#).is_err());
         assert!(parse("   ").is_err());
+    }
+
+    #[test]
+    fn a_busy_model_falls_back_to_the_next_but_a_rejected_key_does_not() {
+        let request = request(ExplainKind::Phrase);
+        let models = ["a".to_string(), "b".to_string(), "c".to_string()];
+        let fake = Fake::new(vec![
+            Err(AiError::Http {
+                status: 503,
+                message: "overloaded".into(),
+            }),
+            Err(AiError::RateLimited),
+            Ok(r#"{"natural":"while you're at it"}"#.into()),
+        ]);
+        let (answer, model) = ask_any(&fake, &models, &request).unwrap();
+        assert_eq!(
+            (answer.natural.as_str(), model),
+            ("while you're at it", "c")
+        );
+        assert!(fake.asked.borrow()[2].contains("tant que"));
+
+        let fake = Fake::new(vec![Err(AiError::Unauthorized), Ok("never".into())]);
+        assert_eq!(
+            ask_any(&fake, &models, &request).unwrap_err(),
+            AiError::Unauthorized
+        );
+        assert_eq!(fake.asked.borrow().len(), 1);
+
+        let fake = Fake::new(vec![Err(AiError::RateLimited); 3]);
+        assert_eq!(
+            ask_any(&fake, &models, &request).unwrap_err(),
+            AiError::RateLimited
+        );
     }
 
     #[test]

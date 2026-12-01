@@ -67,9 +67,9 @@ class ExplainTest {
                 "fr",
                 "en",
             )
-            val first = repository.explain(input, provider, "some/model:free", "key", fresh = false)
+            val first = repository.explain(input, provider, listOf("some/model:free"), "key", fresh = false)
             assertEquals("while you're at it", first.natural)
-            assertEquals(first, repository.explain(input, provider, "some/model:free", "key", fresh = false))
+            assertEquals(first, repository.explain(input, provider, listOf("some/model:free"), "key", fresh = false))
             assertEquals(1, requests)
             val notes = first.asNotes()
             assertTrue(notes, notes.contains("while you're at it") && notes.contains("A casual idiom."))

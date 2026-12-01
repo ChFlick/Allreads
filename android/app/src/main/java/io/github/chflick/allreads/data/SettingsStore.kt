@@ -104,16 +104,34 @@ data class AppSettings(
     val aiProvider: AiProviderChoice = AiProviderChoice.OpenRouter,
     /** The model chosen for each provider; a provider without one has none picked yet. */
     val aiModels: Map<AiProviderChoice, String> = emptyMap(),
+    /** Models to ask, in order, when a provider's chosen one is busy or down. */
+    val aiFallbacks: Map<AiProviderChoice, List<String>> = emptyMap(),
     /** "Explain" answers in the book's language instead of [nativeLanguage]. */
     val explainInBookLanguage: Boolean = false,
 ) {
     /** The model "Explain" uses with the chosen provider; empty until one is picked. */
     val aiModel: String get() = aiModels[aiProvider].orEmpty()
 
+    /** The chosen provider's fallback models, in order. */
+    val aiFallbackModels: List<String> get() = aiFallbacks[aiProvider].orEmpty()
+
+    /** The models Explain asks, in order: the chosen one, then its fallbacks. */
+    val aiModelsToAsk: List<String> get() = (listOf(aiModel) + aiFallbackModels).filter { it.isNotBlank() }.distinct()
+
     /** These settings with [id] as the chosen provider's model. */
     fun withAiModel(id: String) = copy(aiModels = aiModels + (aiProvider to id))
 
+    /** These settings with fallback number [index] (0 or 1) set to [id], or removed when null. */
+    fun withAiFallback(index: Int, id: String?): AppSettings {
+        val slots = MutableList<String?>(MAX_FALLBACKS) { aiFallbackModels.getOrNull(it) }
+        slots[index] = id
+        return copy(aiFallbacks = aiFallbacks + (aiProvider to slots.filterNotNull().distinct()))
+    }
+
     companion object {
+        /** How many fallback models can be chosen per provider. */
+        const val MAX_FALLBACKS = 2
+
         /** DeepL target languages offered in Settings. */
         val nativeLanguages = listOf("en", "de", "fr", "es", "it", "nl", "pl", "pt", "ru", "ja", "zh")
         val fontScales = 0.8f..1.6f
@@ -217,6 +235,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     vocabChecked = vocabChecked.sorted(),
     aiProvider = aiProvider.name,
     aiModels = aiModels.mapKeys { it.key.name },
+    aiFallbacks = aiFallbacks.mapKeys { it.key.name },
     explainInBookLanguage = explainInBookLanguage,
 )
 
@@ -247,6 +266,9 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         aiProvider = enumByName(aiProvider, defaults.aiProvider),
         aiModels = aiModels.mapNotNull { (name, id) ->
             AiProviderChoice.entries.firstOrNull { it.name == name }?.let { it to id }
+        }.toMap(),
+        aiFallbacks = aiFallbacks.mapNotNull { (name, ids) ->
+            AiProviderChoice.entries.firstOrNull { it.name == name }?.let { it to ids }
         }.toMap(),
         explainInBookLanguage = explainInBookLanguage,
     )
