@@ -10,7 +10,7 @@ use crate::reader::{parse_blocks, ParsedChapter};
 use crate::text::{capitalises_nouns, LanguageRules, PARSER_VERSION};
 
 /// Bumped when the counting rules change, so books are counted again.
-pub const TALLY_VERSION: i64 = 4;
+pub const TALLY_VERSION: i64 = 5;
 
 /// What a count depends on: the parser, the counting rules, and the offline
 /// dictionary (its pair and build date, or `None`). A book whose stored
@@ -212,6 +212,7 @@ mod tests {
                 "",
                 !parts.is_empty(),
                 &lemmas,
+                &[],
                 &|_| None,
             ),
             lemmas,

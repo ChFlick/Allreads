@@ -146,12 +146,15 @@ const OWN_WORD_MARGIN: usize = 10;
 /// unless the word itself is more common ("il" is no form of "ils"), or it
 /// has meanings of its own and the dictionary form is not far more common.
 /// Without frequencies, only a word without meanings of its own that is a
-/// form of exactly one word gets one.
+/// form of exactly one word gets one. A past participle used as an
+/// adjective ("perdu", lost) is still its verb's form: for a dictionary form
+/// in `participle_of` the verb only has to be more common than the word.
 #[must_use]
 pub fn pick_dictionary_form(
     key: &str,
     has_own_entries: bool,
     lemmas: &[String],
+    participle_of: &[String],
     rank: &dyn Fn(&str) -> Option<usize>,
 ) -> Option<String> {
     let candidates: Vec<&String> = lemmas
@@ -171,8 +174,11 @@ pub fn pick_dictionary_form(
     match ranked {
         Some((best, lemma)) => {
             let own = rank(key);
+            let participle = participle_of.contains(lemma);
             let beats_own = match own {
-                Some(own) if has_own_entries => best.saturating_mul(OWN_WORD_MARGIN) < own,
+                Some(own) if has_own_entries && !participle => {
+                    best.saturating_mul(OWN_WORD_MARGIN) < own
+                }
                 Some(own) => best < own,
                 None => true,
             };
@@ -180,7 +186,7 @@ pub fn pick_dictionary_form(
         }
         // No frequencies for any candidate: only the unambiguous case.
         None => match candidates.as_slice() {
-            [lemma] if !has_own_entries => Some((*lemma).clone()),
+            [lemma] if !has_own_entries || participle_of.contains(lemma) => Some((*lemma).clone()),
             _ => None,
         },
     }
@@ -319,11 +325,37 @@ impl Dictionary {
     }
 
     /// The dictionary form `key` most likely belongs to, by
-    /// [`pick_dictionary_form`] with this file's word frequencies.
+    /// [`pick_dictionary_form`] with this file's word frequencies. A chain
+    /// is followed to its end, up to three steps: "faite" is a form of
+    /// "fait", itself a form of "faire", so "faite" belongs to "faire".
     ///
     /// # Errors
     /// Returns `Sqlite` if a query fails.
     pub fn dictionary_form(
+        &self,
+        key: &str,
+        has_own_entries: bool,
+        lemmas: &[String],
+    ) -> Result<Option<String>, DictionaryError> {
+        let Some(mut form) = self.pick_once(key, has_own_entries, lemmas)? else {
+            return Ok(None);
+        };
+        let mut seen = vec![key.to_string(), form.clone()];
+        for _ in 0..3 {
+            let (has_entries, next_lemmas) = self.entries_and_lemmas(&form)?;
+            match self.pick_once(&form, has_entries, &next_lemmas)? {
+                Some(next) if !seen.contains(&next) => {
+                    seen.push(next.clone());
+                    form = next;
+                }
+                _ => break,
+            }
+        }
+        Ok(Some(form))
+    }
+
+    /// One step of [`Dictionary::dictionary_form`].
+    fn pick_once(
         &self,
         key: &str,
         has_own_entries: bool,
@@ -338,12 +370,34 @@ impl Dictionary {
                 ranks.insert(word.to_string(), rank);
             }
         }
+        let participle_of: Vec<String> = self
+            .conn
+            .prepare_cached(
+                "SELECT DISTINCT lemma FROM form WHERE key = ?1 AND tags LIKE '%participle%'",
+            )?
+            .query_map([key], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
         Ok(pick_dictionary_form(
             key,
             has_own_entries,
             lemmas,
+            &participle_of,
             &|word| ranks.get(word).copied(),
         ))
+    }
+
+    /// Whether `key` has entries of its own, and the dictionary forms it is a form of.
+    fn entries_and_lemmas(&self, key: &str) -> Result<(bool, Vec<String>), DictionaryError> {
+        let entries: i64 = self
+            .conn
+            .prepare_cached("SELECT COUNT(*) FROM entry WHERE key = ?1")?
+            .query_row([key], |row| row.get(0))?;
+        let lemmas = self
+            .conn
+            .prepare_cached("SELECT DISTINCT lemma FROM form WHERE key = ?1 ORDER BY lemma")?
+            .query_map([key], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        Ok((entries > 0, lemmas))
     }
 
     /// What the dictionary says about `key`'s dictionary form, or `None` when
@@ -574,6 +628,35 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_of_forms_ends_at_the_verb() {
+        let (dir, _) = tiny();
+        let path = dir.path().join("fr-en.sqlite");
+        // "perdue" is a form of "perdu", the past participle of "perdre".
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO entry (id, key, word, pos, ipa) VALUES (90, 'perdu', 'perdu', 'adj', '');
+             INSERT INTO form (key, lemma, pos, tags) VALUES
+                 ('perdue', 'perdu', 'adj', 'feminine singular'),
+                 ('perdu', 'perdre', 'verb', 'participle past');",
+        )
+        .unwrap();
+        drop(conn);
+        let dictionary = Dictionary::open(&path).unwrap();
+        assert_eq!(
+            dictionary
+                .word_kinds("perdue")
+                .unwrap()
+                .dictionary_form
+                .as_deref(),
+            Some("perdre")
+        );
+        assert_eq!(
+            dictionary.lookup("perdue").unwrap().suggested_lemma(),
+            Some("perdre")
+        );
+    }
+
+    #[test]
     fn the_likeliest_dictionary_form_is_picked() {
         let lemmas =
             |words: &[&str]| -> Vec<String> { words.iter().map(|w| (*w).to_string()).collect() };
@@ -597,7 +680,7 @@ mod tests {
             _ => None,
         };
         let pick = |key: &str, own: bool, words: &[&str]| {
-            pick_dictionary_form(key, own, &lemmas(words), &rank)
+            pick_dictionary_form(key, own, &lemmas(words), &[], &rank)
         };
         assert_eq!(
             pick("est", true, &["estre", "être"]).as_deref(),
@@ -614,6 +697,23 @@ mod tests {
         assert_eq!(pick("elles", false, &["-eau", "-el", "elle"]), None);
         assert_eq!(pick("il", false, &["ils"]), None);
         assert_eq!(pick("lit", true, &["lire"]), None);
+        // A participle used as an adjective is still the verb's: "perdu" (lost,
+        // rank 1,465) goes to "perdre" (205), though not 10 times more common.
+        let ranks = |word: &str| match word {
+            "perdre" => Some(205),
+            "perdu" => Some(1465),
+            _ => None,
+        };
+        let participle = vec!["perdre".to_string()];
+        assert_eq!(
+            pick_dictionary_form("perdu", true, &lemmas(&["perdre"]), &participle, &ranks)
+                .as_deref(),
+            Some("perdre")
+        );
+        assert_eq!(
+            pick_dictionary_form("perdu", true, &lemmas(&["perdre"]), &[], &ranks),
+            None
+        );
         assert_eq!(pick("nous", true, &["je"]), None);
         assert_eq!(
             pick("fait", true, &["faire", "s'en faire"]).as_deref(),
