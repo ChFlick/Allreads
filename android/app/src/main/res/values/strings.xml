@@ -475,4 +475,19 @@
         <item quantity="one">While reading, you set back %1$s of the %2$s word form it marked.</item>
         <item quantity="other">While reading, you set back %1$s of the %2$s word forms it marked.</item>
     </plurals>
+    <string name="backup">Backup</string>
+    <string name="backup_summary">Save or restore your words, books and settings</string>
+    <string name="backup_description">A backup is one file with your saved words, books, reading positions and settings. Keep it in your files or cloud storage, and restore it on a new phone or after reinstalling. Offline dictionaries and book lists are not included (download them again), nor is your DeepL key.</string>
+    <string name="backup_include_books">Include books</string>
+    <string name="backup_include_books_description">Leave them out for a small file with only your words and settings.</string>
+    <string name="backup_save">Save a backup…</string>
+    <string name="backup_restore">Restore a backup…</string>
+    <string name="backup_working">Working…</string>
+    <string name="backup_saved">Backup saved. Words: %1$d · Books: %2$d</string>
+    <string name="backup_restore_title">Restore this backup?</string>
+    <string name="backup_restore_message">Made %1$s with Allreads %2$s. Words: %3$d · Books: %4$d\n\nIt replaces everything in the app now: words, books, reading positions and settings. The app restarts afterwards.</string>
+    <string name="backup_restore_no_books">Made %1$s with Allreads %2$s. Words: %3$d · Books not included\n\nIt replaces everything in the app now: words, books, reading positions and settings. The app restarts afterwards.</string>
+    <string name="restore">Restore</string>
+    <string name="backup_invalid">This file is not an Allreads backup, or it is damaged.</string>
+    <string name="backup_too_new">This backup was made by a newer version of Allreads. Update the app first.</string>
 </resources>

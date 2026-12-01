@@ -1,0 +1,130 @@
+use std::fs;
+
+use super::*;
+use crate::db::book::NewBook;
+use crate::db::term::{NewTerm, Status};
+use crate::db::tests_support::french_db;
+
+/// A library in `dir`: one book with a cover, and one saved word.
+fn library(dir: &Path) -> Database {
+    let db = french_db();
+    fs::create_dir_all(dir.join("books")).unwrap();
+    fs::create_dir_all(dir.join("covers")).unwrap();
+    fs::write(dir.join("books/conte.epub"), b"book bytes").unwrap();
+    fs::write(dir.join("covers/1.jpg"), b"cover bytes").unwrap();
+    db.insert_book(&NewBook {
+        title: "Conte".into(),
+        author: None,
+        language_code: "fr".into(),
+        file_path: dir.join("books/conte.epub").display().to_string(),
+        cover_path: Some(dir.join("covers/1.jpg").display().to_string()),
+    })
+    .unwrap();
+    db.save_term(&NewTerm {
+        language_code: "fr".into(),
+        text: "chat".into(),
+        lemma: None,
+        status: Status::Learning(2),
+        translation: "cat".into(),
+        notes: String::new(),
+        parent_id: None,
+        context: None,
+    })
+    .unwrap();
+    db
+}
+
+fn restore(backup: &Path, dir: &Path) -> Database {
+    let prepared = prepare_restore(backup, dir).unwrap();
+    finish_restore(prepared, dir).unwrap();
+    Database::open(&dir.join(DATABASE)).unwrap()
+}
+
+#[test]
+fn a_backup_moves_words_and_books_to_another_data_folder() {
+    let (old, new, out) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let db = library(old.path());
+    let zip = out.path().join("allreads.zip");
+    let info = create_backup(&db, old.path(), &zip, true, "1.0.0", 42).unwrap();
+    assert_eq!((info.books, info.words, info.includes_books), (1, 1, true));
+    assert_eq!(inspect_backup(&zip).unwrap(), info);
+    // Nothing is left behind in the data folder.
+    assert!(!old.path().join(WORK_DIR).exists());
+
+    // The new folder already has data, which the restore replaces.
+    fs::create_dir_all(new.path().join("books")).unwrap();
+    fs::write(new.path().join("books/other.epub"), b"x").unwrap();
+    fs::write(new.path().join("dictionary.sqlite"), b"kept").unwrap();
+    let restored = restore(&zip, new.path());
+
+    let book = &restored.books().unwrap()[0];
+    let file = PathBuf::from(&book.file_path);
+    assert!(file.starts_with(new.path()), "{}", book.file_path);
+    assert_eq!(fs::read(file).unwrap(), b"book bytes");
+    let cover = PathBuf::from(book.cover_path.as_ref().unwrap());
+    assert_eq!(fs::read(cover).unwrap(), b"cover bytes");
+    assert!(!new.path().join("books/other.epub").exists());
+    assert!(new.path().join("dictionary.sqlite").exists());
+    assert_eq!(restored.terms("fr").unwrap()[0].translation, "cat");
+    assert!(!new.path().join(OLD_DIR).exists());
+}
+
+#[test]
+fn without_books_a_backup_keeps_only_the_words() {
+    let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = library(dir.path());
+    let zip = out.path().join("words.zip");
+    let info = create_backup(&db, dir.path(), &zip, false, "1.0.0", 42).unwrap();
+    assert_eq!((info.books, info.words, info.includes_books), (0, 1, false));
+
+    let restored = restore(&zip, dir.path());
+    assert!(restored.books().unwrap().is_empty());
+    assert_eq!(restored.terms("fr").unwrap().len(), 1);
+    assert!(!dir.path().join("books/conte.epub").exists());
+}
+
+#[test]
+fn other_files_and_newer_backups_are_refused_and_change_nothing() {
+    let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = library(dir.path());
+    let text = out.path().join("notes.zip");
+    fs::write(&text, b"not a zip").unwrap();
+    assert!(matches!(
+        inspect_backup(&text),
+        Err(BackupError::NotABackup(_))
+    ));
+    assert!(prepare_restore(&text, dir.path()).is_err());
+    assert!(!dir.path().join(WORK_DIR).exists());
+
+    // A backup from a later version.
+    let zip = out.path().join("newer.zip");
+    create_backup(&db, dir.path(), &zip, true, "1.0.0", 42).unwrap();
+    let newer = out.path().join("newer2.zip");
+    {
+        let mut source = ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        let mut writer = ZipWriter::new(File::create(&newer).unwrap());
+        for index in 0..source.len() {
+            let mut entry = source.by_index(index).unwrap();
+            let name = entry.name().unwrap().to_string();
+            writer
+                .start_file(name.as_str(), SimpleFileOptions::default())
+                .unwrap();
+            if name == MANIFEST {
+                let mut json = String::new();
+                entry.read_to_string(&mut json).unwrap();
+                writer
+                    .write_all(json.replace("\"format\": 1", "\"format\": 99").as_bytes())
+                    .unwrap();
+            } else {
+                io::copy(&mut entry, &mut writer).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+    assert!(matches!(inspect_backup(&newer), Err(BackupError::TooNew)));
+    assert!(dir.path().join("books/conte.epub").exists());
+}

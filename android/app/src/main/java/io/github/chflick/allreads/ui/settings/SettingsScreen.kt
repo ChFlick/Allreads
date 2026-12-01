@@ -94,6 +94,7 @@ enum class SettingsPage(@StringRes val title: Int) {
     Text(R.string.text_and_page),
     ReadAloud(R.string.read_aloud),
     Appearance(R.string.appearance),
+    Backup(R.string.backup),
     About(R.string.about_allreads),
 }
 
@@ -164,6 +165,7 @@ private fun SettingsPageScreen(
                 SettingsPage.Text -> ReadingSettings(services)
                 SettingsPage.ReadAloud -> SpeechSection(services)
                 SettingsPage.Appearance -> AppearanceSettings(services)
+                SettingsPage.Backup -> BackupSettings(services)
                 SettingsPage.About -> AboutSettings()
             }
         }
@@ -218,6 +220,8 @@ private fun SettingsOverview(services: Services, onOpen: (SettingsPage) -> Unit)
                 summary = AppText.get(if (settings.speakOnTap) R.string.speech_summary_on else R.string.speech_summary_off, settings.speechRate))
             OverviewRow("◐", AppText.get(R.string.appearance), onClick = { onOpen(SettingsPage.Appearance) },
                 summary = AppText.get(R.string.theme, settings.theme.label, AppText.get(if (settings.wallpaperColors) R.string.wallpaper_colours else R.string.app_colours)))
+            OverviewRow("⇅", AppText.get(R.string.backup), onClick = { onOpen(SettingsPage.Backup) },
+                summary = AppText.get(R.string.backup_summary))
             GroupLabel(AppText.get(R.string.about))
             OverviewRow("i", AppText.get(R.string.about_allreads), onClick = { onOpen(SettingsPage.About) },
                 summary = AppText.get(R.string.licences_source_code, BuildConfig.VERSION_NAME))

@@ -39,13 +39,13 @@ const OPEN_BOOKS: usize = 3;
 /// `Dispatchers.IO`, so shared state sits behind a `Mutex`.
 #[derive(uniffi::Object)]
 pub struct App {
-    db: Mutex<Database>,
-    data_dir: PathBuf,
+    pub(crate) db: Mutex<Database>,
+    pub(crate) data_dir: PathBuf,
     /// Recently opened books, most recent last, so reading a chapter does not
     /// re-parse the file. Capped at [`OPEN_BOOKS`] to bound memory and file handles.
-    open_books: Mutex<Vec<(i64, Arc<OpenedBook>)>>,
+    pub(crate) open_books: Mutex<Vec<(i64, Arc<OpenedBook>)>>,
     /// Installed dictionaries opened so far, by pair (e.g. `fr-en`).
-    dictionaries: Mutex<HashMap<String, Dictionary>>,
+    pub(crate) dictionaries: Mutex<HashMap<String, Dictionary>>,
     /// Installed book catalogs opened so far, by language (see `catalog.rs`).
     pub(crate) catalogs: Mutex<HashMap<String, Catalog>>,
     /// Each book list's books with their fit, as `catalog_books` worked them
@@ -56,7 +56,25 @@ pub struct App {
     pub(crate) listed_words: Mutex<HashMap<String, Vec<allreads_core::arrange::ListedWord>>>,
 }
 
+/// Opens (or creates) the database in `folder`, adding any built-in
+/// language that is missing.
+fn open_database(folder: &Path) -> Result<Database, AllreadsError> {
+    let db = Database::open(&folder.join("allreads.db"))?;
+    let presets = builtin_presets().map_err(|e| AllreadsError::Database {
+        reason: e.to_string(),
+    })?;
+    for preset in &presets {
+        db.sync_builtin_language(preset)?;
+    }
+    Ok(db)
+}
+
 impl App {
+    /// Opens the database in the data folder again, after a restore.
+    pub(crate) fn open_database(&self) -> Result<Database, AllreadsError> {
+        open_database(&self.data_dir)
+    }
+
     /// A stored id setting; an unreadable value counts as unset.
     fn setting_id(&self, key: &str) -> Result<Option<i64>, AllreadsError> {
         Ok(self
@@ -313,13 +331,7 @@ impl App {
         if !folder.is_dir() {
             return Err(AllreadsError::DataFolderMissing { path: data_dir });
         }
-        let db = Database::open(&folder.join("allreads.db"))?;
-        let presets = builtin_presets().map_err(|e| AllreadsError::Database {
-            reason: e.to_string(),
-        })?;
-        for preset in &presets {
-            db.sync_builtin_language(preset)?;
-        }
+        let db = open_database(&folder)?;
         Ok(Arc::new(Self {
             db: Mutex::new(db),
             data_dir: folder,

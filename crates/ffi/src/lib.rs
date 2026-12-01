@@ -10,6 +10,7 @@
 
 mod app;
 mod arrange;
+mod backup;
 mod catalog;
 mod error;
 mod records;

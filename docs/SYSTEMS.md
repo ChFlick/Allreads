@@ -37,6 +37,16 @@ In the app's private data folder:
 
 API keys are not in there: they live in the Android Keystore and are passed into Rust per call.
 
+### Backup and restore
+
+Settings → Backup saves one zip (core `backup`) wherever the reader picks (the Storage Access Framework):
+
+- `backup.json`: format, app version, date, schema version, numbers of books and words, whether books are in it.
+- `allreads.db`: a `VACUUM INTO` snapshot without the parsed-chapter cache. Book and cover paths are stored as `@data/books/…`, since the data folder differs between phones and builds (the preview build has its own).
+- `books/` and `covers/`: the files the books use. With "Include books" off the snapshot drops the books entirely, keeping words, settings and the rest.
+
+Not included: offline dictionaries and book lists (downloaded again), and the DeepL key (never in the database). Restore copies the file to the cache, reads `backup.json` and asks to confirm; then the core unpacks it into `backup-work/`, checks the database (integrity check, migration to the current schema), makes the paths absolute for this folder, closes the open database, swaps `allreads.db`, `books/` and `covers/` (putting the old ones back if a move fails), and opens it again. The app then restarts so every screen loads the restored data. A backup from a newer format or schema is refused.
+
 ## Builds and releases
 
 | Trigger | Workflow | What it publishes |

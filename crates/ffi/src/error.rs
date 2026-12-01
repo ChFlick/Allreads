@@ -55,6 +55,26 @@ pub enum AllreadsError {
     /// A book catalog that cannot be used (wrong format or language, or broken).
     #[error("the book catalog cannot be used: {reason}")]
     CatalogInvalid { reason: String },
+    /// A file that is not an Allreads backup, or a damaged one.
+    #[error("not an Allreads backup: {reason}")]
+    BackupInvalid { reason: String },
+    /// A backup from a newer version of the app.
+    #[error("this backup was made by a newer version of Allreads")]
+    BackupTooNew,
+}
+
+impl From<allreads_core::backup::BackupError> for AllreadsError {
+    fn from(error: allreads_core::backup::BackupError) -> Self {
+        use allreads_core::backup::BackupError;
+        match error {
+            BackupError::TooNew => AllreadsError::BackupTooNew,
+            BackupError::NotABackup(reason) => AllreadsError::BackupInvalid { reason },
+            BackupError::Db(error) => error.into(),
+            other => AllreadsError::Storage {
+                reason: other.to_string(),
+            },
+        }
+    }
 }
 
 impl From<allreads_core::catalog::CatalogError> for AllreadsError {

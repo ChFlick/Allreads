@@ -270,6 +270,17 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     /** Words a check marked that are still as it left them. */
     suspend fun vocabularyCheckCount(languageCode: String): Int = io { app.vocabularyCheckCount(languageCode).toInt() }
 
+    /** Writes a backup to [out]; without books it holds only words, settings and the like. */
+    suspend fun createBackup(out: File, includeBooks: Boolean, appVersion: String): uniffi.allreads_ffi.BackupInfo =
+        io { app.createBackup(out.absolutePath, includeBooks, appVersion, System.currentTimeMillis()) }
+
+    /** What the backup at [file] holds; throws for a file that is not one. */
+    suspend fun inspectBackup(file: File): uniffi.allreads_ffi.BackupInfo =
+        io { uniffi.allreads_ffi.inspectBackup(file.absolutePath) }
+
+    /** Replaces the words, books and settings with the backup at [file]. Restart the app after. */
+    suspend fun restoreBackup(file: File): uniffi.allreads_ffi.BackupInfo = io { app.restoreBackup(file.absolutePath) }
+
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
 }
