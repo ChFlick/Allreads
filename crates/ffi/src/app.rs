@@ -48,6 +48,9 @@ pub struct App {
     dictionaries: Mutex<HashMap<String, Dictionary>>,
     /// Installed book catalogs opened so far, by language (see `catalog.rs`).
     pub(crate) catalogs: Mutex<HashMap<String, Catalog>>,
+    /// Each book list's books with their fit, as `catalog_books` worked them
+    /// out last, for arranging without sending the books back (`arrange.rs`).
+    pub(crate) catalog_fits: Mutex<HashMap<String, Vec<allreads_core::arrange::ListedBook>>>,
 }
 
 impl App {
@@ -320,6 +323,7 @@ impl App {
             open_books: Mutex::new(Vec::new()),
             dictionaries: Mutex::new(HashMap::new()),
             catalogs: Mutex::new(HashMap::new()),
+            catalog_fits: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -858,7 +862,7 @@ impl App {
             Some((lemma.clone(), (*status).into()))
         };
         let mut next_phrase_id = 0;
-        let blocks = parsed
+        let blocks: Vec<ChapterBlock> = parsed
             .blocks
             .into_iter()
             .map(|block| {
@@ -917,10 +921,37 @@ impl App {
                 }
             })
             .collect();
+        // The chapter's numbers, as the reader shows them.
+        let mut words = 0_u64;
+        let mut new_words = 0_u64;
+        let mut word_statuses = HashMap::new();
+        for token in blocks.iter().flat_map(|b| &b.tokens) {
+            let (Some(key), Some(status)) = (&token.term_key, token.status) else {
+                continue;
+            };
+            // A name counts only once saved on purpose.
+            if token.name && status == WordStatus::New {
+                continue;
+            }
+            words += 1;
+            if status == WordStatus::New && token.phrase.is_none() && !token.form_of_saved {
+                new_words += 1;
+            }
+            if !token.name && token.follows.is_none() {
+                word_statuses.insert(key.clone(), status);
+            }
+        }
+        let difficulty = allreads_core::db::progress::Difficulty {
+            words,
+            new_words,
+            ..Default::default()
+        };
         Ok(Chapter {
             book_id,
             index,
             blocks,
+            difficulty: difficulty.into(),
+            word_statuses,
         })
     }
 

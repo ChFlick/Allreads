@@ -96,6 +96,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uniffi.allreads_ffi.BookSummary
 import uniffi.allreads_ffi.BookDifficulty
+import uniffi.allreads_ffi.DifficultyBand
+import uniffi.allreads_ffi.difficultyBand
 import kotlin.math.roundToInt
 
 /** Step 9: the list of books, with import and delete. */
@@ -186,14 +188,14 @@ private fun BookSummary.chapterLine(): String =
 fun DifficultyLine(difficulty: BookDifficulty) {
     if (difficulty.words == 0uL) return
     val percent = difficulty.newPercent
-    DotLabel(difficultyColour(percent), AppText.get(R.string.new_words, newPercentText(percent)))
+    DotLabel(difficultyColour(difficultyBand(difficulty)), AppText.get(R.string.new_words, newPercentText(percent)))
 }
 
-/** Green up to 5 % new words (a good level to learn from), amber up to 12 %, red beyond. */
-fun difficultyColour(percent: Double): Color = when {
-    percent <= 5.0 -> Color(0xFF4F8A3B)
-    percent <= 12.0 -> Color(0xFFD39A2C)
-    else -> Color(0xFFC0533F)
+/** The band's colour: green (a good level to learn from), amber (a stretch), red (hard going). */
+fun difficultyColour(band: DifficultyBand): Color = when (band) {
+    DifficultyBand.FITS -> Color(0xFF4F8A3B)
+    DifficultyBand.STRETCH -> Color(0xFFD39A2C)
+    DifficultyBand.HARD, DifficultyBand.UNKNOWN -> Color(0xFFC0533F)
 }
 
 /** "4 %", or "<1 %" for a few new words in a long book. */
@@ -380,9 +382,9 @@ private fun MetaLine(book: BookSummary, difficulty: BookDifficulty?, short: Bool
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(where, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val percent = difficulty?.takeIf { it.words > 0uL }?.newPercent ?: return@Row
+        val counted = difficulty?.takeIf { difficultyBand(it) != DifficultyBand.UNKNOWN } ?: return@Row
         Text(" · ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DotLabel(difficultyColour(percent), AppText.get(R.string.new_label, newPercentText(percent)))
+        DotLabel(difficultyColour(difficultyBand(counted)), AppText.get(R.string.new_label, newPercentText(counted.newPercent)))
     }
 }
 

@@ -16,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use unicode_normalization::UnicodeNormalization;
 
 use crate::db::progress::Difficulty;
 use crate::db::term::Status;
@@ -428,10 +427,7 @@ fn read_words(conn: &Connection) -> Result<Vec<CatalogWord>, CatalogError> {
 
 /// Text for searching: lower case, without accents ("Misérables" → "miserables").
 fn search_form(text: &str) -> String {
-    text.nfd()
-        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
-        .collect::<String>()
-        .to_lowercase()
+    crate::arrange::fold(text)
 }
 
 #[cfg(test)]

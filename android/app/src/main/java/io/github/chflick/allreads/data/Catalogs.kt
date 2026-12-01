@@ -30,7 +30,8 @@ interface CatalogFiles {
 interface BookCatalog {
     /** Every book with its fit to the saved words, most popular first. */
     suspend fun catalogBooks(languageCode: String): List<CatalogBook>
-    suspend fun searchCatalog(languageCode: String, query: String): List<Long>
+    /** The ids of the books to show for `view` (search, filters, order), from the fit [catalogBooks] worked out last. */
+    suspend fun arrangeCatalog(languageCode: String, view: uniffi.allreads_ffi.CatalogView): List<Long>
     suspend fun catalogNewWords(languageCode: String, bookId: Long, limit: Int): List<CatalogWord>
     suspend fun newBookPath(name: String?, extension: String): String
     suspend fun importBook(path: String, languageCode: String): BookSummary

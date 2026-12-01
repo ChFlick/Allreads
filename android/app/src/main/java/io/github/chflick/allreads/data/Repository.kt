@@ -241,8 +241,8 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
 
     override suspend fun catalogBooks(languageCode: String): List<CatalogBook> = io { app.catalogBooks(languageCode) }
 
-    override suspend fun searchCatalog(languageCode: String, query: String): List<Long> =
-        io { app.searchCatalog(languageCode, query) }
+    override suspend fun arrangeCatalog(languageCode: String, view: uniffi.allreads_ffi.CatalogView): List<Long> =
+        io { app.arrangeCatalog(languageCode, view) }
 
     override suspend fun catalogNewWords(languageCode: String, bookId: Long, limit: Int): List<CatalogWord> =
         io { app.catalogNewWords(languageCode, bookId, limit.toUInt()) }

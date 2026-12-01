@@ -31,8 +31,8 @@ data class FindBooksState(
     val loading: Boolean = true,
     val books: List<CatalogBook> = emptyList(),
     val view: CatalogView = CatalogView(),
-    /** The ids matching the search; null when nothing is searched. */
-    val matches: Set<Long>? = null,
+    /** The ids of the books to show, in order, as the core arranged them; null: all, as listed. */
+    val shownIds: List<Long>? = null,
     /** The book whose details are open. */
     val selected: CatalogBook? = null,
     val newWords: List<CatalogWord> = emptyList(),
@@ -41,7 +41,14 @@ data class FindBooksState(
     /** Books imported here, catalog id → library book id, for "Open". */
     val imported: Map<Long, Long> = emptyMap(),
     val message: String? = null,
-)
+) {
+    /** The books to show, in order. */
+    val shown: List<CatalogBook> by lazy {
+        val ids = shownIds ?: return@lazy books
+        val byId = books.associateBy { it.id }
+        ids.mapNotNull { byId[it] }
+    }
+}
 
 /**
  * "Find a book": the installed book lists, compared with the saved words. Get
@@ -93,7 +100,7 @@ class FindBooksViewModel(
         if (code == _state.value.language) return
         searchJob?.cancel()
         _state.update {
-            it.copy(language = code, matches = null, selected = null, newWords = emptyList(), view = it.view.copy(query = ""))
+            it.copy(language = code, shownIds = null, selected = null, newWords = emptyList(), view = it.view.copy(query = ""))
         }
         loadJob?.cancel()
         loadJob = viewModelScope.launch { load(code) }
@@ -116,26 +123,25 @@ class FindBooksViewModel(
                 message = books.exceptionOrNull()?.let(::describe),
             )
         }
+        arrange()
     }
 
     fun setView(view: CatalogView) {
         val previous = _state.value.view
         _state.update { it.copy(view = view) }
-        if (view.query != previous.query) search(view.query)
+        // Typing waits for a pause; a filter or the order applies at once.
+        arrange(pause = view.query != previous.query && view.query.isNotBlank())
     }
 
-    /** Asks the core for matches once typing pauses; a blank query shows everything. */
-    private fun search(query: String) {
+    /** Asks the core which books to show, in which order (search, filters, sort). */
+    private fun arrange(pause: Boolean = false) {
         searchJob?.cancel()
         val language = _state.value.language ?: return
-        if (query.isBlank()) {
-            _state.update { it.copy(matches = null) }
-            return
-        }
         searchJob = viewModelScope.launch {
-            delay(SEARCH_PAUSE_MS)
-            val ids = runCatching { catalog.searchCatalog(language, query) }.getOrDefault(emptyList())
-            _state.update { if (it.view.query == query) it.copy(matches = ids.toSet()) else it }
+            if (pause) delay(SEARCH_PAUSE_MS)
+            val view = _state.value.view
+            val ids = runCatching { catalog.arrangeCatalog(language, view.toCore()) }.getOrNull() ?: return@launch
+            _state.update { if (it.view == view && it.language == language) it.copy(shownIds = ids) else it }
         }
     }
 

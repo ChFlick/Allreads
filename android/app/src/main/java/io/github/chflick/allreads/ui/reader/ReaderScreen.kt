@@ -113,6 +113,10 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import uniffi.allreads_ffi.WordStatus
+import uniffi.allreads_ffi.ChapterSummary
+import uniffi.allreads_ffi.chapterSummary
+import uniffi.allreads_ffi.DifficultyBand
+import uniffi.allreads_ffi.difficultyBand
 
 /** Step 12: a chapter, one sentence per row, each with its own translate button. */
 @OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
@@ -491,35 +495,6 @@ private fun DrawScope.drawFaintUnderlines(layout: TextLayoutResult, ranges: List
     }
 }
 
-/** What reading the chapter did: words saved and raised since it was opened, and words still new. */
-internal data class ChapterSummary(val saved: Int, val raised: Int, val stillNew: Int)
-
-/** Counts each word once, by its term key; names are not words to learn. */
-internal fun chapterSummary(rows: List<ReaderRow>, openStatuses: Map<String, WordStatus>): ChapterSummary {
-    val now = rows.flatMap { it.content.tokens }
-        // A form coloured through its word changes with that word: it was not
-        // saved or raised itself, so it is left out (its word counts once).
-        .filter { it.termKey != null && !it.name && it.follows == null }
-        .associate { it.termKey!! to (it.status ?: WordStatus.New) }
-    fun rank(status: WordStatus?) = when (status) {
-        is WordStatus.Learning -> status.level.toInt()
-        WordStatus.WellKnown -> 6
-        else -> 0
-    }
-    var saved = 0
-    var raised = 0
-    var stillNew = 0
-    for ((key, status) in now) {
-        val before = openStatuses[key] ?: WordStatus.New
-        when {
-            status == WordStatus.New -> stillNew++
-            // Saved to learn; words marked known in bulk are not "saved".
-            before == WordStatus.New -> if (status is WordStatus.Learning) saved++
-            rank(status) > rank(before) -> raised++
-        }
-    }
-    return ChapterSummary(saved, raised, stillNew)
-}
 
 /** The end of a chapter: what was learned, "mark the rest known" where it is needed, and the next chapter. */
 @Composable
@@ -540,13 +515,13 @@ private fun ChapterEnd(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.end_of_chapter, chapterNumber), style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                ChapterStat(summary.saved, AppText.get(R.string.words_saved))
-                ChapterStat(summary.raised, AppText.get(R.string.levels_raised))
-                ChapterStat(summary.stillNew, AppText.get(R.string.still_new))
+                ChapterStat(summary.saved.toInt(), AppText.get(R.string.words_saved))
+                ChapterStat(summary.raised.toInt(), AppText.get(R.string.levels_raised))
+                ChapterStat(summary.stillNew.toInt(), AppText.get(R.string.still_new))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (summary.stillNew > 0) {
-                    OutlinedButton(onClick = onMarkKnown) { Text(stringResource(R.string.mark_as_known, summary.stillNew)) }
+                if (summary.stillNew > 0u) {
+                    OutlinedButton(onClick = onMarkKnown) { Text(stringResource(R.string.mark_as_known, summary.stillNew.toInt())) }
                 }
                 Spacer(Modifier.weight(1f))
                 Button(onClick = onNext, enabled = canGoOn) { Text(if (canGoOn) AppText.get(R.string.next_chapter) else AppText.get(R.string.last_chapter)) }
@@ -581,17 +556,6 @@ fun openTtsSettings(context: Context) {
     }
 }
 
-/**
- * The share of the chapter's running words that are new, as for a book on the
- * library card: names are left out, and a form of a saved word ("lisait" with
- * "lire" saved) or a word in a saved phrase is not new. Null without words.
- */
-internal fun chapterNewPercent(rows: List<ReaderRow>): Double? {
-    val words = rows.flatMap { row -> row.content.tokens.filter { it.termKey != null && (!it.name || it.status != WordStatus.New) } }
-    if (words.isEmpty()) return null
-    val new = words.count { it.status == WordStatus.New && it.phrase == null && !it.formOfSaved }
-    return new * 100.0 / words.size
-}
 
 /** The widest the text gets: about 70 characters at the default size. */
 private val ReadingWidth = 640.dp
@@ -641,14 +605,14 @@ fun ReaderContent(
                             val number = state.chapterIndex.toInt() + 1
                             Text(state.chapterTitle ?: AppText.get(R.string.chapter, number), maxLines = 1)
                             // The chapter's share of new words, next to the book's title.
-                            val newShare = remember(state.rows) { chapterNewPercent(state.rows) }
+                            val newShare = state.chapterDifficulty?.takeIf { difficultyBand(it) != DifficultyBand.UNKNOWN }
                             state.book?.let {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(stringResource(R.string.text_5, it.title, if (newShare != null) " · " else ""), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                     // The same green, amber or red dot as on the library card.
-                                    newShare?.let { p ->
-                                        Box(Modifier.padding(end = 4.dp).size(7.dp).background(difficultyColour(p), CircleShape))
-                                        Text(stringResource(R.string.new_label, newPercentText(p)), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    newShare?.let { d ->
+                                        Box(Modifier.padding(end = 4.dp).size(7.dp).background(difficultyColour(difficultyBand(d)), CircleShape))
+                                        Text(stringResource(R.string.new_label, newPercentText(d.newPercent)), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                     }
                                 }
                             }
@@ -749,7 +713,7 @@ fun ReaderContent(
                 Box(Modifier.widthIn(max = ReadingWidth)) {
                     ChapterEnd(
                         chapterNumber = state.chapterIndex.toInt() + 1,
-                        summary = remember(state.rows, state.openStatuses) { chapterSummary(state.rows, state.openStatuses) },
+                        summary = remember(state.wordStatuses, state.openStatuses) { chapterSummary(state.openStatuses, state.wordStatuses) },
                         canGoBack = state.chapterIndex > 0u,
                         canGoOn = state.book?.let { state.chapterIndex + 1u < it.chapterCount } ?: false,
                         onMarkKnown = { actions.onMarkRestKnown(0) },

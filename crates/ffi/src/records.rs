@@ -523,11 +523,26 @@ pub struct ChapterBlock {
 }
 
 /// A chapter ready to render.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Chapter {
     pub book_id: i64,
     pub index: u32,
     pub blocks: Vec<ChapterBlock>,
+    /// The chapter's share of new words, as the reader shows it (names left
+    /// out unless saved; phrases and forms coloured through their word count
+    /// as known).
+    pub difficulty: BookDifficulty,
+    /// Each word's own level, by term key (names and forms coloured through
+    /// their word left out), to compare with later for the chapter-end card.
+    pub word_statuses: std::collections::HashMap<String, WordStatus>,
+}
+
+/// What changed in a chapter since it was opened (see `chapter_summary`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ChapterSummary {
+    pub saved: u32,
+    pub raised: u32,
+    pub still_new: u32,
 }
 
 /// What the app needs to know about a language.

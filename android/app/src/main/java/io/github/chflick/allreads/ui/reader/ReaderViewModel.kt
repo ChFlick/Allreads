@@ -28,6 +28,7 @@ import uniffi.allreads_ffi.BookSummary
 import uniffi.allreads_ffi.SavedTerm
 import uniffi.allreads_ffi.TermInput
 import uniffi.allreads_ffi.WordStatus
+import uniffi.allreads_ffi.BookDifficulty
 
 /** A sentence's translation, as shown under it. */
 sealed interface SentenceTranslation {
@@ -90,8 +91,12 @@ data class ReaderState(
     val forgotten: String? = null,
     /** Words just marked known, offered for undo in a snackbar. */
     val markedKnown: MarkedKnown? = null,
-    /** Each word's status when the chapter was opened, for the chapter-end summary. */
+    /** Each word's own level when the chapter was opened, for the chapter-end summary. */
     val openStatuses: Map<String, WordStatus> = emptyMap(),
+    /** Each word's own level now (the core's `Chapter.word_statuses`). */
+    val wordStatuses: Map<String, WordStatus> = emptyMap(),
+    /** The chapter's share of new words, as the core counts it; null before it loads. */
+    val chapterDifficulty: BookDifficulty? = null,
     /** Set when read-aloud found no voice for the book's language; the screen offers the TTS settings. */
     val noVoice: Boolean = false,
 )
@@ -166,9 +171,9 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                         chapterIndex = index,
                         chapterTitle = titles.getOrNull(index.toInt()),
                         rows = readerRows(chapter.blocks),
-                        openStatuses = chapter.blocks.flatMap { it.tokens }
-                            .mapNotNull { t -> t.termKey?.let { key -> t.status?.let { key to it } } }
-                            .toMap(),
+                        openStatuses = chapter.wordStatuses,
+                        wordStatuses = chapter.wordStatuses,
+                        chapterDifficulty = chapter.difficulty,
                         startBlock = startBlock,
                         translations = emptyMap(),
                     )
@@ -583,6 +588,14 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     /** Reopens the chapter: the parse is cached, so only the statuses change. */
     private suspend fun reloadStatuses() {
         runCatching { repository.openChapter(bookId, _state.value.chapterIndex) }
-            .onSuccess { chapter -> _state.update { it.copy(rows = readerRows(chapter.blocks)) } }
+            .onSuccess { chapter ->
+                _state.update {
+                    it.copy(
+                        rows = readerRows(chapter.blocks),
+                        wordStatuses = chapter.wordStatuses,
+                        chapterDifficulty = chapter.difficulty,
+                    )
+                }
+            }
     }
 }

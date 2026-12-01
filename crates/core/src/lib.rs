@@ -2,6 +2,7 @@
 
 pub mod anki;
 pub mod apkg;
+pub mod arrange;
 pub mod article;
 pub mod book;
 pub mod catalog;

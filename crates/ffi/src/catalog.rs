@@ -60,7 +60,7 @@ impl App {
         // Read the levels first, so the database is not locked while the
         // catalog is.
         let levels = self.saved_levels(&language_code)?;
-        self.with_catalog(&language_code, |catalog| {
+        let books = self.with_catalog(&language_code, |catalog| {
             let fits = catalog.fit(&levels)?;
             Ok(catalog
                 .books()
@@ -77,8 +77,25 @@ impl App {
                     difficulty: fit.difficulty.into(),
                     worth_learning: fit.worth_learning,
                 })
-                .collect())
-        })
+                .collect::<Vec<_>>())
+        })?;
+        // Kept for arranging (`arrange_catalog`) without sending the books back.
+        let listed = books
+            .iter()
+            .map(|book| allreads_core::arrange::ListedBook {
+                id: book.id,
+                title: book.title.clone(),
+                popularity: book.popularity,
+                year: book.year,
+                difficulty: crate::arrange::core_difficulty(&book.difficulty),
+                worth_learning: book.worth_learning,
+            })
+            .collect();
+        self.catalog_fits
+            .lock()
+            .map_err(|_| poisoned())?
+            .insert(language_code, listed);
+        Ok(books)
     }
 
     /// The ids of the books whose title, author or subjects contain every word

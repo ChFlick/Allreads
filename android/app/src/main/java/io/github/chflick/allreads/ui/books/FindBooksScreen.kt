@@ -79,6 +79,7 @@ import io.github.chflick.allreads.ui.settings.onMobileData
 import io.github.chflick.allreads.ui.theme.Literata
 import uniffi.allreads_ffi.AvailableCatalog
 import uniffi.allreads_ffi.CatalogBook
+import uniffi.allreads_ffi.difficultyBand
 import uniffi.allreads_ffi.CatalogWord
 
 /** "Find a book", full screen over the library, with its book-list download. */
@@ -205,7 +206,7 @@ fun FindBooksContent(
             }
             state.language == null -> NoBookList(offers, downloads, listsKnown, onDownloadList, Modifier.padding(padding))
             else -> {
-                val shown = remember(state.books, view, state.matches) { arrange(state.books, view, state.matches) }
+                val shown = state.shown
                 if (shown.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                         Text(stringResource(R.string.no_books_match), modifier = Modifier.padding(24.dp))
@@ -331,7 +332,7 @@ private fun FitLine(book: CatalogBook) {
     }
     val percent = book.difficulty.newPercent
     Row(verticalAlignment = Alignment.CenterVertically) {
-        DotLabel(difficultyColour(percent), AppText.get(R.string.new_label, newPercentText(percent)))
+        DotLabel(difficultyColour(difficultyBand(book.difficulty)), AppText.get(R.string.new_label, newPercentText(percent)))
         if (book.worthLearning > 0u) {
             Text(
                 " · " + AppText.get(R.string.to_learn, book.worthLearning.toInt()),

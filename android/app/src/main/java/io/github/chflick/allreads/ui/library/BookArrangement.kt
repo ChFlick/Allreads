@@ -4,7 +4,8 @@ import androidx.annotation.StringRes
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
 import io.github.chflick.allreads.data.BookSort
-import java.text.Collator
+import io.github.chflick.allreads.ui.coreName
+import uniffi.allreads_ffi.arrangeLibrary
 import uniffi.allreads_ffi.BookSummary
 
 /** Which books the library shows, besides the search. */
@@ -29,32 +30,20 @@ data class LibraryView(
 }
 
 /**
- * The books to show, in order. [books] comes from the core already sorted by
+ * The books to show, in order, as the core arranges them (see
+ * `allreads_core::arrange`). [books] comes from the core already sorted by
  * Recent (recently read first, then unread books, newest first).
  */
 fun arrange(books: List<BookSummary>, view: LibraryView): List<BookSummary> {
-    val query = view.query.trim()
-    val shown = books.filter { book ->
-        (query.isEmpty() || book.title.contains(query, ignoreCase = true) ||
-            book.author?.contains(query, ignoreCase = true) == true) &&
-            (view.language == null || book.languageCode == view.language) &&
-            when (view.progress) {
-                BookProgress.All -> true
-                BookProgress.Reading -> book.lastReadAt != null
-                BookProgress.NotStarted -> book.lastReadAt == null
-            }
-    }
-    // Collator compares like a dictionary: "Été" sorts with "Ete", not after "Z".
-    val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
-    return when (view.sort) {
-        BookSort.Recent -> shown
-        BookSort.Added -> shown.sortedByDescending { it.id }
-        BookSort.Title -> shown.sortedWith { a, b -> collator.compare(a.title, b.title) }
-        // Books without an author go last.
-        BookSort.Author -> shown.sortedWith(
-            compareBy<BookSummary> { it.author == null }
-                .thenComparator { a, b -> collator.compare(a.author.orEmpty(), b.author.orEmpty()) }
-                .thenComparator { a, b -> collator.compare(a.title, b.title) },
-        )
-    }
+    val ids = arrangeLibrary(
+        books,
+        uniffi.allreads_ffi.LibraryView(
+            query = view.query,
+            language = view.language,
+            progress = uniffi.allreads_ffi.BookProgress.valueOf(coreName(view.progress)),
+            sort = uniffi.allreads_ffi.BookSort.valueOf(coreName(view.sort)),
+        ),
+    )
+    val byId = books.associateBy { it.id }
+    return ids.mapNotNull { byId[it] }
 }
