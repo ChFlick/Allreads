@@ -4,4 +4,4 @@ If you find a security problem, for example a way for a book file or a downloade
 
 Please include what you found, how to reproduce it, and which version (Settings → About shows it). You'll get an answer as soon as possible.
 
-Builds published before v1.0 are signed with a shared debug key. Only install Allreads from this repository's [Releases](https://github.com/ChFlick/Allreads/releases).
+Releases from v1.0.0 on are signed with the project's release key. The test builds (the pre-releases, and every build before v1.0.0) are signed with a debug key that is public in this repository, so anyone could sign a build with it. Only install Allreads from this repository's [Releases](https://github.com/ChFlick/Allreads/releases).
