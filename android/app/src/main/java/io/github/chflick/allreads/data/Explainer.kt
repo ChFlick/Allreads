@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.AiProviderKind
 import uniffi.allreads_ffi.ExplainInput
@@ -62,6 +63,9 @@ class Explainer(
         // A closed screen stops the request; that is not a failure to show.
         throw cancelled
     } catch (error: Exception) {
+        // A streamed answer stopped because this request was cancelled comes back as an
+        // error from the core: rethrow the cancellation rather than show it as a failure.
+        currentCoroutineContext().ensureActive()
         Result.failure(error)
     }
 

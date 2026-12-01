@@ -229,7 +229,7 @@ impl App {
             return Ok(answer);
         }
         // Crossing into Kotlin for every few letters would be wasteful: pass
-        // the answer on at most every PARTIAL_EVERY, or when a line ends.
+        // the answer on at most every PARTIAL_EVERY (the finished one follows).
         let mut last_sent: Option<Instant> = None;
         let mut on_partial = |partial: &core::Explanation| {
             let due = last_sent.is_none_or(|at| at.elapsed() >= PARTIAL_EVERY);

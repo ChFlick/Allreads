@@ -162,13 +162,17 @@ impl OpenAiCompatible {
 /// until it returns false. Returns the whole text.
 ///
 /// # Errors
-/// `Network` if the connection breaks, `Cancelled` if `on_text` stopped it,
-/// or the error the service sent in the middle of the answer.
+/// `Network` if the connection breaks (also when it ends before the answer
+/// is finished), `Cancelled` if `on_text` stopped it, or the error the
+/// service sent in the middle of the answer.
 pub(crate) fn read_stream(
     reader: impl io::Read,
     on_text: &mut dyn FnMut(&str) -> bool,
 ) -> Result<String, AiError> {
     let mut text = String::new();
+    // `[DONE]` or a `finish_reason` says the answer is whole; a connection
+    // that just ends without either broke off, and its half answer must not be cached.
+    let mut finished = false;
     for line in io::BufReader::new(reader).lines() {
         let line = line.map_err(|e| AiError::Network(e.to_string()))?;
         // Blank lines end an event; lines starting with ':' keep the connection open.
@@ -177,6 +181,7 @@ pub(crate) fn read_stream(
         };
         let data = data.trim();
         if data == "[DONE]" {
+            finished = true;
             break;
         }
         let Ok(event) = serde_json::from_str::<Value>(data) else {
@@ -195,6 +200,9 @@ pub(crate) fn read_stream(
                 None => AiError::BadResponse(message.to_string()),
             });
         }
+        if event["choices"][0]["finish_reason"].is_string() {
+            finished = true;
+        }
         let piece = event["choices"][0]["delta"]["content"]
             .as_str()
             .unwrap_or("");
@@ -205,6 +213,9 @@ pub(crate) fn read_stream(
         if !on_text(piece) {
             return Err(AiError::Cancelled);
         }
+    }
+    if !finished {
+        return Err(AiError::Network("the answer broke off".into()));
     }
     if text.trim().is_empty() {
         return Err(AiError::BadResponse("no reply in the answer".into()));
@@ -508,6 +519,15 @@ mod tests {
             })
         );
         assert!(read_stream("data: [DONE]\n".as_bytes(), &mut |_| true).is_err());
+        // Ended without [DONE] or a finish_reason: broken off, not a whole answer.
+        assert_eq!(
+            read_stream(piece.as_bytes(), &mut |_| true),
+            Err(AiError::Network("the answer broke off".into()))
+        );
+        let ended = format!(
+            "{piece}data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n"
+        );
+        assert_eq!(read_stream(ended.as_bytes(), &mut |_| true), Ok("a".into()));
     }
 
     #[test]
