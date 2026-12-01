@@ -101,7 +101,7 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
 - **Backup and restore** (F27, from step 26): the database, books and covers as one zip, saved through the system file picker or shared; restore on a new phone. Dropped from v1 on 2026-11-25.
 - **Book browser** (from step 26): find and download books from Standard Ebooks and Project Gutenberg (OPDS catalogues) without leaving the app.
 - **Stats** (F25, from step 26): known words per language, new words per day, % known per chapter.
-- **AI "Explain"** (step 22): grammar and idioms explained by an OpenAI-compatible or Anthropic model with the user's own key.
+- **AI "Explain"** (step 22): planned in detail on 2026-12-01, see "Explain with AI" below.
 - **More dictionaries:** German and Spanish → English through the same Dictionaries workflow.
 - **Monolingual definitions:** real definitions in the book's language (e.g. French → French from the French Wiktionary, which kaikki.org also extracts). Needs a second reader in dictgen for that edition's format and a second download. Builds on the "meanings in the book's language" setting (2026-11-26), which today shows synonyms from the English Wiktionary.
 - **Cloud voices and audio on cards** (from step 25): a second `Speech` implementation, and audio files saved into Anki cards.
@@ -386,3 +386,29 @@ The drawer formats a form's grammar at display time (core `describe_readings`), 
 4. Run the Dictionaries workflow and check "rigole", "est", "lisait", "perdue" in the drawer.
 
 **Done when:** a form with readings in different persons per mood shows them apart, and the dictgen tests cover it.
+
+### Explain with AI (planned 2026-12-01)
+
+**Goal.** Explain a word, a selected phrase or a whole sentence: a literal rendering, the natural translation, why they differ, the grammar that matters here, and whether it is an idiom, saying or set phrase (with its register and a near-equivalent). Opt-in: nothing is sent without a key and a tap. On `feature/explain`.
+
+**Where.** The word drawer ("Explain" for the tapped word or the long-press-and-drag selection) and the sentence's translation panel (for the whole sentence). No extra button on every row.
+
+**Answer.** JSON with the sections `literal`, `natural`, `why`, `grammar`, `expression`; empty ones are left out. If a model's reply is not valid JSON, it is shown as plain text. In the reader's native language by default; a setting can switch it to the book's language. The model is not named in the answer (it is chosen in Settings). "Save to notes" puts it in the word's notes, so it reaches the Anki card.
+
+**Provider.** Behind a trait, so providers can be added or swapped: `AiProvider` with `complete(request) -> reply` and `models() -> Vec<Model>`. The first implementation is OpenAI-compatible chat completions, used for OpenRouter (a base URL; local models or other hosts can follow). Prompts, parsing and caching sit above the trait and know nothing about the provider. The model list keeps the free models (prices 0) and preselects one; free models come and go and have tight rate limits, so "busy, try again in a minute" is handled.
+
+**Privacy.** Only the selection and the sentences around it are sent, never the word list. The key lives in the Android Keystore and is passed per call (never in the database, logs or backups). Settings says plainly that free models may log or train on the text.
+
+1. **Core `assist`.** The trait, the OpenAI-compatible client (`ureq`), the prompt, parsing with the plain-text fallback, and an `explanation` cache table keyed by text, context, both languages, answer language, model and kind (migration). Asking again is free and works offline; "Ask again" skips the cache.
+   - **Done when** core tests pass against a fake HTTP server: a JSON answer, a non-JSON answer, a rate limit, a rejected key, and a cache hit.
+2. **FFI.** `explain(...) -> Explanation` and `ai_models(key) -> Vec<AiModel>`.
+   - **Done when** Kotlin can call both from the JVM tests (with the fake server).
+3. **Settings → AI.** Provider (OpenRouter for now), key, model picker (free models first), answer language (native by default), and the privacy note.
+   - **Done when** the key is stored in the Keystore and the model list loads; screenshot test.
+4. **Drawer.** "Explain" for a word and for a selection, with its sentence and the sentences around it; "Save to notes".
+   - **Done when** the answer shows in the drawer and a repeat comes from the cache; screenshot test.
+5. **Translation panel.** "Explain" for the whole sentence.
+   - **Done when** the panel shows the explanation under the translation.
+6. **Phone check** with real French text, including idioms ("tant que tu y es").
+
+Good to write yourself: the OpenRouter implementation of `AiProvider` (one HTTP call behind a small trait), once the trait and its tests are in place.

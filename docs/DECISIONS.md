@@ -173,3 +173,7 @@ Test builds and releases are signed with different keys, so moving to 1.0 means 
 ## 2026-12-01: elided words keyed as their full word
 
 French elisions ("s'", "c'", "l'", "qu'") were their own words, so each one was a new word to learn and counted in "% new" even for a reader who knows *se* and *ce*. The preset now names the full word for each prefix (`elision_prefixes = "l=le|s=se|…"`) and the token is keyed as it; the text on the page is unchanged. "l'" stands for *le* or *la* and "s'" in "s'il" for *si*; keying them as *le* and *se* is right almost always and the dictionary entry still helps. Phrases are keyed with the full word ("de une pierre"), the same from a saved phrase and from the page. Dropping elisions from colouring and counts was rejected: "qu'" and "jusqu'" are worth looking up.
+
+## 2026-12-01: AI Explain through OpenRouter, behind a provider trait
+
+Explain starts with OpenRouter only, since its free models make the feature usable without paying, and it speaks the OpenAI-compatible API that most hosts and local servers share. Providers sit behind an `AiProvider` trait so others (Anthropic, a local model) can be added or swapped without touching prompts, parsing or the cache. The answer is in the reader's native language unless a setting says otherwise, and does not name the model, which is chosen in Settings. It is asked for from the drawer and the sentence's translation panel rather than a new button on every row.
