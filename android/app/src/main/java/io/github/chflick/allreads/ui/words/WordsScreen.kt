@@ -225,7 +225,9 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                 explainJob = scope.launch {
                     val kind = if (term.termKey.contains(' ')) ExplainKind.PHRASE else ExplainKind.WORD
                     explanation = services.explainer
-                        .explain(kind, term.displayText, term.sentence, term.sentence, term.languageCode, fresh)
+                        .explain(kind, term.displayText, term.sentence, term.sentence, term.languageCode, fresh) { partial ->
+                            explanation = ExplainState.Streaming(partial)
+                        }
                         .fold({ ExplainState.Shown(it) }, { ExplainState.Failed(describe(it)) })
                 }
             },

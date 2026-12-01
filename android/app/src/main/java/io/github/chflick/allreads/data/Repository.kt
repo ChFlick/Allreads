@@ -290,6 +290,16 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
         fresh: Boolean,
     ): uniffi.allreads_ffi.Explanation = io { app.explain(input, provider, models, key, fresh) }
 
+    /** As [explain], passing the answer to [listener] while it is written. */
+    suspend fun explainStreaming(
+        input: uniffi.allreads_ffi.ExplainInput,
+        provider: uniffi.allreads_ffi.AiProviderKind,
+        models: List<String>,
+        key: String,
+        fresh: Boolean,
+        listener: uniffi.allreads_ffi.ExplainListener,
+    ): uniffi.allreads_ffi.Explanation = io { app.explainStreaming(input, provider, models, key, fresh, listener) }
+
     /** Checks that the provider accepts [key], before it is saved. */
     suspend fun checkAiKey(provider: uniffi.allreads_ffi.AiProviderKind, key: String) =
         io { app.checkAiKey(provider, key) }
