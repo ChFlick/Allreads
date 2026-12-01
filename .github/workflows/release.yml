@@ -103,8 +103,15 @@ jobs:
           match = re.search(rf"^## {re.escape(sys.argv[1])}\b.*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
           print(match.group(1).strip() if match else "")
           PY
-          gh release create "$GITHUB_REF_NAME" "allreads-$VERSION.apk" \
-            --verify-tag \
-            --title "Allreads $VERSION" \
-            --notes-file notes.md \
-            --latest
+          # A release made on GitHub's website (which also makes the tag)
+          # keeps its title and text; the APK is attached to it.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "allreads-$VERSION.apk" --clobber
+            gh release edit "$GITHUB_REF_NAME" --latest
+          else
+            gh release create "$GITHUB_REF_NAME" "allreads-$VERSION.apk" \
+              --verify-tag \
+              --title "Allreads $VERSION" \
+              --notes-file notes.md \
+              --latest
+          fi
