@@ -22,11 +22,12 @@ use allreads_core::word_tally;
 
 use crate::error::{poisoned, AllreadsError};
 use crate::records::{
-    saturate_u32, AnkiNote, AnkiNoteType, AvailableDictionary, BookDifficulty, BookDifficultyOf,
-    BookMeta, BookSummary, Chapter, ChapterBlock, DeepLKeyStatus, DictionaryLookup, FormCheck,
-    ImportFieldGuess, ImportGroup, ImportOptions, ImportRow, ImportSourceCount, ImportStatus,
-    ImportSummary, InstalledDictionary, LanguageInfo, MarkedKnown, PhraseMark, PhraseSuggestion,
-    PreparedText, SavedTerm, TermInput, Token, Translation, WordProgress, WordStatus,
+    saturate_u32, AnkiNote, AnkiNoteType, AppPreferences, AvailableDictionary, BookDifficulty,
+    BookDifficultyOf, BookMeta, BookSummary, Chapter, ChapterBlock, DeepLKeyStatus,
+    DictionaryLookup, FormCheck, ImportFieldGuess, ImportGroup, ImportOptions, ImportRow,
+    ImportSourceCount, ImportStatus, ImportSummary, InstalledDictionary, LanguageInfo, MarkedKnown,
+    PhraseMark, PhraseSuggestion, PreparedText, SavedTerm, TermInput, Token, Translation,
+    WordProgress, WordStatus,
 };
 
 /// How many opened books `App` keeps in memory.
@@ -1426,21 +1427,29 @@ impl App {
             .set_dictionary_form(&language_code, &term_key, form.as_deref())?)
     }
 
-    /// Whether word forms take their word's level in the reader ("lisait"
-    /// known through "lire"). On by default.
+    /// The app's preferences, with defaults for any never set.
     ///
     /// # Errors
     /// Returns `Database` if the setting cannot be read.
-    pub fn forms_follow_word(&self) -> Result<bool, AllreadsError> {
-        Ok(self.db()?.forms_follow_word()?)
+    pub fn preferences(&self) -> Result<AppPreferences, AllreadsError> {
+        Ok(self.db()?.preferences()?.into())
     }
 
-    /// Turns word forms following their word on or off.
+    /// Whether preferences were ever stored here, so the app can copy its
+    /// older, Android-side settings in once.
     ///
     /// # Errors
-    /// Returns `Database` if the setting cannot be stored.
-    pub fn set_forms_follow_word(&self, on: bool) -> Result<(), AllreadsError> {
-        Ok(self.db()?.set_forms_follow_word(on)?)
+    /// Returns `Database` if the setting cannot be read.
+    pub fn has_stored_preferences(&self) -> Result<bool, AllreadsError> {
+        Ok(self.db()?.stored_preferences()?.is_some())
+    }
+
+    /// Stores the app's preferences.
+    ///
+    /// # Errors
+    /// Returns `Database` if the setting cannot be written.
+    pub fn set_preferences(&self, preferences: AppPreferences) -> Result<(), AllreadsError> {
+        Ok(self.db()?.set_preferences(&preferences.into())?)
     }
 
     /// Deletes a book, its cover, and its file if the file is in app storage.
@@ -2229,9 +2238,17 @@ mod tests {
         assert_eq!(lisait(&app), (Some(WordStatus::WellKnown), None));
         app.forget_term("fr".into(), "lisait".into()).unwrap();
 
-        app.set_forms_follow_word(false).unwrap();
+        {
+            let mut p = app.preferences().unwrap();
+            p.forms_follow_word = false;
+            app.set_preferences(p).unwrap();
+        }
         assert_eq!(lisait(&app), (Some(WordStatus::New), None));
-        app.set_forms_follow_word(true).unwrap();
+        {
+            let mut p = app.preferences().unwrap();
+            p.forms_follow_word = true;
+            app.set_preferences(p).unwrap();
+        }
 
         // A word imported with its forms kept apart passes nothing on.
         app.forget_term("fr".into(), "lire".into()).unwrap();

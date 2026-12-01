@@ -84,10 +84,11 @@ class SettingsScreenshot(private val dark: Boolean) {
     fun settings() = paparazzi.snapshot(name = if (dark) "dark" else "light") {
         val context = LocalContext.current
         AppText.init(context.resources)
+        val repository = Repository(temp.newFolder("data"))
         val services = Services(
-            repository = Repository(temp.newFolder("data")),
+            repository = repository,
             cacheDir = temp.newFolder("cache"),
-            settings = SettingsStore(context),
+            settings = SettingsStore(context, repository, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)),
             apiKeys = ApiKeyStore(context),
             anki = FakeAnki(),
             speech = QuietSpeech(),

@@ -321,6 +321,87 @@ pub struct FormCheck {
     pub suggested: Option<String>,
 }
 
+/// The app's preferences, kept in the database (see
+/// `allreads_core::db::preferences`). Choices among fixed values are names
+/// the app's own enums spell ("Dark", "Literata").
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AppPreferences {
+    pub native_language: String,
+    pub font_scale: f32,
+    pub line_spacing: f32,
+    pub theme: String,
+    pub reading_font: String,
+    pub reader_page: String,
+    pub wallpaper_colors: bool,
+    pub anki_word_card: bool,
+    pub speech_rate: f32,
+    pub speak_on_tap: bool,
+    pub hide_translations: bool,
+    pub phrase_hint_seen: bool,
+    pub double_tap_raises: bool,
+    pub voices: std::collections::HashMap<String, String>,
+    pub library_sort: String,
+    pub word_sort: String,
+    pub vocab_check_dismissed: bool,
+    pub setup_dismissed: bool,
+    pub forms_follow_word: bool,
+    pub vocab_checked: Vec<String>,
+}
+
+impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
+    fn from(p: allreads_core::db::preferences::Preferences) -> Self {
+        AppPreferences {
+            native_language: p.native_language,
+            font_scale: p.font_scale,
+            line_spacing: p.line_spacing,
+            theme: p.theme,
+            reading_font: p.reading_font,
+            reader_page: p.reader_page,
+            wallpaper_colors: p.wallpaper_colors,
+            anki_word_card: p.anki_word_card,
+            speech_rate: p.speech_rate,
+            speak_on_tap: p.speak_on_tap,
+            hide_translations: p.hide_translations,
+            phrase_hint_seen: p.phrase_hint_seen,
+            double_tap_raises: p.double_tap_raises,
+            voices: p.voices.into_iter().collect(),
+            library_sort: p.library_sort,
+            word_sort: p.word_sort,
+            vocab_check_dismissed: p.vocab_check_dismissed,
+            setup_dismissed: p.setup_dismissed,
+            forms_follow_word: p.forms_follow_word,
+            vocab_checked: p.vocab_checked,
+        }
+    }
+}
+
+impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
+    fn from(p: AppPreferences) -> Self {
+        allreads_core::db::preferences::Preferences {
+            native_language: p.native_language,
+            font_scale: p.font_scale,
+            line_spacing: p.line_spacing,
+            theme: p.theme,
+            reading_font: p.reading_font,
+            reader_page: p.reader_page,
+            wallpaper_colors: p.wallpaper_colors,
+            anki_word_card: p.anki_word_card,
+            speech_rate: p.speech_rate,
+            speak_on_tap: p.speak_on_tap,
+            hide_translations: p.hide_translations,
+            phrase_hint_seen: p.phrase_hint_seen,
+            double_tap_raises: p.double_tap_raises,
+            voices: p.voices.into_iter().collect(),
+            library_sort: p.library_sort,
+            word_sort: p.word_sort,
+            vocab_check_dismissed: p.vocab_check_dismissed,
+            setup_dismissed: p.setup_dismissed,
+            forms_follow_word: p.forms_follow_word,
+            vocab_checked: p.vocab_checked,
+        }
+    }
+}
+
 /// How an import treats its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct ImportOptions {

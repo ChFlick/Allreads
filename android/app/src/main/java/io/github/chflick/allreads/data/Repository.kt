@@ -5,6 +5,7 @@ import io.github.chflick.allreads.anki.SyncStore
 import uniffi.allreads_ffi.MarkedKnown
 import uniffi.allreads_ffi.BookDifficulty
 import uniffi.allreads_ffi.ImportGroup
+import uniffi.allreads_ffi.AppPreferences
 import uniffi.allreads_ffi.FormCheck
 import uniffi.allreads_ffi.ImportRow
 import uniffi.allreads_ffi.ImportSourceCount
@@ -116,8 +117,16 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     suspend fun setDictionaryForm(languageCode: String, termKey: String, form: String?): Boolean =
         io { app.setDictionaryForm(languageCode, termKey, form) }
 
-    /** Tells the core whether word forms take their word's level in the reader. */
-    suspend fun setFormsFollowWord(on: Boolean) = io { app.setFormsFollowWord(on) }
+    /**
+     * The app's preferences. Read and written right away, not on the IO
+     * dispatcher: the theme is needed before the first frame, and the
+     * settings store writes on its own background thread.
+     */
+    fun preferencesNow(): AppPreferences = app.preferences()
+
+    fun hasStoredPreferencesNow(): Boolean = app.hasStoredPreferences()
+
+    fun setPreferencesNow(preferences: AppPreferences) = app.setPreferences(preferences)
 
     suspend fun countedDifficulties(): List<BookDifficultyOf> = io { app.countedDifficulties() }
 

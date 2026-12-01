@@ -5,7 +5,11 @@ import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import uniffi.allreads_ffi.AppPreferences
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -97,41 +101,48 @@ data class AppSettings(
     }
 }
 
-/** Keeps [AppSettings] in `SharedPreferences` and publishes changes. */
-class SettingsStore(context: Context) {
-    private val prefs: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    private val _settings = MutableStateFlow(read())
+/**
+ * Keeps [AppSettings] in the core's database (so a backup holds them) and
+ * publishes changes. A change shows at once; it is written in the background,
+ * in order. Settings from before they moved into the database (Android's
+ * `SharedPreferences`) are copied in once, on the first start.
+ */
+class SettingsStore(
+    context: Context,
+    private val repository: Repository,
+    private val scope: CoroutineScope,
+) {
+    private val oldPrefs: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    /** One write at a time, in the order the changes were made. */
+    private val writer = Dispatchers.IO.limitedParallelism(1)
 
     fun update(change: (AppSettings) -> AppSettings) {
         val next = change(_settings.value)
-        prefs.edit()
-            .putString("native_language", next.nativeLanguage)
-            .putFloat("font_scale", next.fontScale)
-            .putFloat("line_spacing", next.lineSpacing)
-            .putString("theme", next.theme.name)
-            .putString("reading_font", next.readingFont.name)
-            .putString("reader_page", next.readerPage.name)
-            .putString("library_sort", next.librarySort.name)
-            .putString("word_sort", next.wordSort.name)
-            .putBoolean("vocab_check_dismissed", next.vocabCheckDismissed)
-            .putBoolean("setup_dismissed", next.setupDismissed)
-            .putBoolean("forms_follow_word", next.formsFollowWord)
-            .putString("vocab_checked", next.vocabChecked.sorted().joinToString(","))
-            .putBoolean("wallpaper_colors", next.wallpaperColors)
-            .putBoolean("anki_word_card", next.ankiWordCard)
-            .putFloat("speech_rate", next.speechRate)
-            .putBoolean("speak_on_tap", next.speakOnTap)
-            .putBoolean("hide_translations", next.hideTranslations)
-            .putBoolean("phrase_hint_seen", next.phraseHintSeen)
-            .putBoolean("double_tap_raises", next.doubleTapRaises)
-            // Voice names hold letters, digits, '-' and '_', so "fr=name;de=name" is safe.
-            .putString("voices", next.voices.entries.joinToString(";") { "${it.key}=${it.value}" })
-            .apply()
         _settings.value = next
+        scope.launch(writer) { runCatching { repository.setPreferencesNow(next.toPreferences()) } }
     }
 
-    private fun read(): AppSettings {
+    /** The stored settings; the old Android-side ones are moved in on the first start. */
+    private fun load(): AppSettings {
+        val stored = runCatching { repository.hasStoredPreferencesNow() }.getOrDefault(false)
+        // Settings from the old store, if any (the screenshot tests' stand-in has none at all).
+        val hasOld = runCatching { oldPrefs.all.isNotEmpty() }.getOrDefault(false)
+        if (!stored && hasOld) {
+            val moved = readOld()
+            if (runCatching { repository.setPreferencesNow(moved.toPreferences()) }.isSuccess) {
+                oldPrefs.edit().clear().apply()
+            }
+            return moved
+        }
+        return runCatching { repository.preferencesNow().toAppSettings() }.getOrDefault(AppSettings())
+    }
+
+    /** The settings as `SharedPreferences` held them before they moved into the database. */
+    private fun readOld(): AppSettings {
+        val prefs = oldPrefs
         val defaults = AppSettings()
         return AppSettings(
             nativeLanguage = prefs.getString("native_language", null) ?: defaults.nativeLanguage,
@@ -160,6 +171,60 @@ class SettingsStore(context: Context) {
         )
     }
 }
+
+/** The core's record of these settings; choices are stored by their enum names. */
+internal fun AppSettings.toPreferences() = AppPreferences(
+    nativeLanguage = nativeLanguage,
+    fontScale = fontScale,
+    lineSpacing = lineSpacing,
+    theme = theme.name,
+    readingFont = readingFont.name,
+    readerPage = readerPage.name,
+    wallpaperColors = wallpaperColors,
+    ankiWordCard = ankiWordCard,
+    speechRate = speechRate,
+    speakOnTap = speakOnTap,
+    hideTranslations = hideTranslations,
+    phraseHintSeen = phraseHintSeen,
+    doubleTapRaises = doubleTapRaises,
+    voices = voices,
+    librarySort = librarySort.name,
+    wordSort = wordSort.name,
+    vocabCheckDismissed = vocabCheckDismissed,
+    setupDismissed = setupDismissed,
+    formsFollowWord = formsFollowWord,
+    vocabChecked = vocabChecked.sorted(),
+)
+
+/** These settings from the core's record; an unknown name gets the default. */
+internal fun AppPreferences.toAppSettings(): AppSettings {
+    val defaults = AppSettings()
+    return AppSettings(
+        nativeLanguage = nativeLanguage,
+        fontScale = fontScale,
+        lineSpacing = lineSpacing,
+        theme = enumByName(theme, defaults.theme),
+        readingFont = enumByName(readingFont, defaults.readingFont),
+        readerPage = enumByName(readerPage, defaults.readerPage),
+        wallpaperColors = wallpaperColors,
+        ankiWordCard = ankiWordCard,
+        speechRate = speechRate,
+        speakOnTap = speakOnTap,
+        hideTranslations = hideTranslations,
+        phraseHintSeen = phraseHintSeen,
+        doubleTapRaises = doubleTapRaises,
+        voices = voices,
+        librarySort = enumByName(librarySort, defaults.librarySort),
+        wordSort = enumByName(wordSort, defaults.wordSort),
+        vocabCheckDismissed = vocabCheckDismissed,
+        setupDismissed = setupDismissed,
+        formsFollowWord = formsFollowWord,
+        vocabChecked = vocabChecked.toSet(),
+    )
+}
+
+private inline fun <reified E : Enum<E>> enumByName(name: String, default: E): E =
+    enumValues<E>().firstOrNull { it.name == name } ?: default
 
 /** A stored enum by its name; `default` when missing or no longer a value. */
 private inline fun <reified E : Enum<E>> SharedPreferences.getEnum(key: String, default: E): E =

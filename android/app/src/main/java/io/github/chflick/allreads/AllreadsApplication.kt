@@ -8,6 +8,9 @@ import io.github.chflick.allreads.data.Repository
 import io.github.chflick.allreads.data.Services
 import io.github.chflick.allreads.speech.AndroidSpeech
 import io.github.chflick.allreads.data.SettingsStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /** Holds the one Rust library instance and the stores for the life of the app process. */
 class AllreadsApplication : Application() {
@@ -16,11 +19,15 @@ class AllreadsApplication : Application() {
         AppText.init(resources)
     }
 
+    /** Lives as long as the process, for writes that must finish even if a screen closes. */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     val services: Services by lazy {
+        val repository = Repository(filesDir)
         Services(
-            repository = Repository(filesDir),
+            repository = repository,
             cacheDir = cacheDir,
-            settings = SettingsStore(this),
+            settings = SettingsStore(this, repository, appScope),
             apiKeys = ApiKeyStore(this),
             anki = AnkiDroidBridge(this),
             speech = AndroidSpeech(this),

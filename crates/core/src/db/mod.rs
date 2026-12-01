@@ -9,6 +9,7 @@ pub mod book;
 pub mod chapter_cache;
 pub mod import;
 pub mod language;
+pub mod preferences;
 pub mod progress;
 pub mod setting;
 pub mod stats;

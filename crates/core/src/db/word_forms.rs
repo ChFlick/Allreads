@@ -26,12 +26,17 @@ pub struct FormCheck {
 const FORMS_FOLLOW_SETTING: &str = "forms_follow_word";
 
 impl Database {
-    /// Whether word forms follow their word in the reader (on by default).
+    /// Whether word forms follow their word in the reader (on by default),
+    /// a preference. Databases from before preferences moved in keep the
+    /// switch under its own key, read until preferences are first stored.
     ///
     /// # Errors
     /// Returns a database error if the setting cannot be read.
     pub fn forms_follow_word(&self) -> Result<bool, DbError> {
-        Ok(self.setting(FORMS_FOLLOW_SETTING)?.as_deref() != Some("0"))
+        match self.stored_preferences()? {
+            Some(preferences) => Ok(preferences.forms_follow_word),
+            None => Ok(self.setting(FORMS_FOLLOW_SETTING)?.as_deref() != Some("0")),
+        }
     }
 
     /// Turns word forms following their word on or off.
@@ -39,7 +44,9 @@ impl Database {
     /// # Errors
     /// Returns a database error if the setting cannot be stored.
     pub fn set_forms_follow_word(&self, on: bool) -> Result<(), DbError> {
-        self.set_setting(FORMS_FOLLOW_SETTING, if on { "1" } else { "0" })
+        let mut preferences = self.preferences()?;
+        preferences.forms_follow_word = on;
+        self.set_preferences(&preferences)
     }
 
     /// Saved words in `language_code` whose stored dictionary form the
