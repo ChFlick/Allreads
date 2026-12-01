@@ -16,12 +16,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -56,7 +59,14 @@ private val coverColours = listOf(
 private object CoverCache {
     private val cache = LruCache<String, ImageBitmap>(48)
 
-    fun get(path: String?, heightPx: Int): ImageBitmap? = path?.let { cache.get("$it@$heightPx") }
+    fun get(path: String?, heightPx: Int): ImageBitmap? = path?.let { cache.get(key(it, heightPx)) }
+
+    /**
+     * The file's modification time is part of the key: a book id (and so its
+     * cover's file name) can be used again after a book is deleted, and the
+     * new book must not show the old cover.
+     */
+    private fun key(path: String, heightPx: Int) = "$path@${java.io.File(path).lastModified()}@$heightPx"
 
     fun load(path: String, heightPx: Int): ImageBitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -66,7 +76,7 @@ private object CoverCache {
         while (bounds.outHeight / (sample * 2) >= heightPx) sample *= 2
         val bitmap = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?.asImageBitmap() ?: return null
-        cache.put("$path@$heightPx", bitmap)
+        cache.put(key(path, heightPx), bitmap)
         return bitmap
     }
 }
@@ -83,9 +93,14 @@ fun BookCover(book: BookSummary, width: Dp) {
         .shadow(3.dp, MaterialTheme.shapes.extraSmall)
         .clip(MaterialTheme.shapes.extraSmall)
     val heightPx = with(LocalDensity.current) { (width * 1.5f).roundToPx() }
-    val bitmap by produceState(CoverCache.get(book.coverPath, heightPx), book.coverPath, heightPx) {
-        val path = book.coverPath ?: return@produceState
-        if (value == null) value = withContext(Dispatchers.IO) { CoverCache.load(path, heightPx) }
+    // One state per book and size, starting from the cached cover, so a
+    // card that changes books (Continue) never keeps the previous cover.
+    var bitmap by remember(book.id, book.coverPath, heightPx) {
+        mutableStateOf(CoverCache.get(book.coverPath, heightPx))
+    }
+    LaunchedEffect(book.id, book.coverPath, heightPx) {
+        val path = book.coverPath ?: return@LaunchedEffect
+        if (bitmap == null) bitmap = withContext(Dispatchers.IO) { CoverCache.load(path, heightPx) }
     }
     val image = bitmap
     if (image != null) {
