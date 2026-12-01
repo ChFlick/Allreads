@@ -77,4 +77,13 @@ class ExplainTest {
             server.close()
         }
     }
+
+    @Test
+    fun pointsAndMarkedWordsAreReadFromTheText() {
+        val lines = io.github.chflick.allreads.ui.reader.sectionLines("Intro.\n• *on* takes *a*\n\n• second")
+        assertEquals(listOf(false to "Intro.", true to "*on* takes *a*", true to "second"), lines)
+        val marked = io.github.chflick.allreads.ui.reader.markedWords("*on* takes *a", androidx.compose.ui.graphics.Color.Red)
+        assertEquals("on takes *a", marked.text)
+        assertEquals(1, marked.spanStyles.size)
+    }
 }

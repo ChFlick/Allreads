@@ -80,20 +80,29 @@ impl Explanation {
     }
 }
 
+/// The version of the prompt, part of the cache key: answers to an older
+/// prompt are asked again rather than shown in the old shape.
+const PROMPT_VERSION: u32 = 2;
+
 /// The instructions every question carries.
 fn system_prompt(request: &ExplainRequest) -> String {
     format!(
         "You help someone learning {source} by reading books. Answer in {answer}, briefly and \
          concretely, for a learner. Reply with one JSON object only, no other text, with these \
-         string fields:\n\
-         \"literal\": a word-for-word rendering into {answer},\n\
-         \"natural\": how one would naturally say it in {answer},\n\
-         \"why\": why the natural rendering differs from the literal one (empty if it does not),\n\
+         fields:\n\
+         \"literal\": a word-for-word rendering into {answer} (a string),\n\
+         \"natural\": the one most natural way to say it in {answer} (a string),\n\
+         \"why\": why the natural rendering differs from the literal one, as a list of at most \
+         3 short points (empty list if it does not),\n\
          \"grammar\": the grammar that matters here (forms, tenses, moods, agreement, word order, \
-         pronouns), in a few short points,\n\
+         pronouns), as a list of at most 3 short points,\n\
          \"expression\": if it is or contains an idiom, saying or set phrase, say so, give its \
-         register (casual, literary, dated...) and a near-equivalent in {answer}; else empty.\n\
-         Leave a field empty rather than guess. Quote {source} words in «».",
+         register (casual, literary, dated...) and a near-equivalent in {answer}, in one or two \
+         sentences; else empty.\n\
+         Each point is one idea in at most 20 words. Mark {source} words and phrases with \
+         asterisks, like *on a*; write {answer} meanings plainly, without quotes. Do not offer \
+         alternatives with slashes. Skip punctuation, dialogue dashes and speaker tags. Leave a \
+         field empty rather than guess.",
         source = request.source_name,
         answer = request.answer_name,
     )
@@ -166,7 +175,8 @@ fn parse(reply: &str) -> Result<Explanation, AiError> {
 /// A section as text: a string as it is, a list or an object as points.
 fn flatten(value: &Value) -> String {
     match value {
-        Value::String(text) => text.trim().to_string(),
+        // Points the model ran together in one string go on lines of their own.
+        Value::String(text) => text.trim().replace(" • ", "\n• "),
         Value::Number(number) => number.to_string(),
         Value::Array(items) => items
             .iter()
@@ -193,7 +203,7 @@ fn cache_key(provider: &str, model: &str, request: &ExplainRequest) -> Explanati
         source_lang: request.source_code.to_lowercase(),
         answer_lang: request.answer_code.to_lowercase(),
         kind: request.kind.name().to_string(),
-        model: format!("{provider}/{model}"),
+        model: format!("{provider}/{model}#{PROMPT_VERSION}"),
     }
 }
 
@@ -374,6 +384,15 @@ mod tests {
         );
         assert!(parse(r#"{"literal":"","natural":""}"#).is_err());
         assert!(parse("   ").is_err());
+    }
+
+    #[test]
+    fn points_run_together_go_on_lines_of_their_own() {
+        let answer =
+            parse(r#"{"grammar":"• *on* takes *a* • *la* goes first","why":["one","two"]}"#)
+                .unwrap();
+        assert_eq!(answer.grammar, "• *on* takes *a*\n• *la* goes first");
+        assert_eq!(answer.why, "• one\n• two");
     }
 
     #[test]

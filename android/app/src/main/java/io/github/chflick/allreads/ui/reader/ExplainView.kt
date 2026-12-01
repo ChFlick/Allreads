@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -15,7 +16,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
@@ -37,9 +45,48 @@ fun Explanation.sections(): List<Pair<String, String>> = listOf(
     AppText.get(R.string.explain_expression) to expression,
 ).filter { it.second.isNotBlank() }.ifEmpty { listOf("" to plain) }.filter { it.second.isNotBlank() }
 
-/** The answer as plain text, for a word's notes (and so its Anki card). */
+/** The answer as plain text, for a word's notes (and so its Anki card), without the word marks. */
 fun Explanation.asNotes(): String =
-    sections().joinToString("\n") { (title, text) -> if (title.isEmpty()) text else "$title: $text" }
+    sections().joinToString("\n") { (title, text) -> if (title.isEmpty()) text else "$title: $text" }.replace("*", "")
+
+/** A section's lines: points ("• ...") apart from plain text; a point's text without its bullet. */
+internal fun sectionLines(text: String): List<Pair<Boolean, String>> =
+    text.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { line ->
+        if (line.startsWith("• ") || line.startsWith("- ")) true to line.drop(2).trim() else false to line
+    }
+
+/** [text] with the book-language words the model marked as `*...*` in italics and [color]. */
+internal fun markedWords(text: String, color: Color): AnnotatedString = buildAnnotatedString {
+    // An odd asterisk at the end is shown as it is.
+    val parts = text.split('*')
+    parts.forEachIndexed { index, part ->
+        val marked = index % 2 == 1 && index < parts.lastIndex
+        when {
+            marked -> withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = color)) { append(part) }
+            index % 2 == 1 -> append("*$part")
+            else -> append(part)
+        }
+    }
+}
+
+/** One section's body: plain lines as paragraphs, points as a list with a hanging indent. */
+@Composable
+private fun SectionBody(text: String) {
+    val style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp)
+    val wordColor = MaterialTheme.colorScheme.tertiary
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        sectionLines(text).forEach { (point, line) ->
+            if (point) {
+                Row {
+                    Text("•", style = style, modifier = Modifier.width(16.dp))
+                    Text(markedWords(line, wordColor), style = style, modifier = Modifier.weight(1f))
+                }
+            } else {
+                Text(markedWords(line, wordColor), style = style)
+            }
+        }
+    }
+}
 
 /**
  * "Explain" and its answer: a button until asked, then the answer in short
@@ -74,13 +121,13 @@ fun ExplainBlock(
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         state.explanation.sections().forEach { (title, text) ->
-                            Column {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (title.isNotEmpty()) {
                                     Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 }
-                                Text(text, style = MaterialTheme.typography.bodyMedium)
+                                SectionBody(text)
                             }
                         }
                     }

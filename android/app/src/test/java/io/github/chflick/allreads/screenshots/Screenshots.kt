@@ -215,8 +215,9 @@ class Screenshots(private val dark: Boolean) {
                                         literal = "pearl",
                                         natural = "pearl",
                                         why = "",
-                                        grammar = "• une Perle: feminine noun, capitalised as a character of the fable",
-                                        expression = "Also means a gem or a treasure, as in « une perle rare » (a rare find).",
+                                        grammar = "• *une perle* is feminine: *la perle*, *une belle perle*.\n" +
+                                            "• Capitalised here, as *Perle* is a character of the fable.",
+                                        expression = "Also a gem or treasure: *une perle rare* is a rare find.",
                                         plain = "",
                                     ),
                                 ),
