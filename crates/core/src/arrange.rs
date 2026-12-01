@@ -317,5 +317,11 @@ pub fn chapter_summary(
     summary
 }
 
+mod words;
+pub use words::{
+    arrange_words, ListedWord, WordArrangement, WordCounts, WordFilter, WordSort, WordSource,
+    WordView,
+};
+
 #[cfg(test)]
 mod tests;

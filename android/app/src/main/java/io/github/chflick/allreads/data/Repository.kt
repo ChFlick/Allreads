@@ -163,6 +163,10 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
 
     suspend fun listTerms(languageCode: String): List<SavedTerm> = io { app.listTerms(languageCode) }
 
+    /** Arranges the words [listTerms] listed last for the Words screen. */
+    suspend fun arrangeWords(languageCode: String, view: uniffi.allreads_ffi.WordView): uniffi.allreads_ffi.WordArrangement =
+        io { app.arrangeWords(languageCode, view) }
+
     /** Translates with DeepL; `context` is the sentence around a word. Repeats come from the cache. */
     suspend fun translate(
         text: String,

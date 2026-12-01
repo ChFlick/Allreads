@@ -1,8 +1,6 @@
 package io.github.chflick.allreads.ui.words
 
-import io.github.chflick.allreads.ui.vocab.VOCABULARY_CHECK_SOURCE
 
-import java.text.Collator
 import io.github.chflick.allreads.data.WordSort
 import io.github.chflick.allreads.data.SettingsStore
 import androidx.annotation.StringRes
@@ -26,6 +24,14 @@ import io.github.chflick.allreads.ui.theme.longLabel
 import uniffi.allreads_ffi.WordProgress
 import uniffi.allreads_ffi.TermInput
 import uniffi.allreads_ffi.WordStatus
+import uniffi.allreads_ffi.WordArrangement
+import uniffi.allreads_ffi.WordView
+import uniffi.allreads_ffi.arrangeSavedWords
+import io.github.chflick.allreads.ui.coreName
+import kotlinx.coroutines.Job
+import uniffi.allreads_ffi.WordFilter as CoreWordFilter
+import uniffi.allreads_ffi.WordSort as CoreWordSort
+import uniffi.allreads_ffi.WordSource as CoreWordSource
 
 /** Which saved words the list shows. */
 enum class WordFilter(@StringRes private val labelId: Int) {
@@ -57,111 +63,68 @@ data class WordsState(
     val checkingForms: Boolean = false,
     /** Import sources offered by "Remove imported words…", while its dialog is open. */
     val importSources: List<ImportSourceCount>? = null,
-) {
     /**
-     * The words the list is made of. A form the vocabulary check marked
-     * ("lisait") is listed under its dictionary form ("lire"), not on its own:
-     * the check marks every form of each word, which would bury the list.
+     * The core's arrangement of the list, from the view model. It may lag a
+     * keystroke behind; previews and tests leave it null and the list is
+     * arranged from [terms] directly.
      */
-    private val listed: List<SavedTerm> by lazy { terms.filterNot { it in grouped } }
+    val arranged: WordArrangement? = null,
+) {
+    /** The search, filters and order, for the core. */
+    val view: WordView
+        get() = WordView(
+            query = query,
+            filter = CoreWordFilter.valueOf(coreName(filter)),
+            source = CoreWordSource.valueOf(coreName(source)),
+            sort = CoreWordSort.valueOf(coreName(sort)),
+            waitingOnly = waitingOnly,
+            onlyKeys = if (checkingForms) formChecks.keys.toList() else null,
+        )
 
-    /** The marked forms shown under their dictionary form; one whose word is gone stands alone. */
-    private val grouped: Set<SavedTerm> by lazy {
-        val keys = terms.mapTo(HashSet()) { it.termKey }
-        terms.filterTo(HashSet()) { it.isCheckForm() && it.lemma in keys }
-    }
+    /**
+     * What the list shows, arranged by the core. A form the vocabulary check
+     * marked ("lisait") is listed under its dictionary form ("lire"), not on
+     * its own, unless a search looks for it.
+     */
+    private val arrangement: WordArrangement by lazy { arranged ?: arrangeSavedWords(terms, view) }
 
     /** How many marked forms each dictionary form holds, for "and 12 forms". */
-    val formCounts: Map<String, Int> by lazy { grouped.groupingBy { it.lemma.orEmpty() }.eachCount() }
-
-    /** Words per filter chip, counted once per state, not on every recomposition. */
-    private val counts: Map<WordFilter, Int> by lazy {
-        listed.groupingBy { term ->
-            when (term.status) {
-                is WordStatus.Learning -> WordFilter.Learning
-                WordStatus.WellKnown -> WordFilter.Known
-                WordStatus.Ignored -> WordFilter.Ignored
-                WordStatus.New -> WordFilter.All
-            }
-        }.eachCount() + (WordFilter.All to listed.size)
-    }
+    val formCounts: Map<String, Int> by lazy { arrangement.formCounts.mapValues { it.value.toInt() } }
 
     val learningCount: Int get() = count(WordFilter.Learning)
     val knownCount: Int get() = count(WordFilter.Known)
 
     /** How many words a filter chip would show, for its label. */
-    fun count(filter: WordFilter): Int = counts[filter] ?: 0
+    fun count(filter: WordFilter): Int = with(arrangement.counts) {
+        when (filter) {
+            WordFilter.All -> all
+            WordFilter.Learning -> learning
+            WordFilter.Known -> known
+            WordFilter.Ignored -> ignored
+        }.toInt()
+    }
 
     /** Words still waiting to go to AnkiDroid. */
-    val waitingCount: Int by lazy { listed.count { it.waitingForAnki } }
+    val waitingCount: Int get() = arrangement.counts.waiting.toInt()
 
     /** Words imported from Anki, a file or the vocabulary check. */
-    val importedCount: Int by lazy { listed.count { it.importedFrom.isNotBlank() } }
+    val importedCount: Int get() = arrangement.counts.imported.toInt()
 
     /** Words the reader saved. */
-    val mineCount: Int get() = listed.size - importedCount
+    val mineCount: Int get() = arrangement.counts.mine.toInt()
 
     /** True when something narrows the list beyond the language. */
     val narrowed: Boolean get() = query.isNotBlank() || filter != WordFilter.All || waitingOnly || source != WordSource.All || checkingForms
 
     /** The terms matching the filters and search (by key or translation), in the chosen order. */
     val visible: List<SavedTerm> by lazy {
-        val q = query.trim().lowercase()
-        // A search also finds a marked form ("lisait"); otherwise it stays under its word.
-        val shown = (if (q.isEmpty()) listed else terms).filter { term ->
-            val statusMatches = when (filter) {
-                WordFilter.All -> true
-                WordFilter.Learning -> term.status is WordStatus.Learning
-                WordFilter.Known -> term.status == WordStatus.WellKnown
-                WordFilter.Ignored -> term.status == WordStatus.Ignored
-            }
-            statusMatches &&
-                (!waitingOnly || term.waitingForAnki) &&
-                source.matches(term) &&
-                (!checkingForms || term.termKey in formChecks) &&
-                (q.isEmpty() || term.termKey.contains(q) || term.translation.lowercase().contains(q))
-        }
-        sortWords(shown, sort)
+        val byId = terms.associateBy { it.id }
+        arrangement.ids.mapNotNull { byId[it] }
     }
 }
 
 /** The Mine and Imported chips: one, the other, or (neither chosen) both. */
-enum class WordSource {
-    All, Mine, Imported;
-
-    fun matches(term: SavedTerm): Boolean = when (this) {
-        All -> true
-        Mine -> term.importedFrom.isBlank()
-        Imported -> term.importedFrom.isNotBlank()
-    }
-}
-
-/** A form the vocabulary check marked, listed under its dictionary form. */
-fun SavedTerm.isCheckForm(): Boolean =
-    importedFrom == VOCABULARY_CHECK_SOURCE && !lemma.isNullOrBlank() && lemma != termKey
-
-/**
- * Orders words for the list. Ids grow as words are saved, so the highest
- * comes first for "Recently added". Alphabetical order follows the phone's
- * language rules, so "été" sorts with "ete", not after "z".
- */
-fun sortWords(words: List<SavedTerm>, sort: WordSort): List<SavedTerm> {
-    val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
-    val alphabetical = Comparator<SavedTerm> { a, b -> collator.compare(a.termKey, b.termKey) }
-    return when (sort) {
-        WordSort.Recent -> words.sortedByDescending { it.id }
-        WordSort.Alphabetical -> words.sortedWith(alphabetical)
-        WordSort.Level -> words.sortedWith(compareBy<SavedTerm> { levelRank(it.status) }.then(alphabetical))
-    }
-}
-
-/** Least known first: levels 1 to 5, then known, then ignored. */
-private fun levelRank(status: WordStatus): Int = when (status) {
-    is WordStatus.Learning -> status.level.toInt()
-    WordStatus.WellKnown -> 6
-    WordStatus.Ignored -> 7
-    WordStatus.New -> 0
-}
+enum class WordSource { All, Mine, Imported }
 
 /** PRD F17: the word list, with search and a filter by status and language. */
 class WordsViewModel(
@@ -194,7 +157,15 @@ class WordsViewModel(
             val ankiInUse = runCatching { repository.ankiDeckId() != null }.getOrDefault(false)
             runCatching { repository.listTerms(language) }
                 .map { terms -> if (ankiInUse) terms else terms.map { it.copy(waitingForAnki = false) } }
-                .onSuccess { terms -> _state.update { it.copy(terms = terms, waitingOnly = it.waitingOnly && ankiInUse) } }
+                .onSuccess { terms ->
+                    // Arranged before they're shown, so the list never sorts thousands of words itself.
+                    val view = _state.value.copy(waitingOnly = _state.value.waitingOnly && ankiInUse).view
+                    val arranged = runCatching { repository.arrangeWords(language, view) }.getOrNull()
+                    _state.update {
+                        if (it.language != language) return@update it
+                        it.copy(terms = terms, arranged = arranged, waitingOnly = it.waitingOnly && ankiInUse)
+                    }
+                }
                 .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             runCatching { repository.wordProgress(language) }.onSuccess { progress ->
                 _state.update { it.copy(progress = progress) }
@@ -207,15 +178,36 @@ class WordsViewModel(
                 val byKey = checks.associateBy { it.termKey }
                 state.copy(formChecks = byKey, checkingForms = state.checkingForms && byKey.isNotEmpty())
             }
+            arrange()
         }
     }
 
+    private var arrangeJob: Job? = null
+
+    /** Asks the core to arrange the words `listTerms` listed last for the current view. */
+    private fun arrange() {
+        val state = _state.value
+        val language = state.language ?: return
+        val view = state.view
+        arrangeJob?.cancel()
+        arrangeJob = viewModelScope.launch {
+            val arranged = runCatching { repository.arrangeWords(language, view) }.getOrNull() ?: return@launch
+            _state.update { if (it.language == language && it.view == view) it.copy(arranged = arranged) else it }
+        }
+    }
+
+    /** Changes the view, then arranges the list for it. */
+    private fun changeView(change: (WordsState) -> WordsState) {
+        _state.update(change)
+        arrange()
+    }
+
     fun chooseLanguage(code: String) {
-        _state.update { it.copy(language = code, terms = emptyList(), formChecks = emptyMap(), checkingForms = false) }
+        _state.update { it.copy(language = code, terms = emptyList(), arranged = null, formChecks = emptyMap(), checkingForms = false) }
         refresh()
     }
 
-    fun toggleCheckingForms() = _state.update { it.copy(checkingForms = !it.checkingForms) }
+    fun toggleCheckingForms() = changeView { it.copy(checkingForms = !it.checkingForms) }
 
     /** Takes the dictionary's form for a word in "Check forms" (or clears it when the word is its own). */
     fun useDictionaryForm(check: FormCheck) {
@@ -259,21 +251,21 @@ class WordsViewModel(
         }
     }
 
-    fun search(query: String) = _state.update { it.copy(query = query) }
+    fun search(query: String) = changeView { it.copy(query = query) }
 
-    fun filter(filter: WordFilter) = _state.update { it.copy(filter = filter) }
+    fun filter(filter: WordFilter) = changeView { it.copy(filter = filter) }
 
     fun sort(sort: WordSort) {
-        _state.update { it.copy(sort = sort) }
+        changeView { it.copy(sort = sort) }
         settings?.update { it.copy(wordSort = sort) }
     }
 
     /** Switches the "Waiting for AnkiDroid" filter on or off. */
-    fun toggleWaiting() = _state.update { it.copy(waitingOnly = !it.waitingOnly) }
+    fun toggleWaiting() = changeView { it.copy(waitingOnly = !it.waitingOnly) }
 
     /** Chooses Mine or Imported; choosing the chosen one again shows both. */
     fun chooseSource(source: WordSource) =
-        _state.update { it.copy(source = if (it.source == source) WordSource.All else source) }
+        changeView { it.copy(source = if (it.source == source) WordSource.All else source) }
 
     fun edit(term: SavedTerm?) = _state.update { it.copy(editing = term) }
 

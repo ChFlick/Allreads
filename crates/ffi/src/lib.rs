@@ -16,7 +16,9 @@ mod records;
 mod vocab_check;
 
 pub use app::{check_deepl_key, parse_dictionary_manifest, read_book_meta, App};
-pub use arrange::{arrange_library, chapter_summary, difficulty_band, DifficultyBand};
+pub use arrange::{
+    arrange_library, arrange_saved_words, chapter_summary, difficulty_band, DifficultyBand,
+};
 pub use catalog::parse_catalog_manifest;
 pub use error::AllreadsError;
 pub use records::{

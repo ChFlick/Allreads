@@ -51,6 +51,9 @@ pub struct App {
     /// Each book list's books with their fit, as `catalog_books` worked them
     /// out last, for arranging without sending the books back (`arrange.rs`).
     pub(crate) catalog_fits: Mutex<HashMap<String, Vec<allreads_core::arrange::ListedBook>>>,
+    /// Each language's saved words as `list_terms` listed them last, for
+    /// arranging the Words screen without sending them back (`arrange.rs`).
+    pub(crate) listed_words: Mutex<HashMap<String, Vec<allreads_core::arrange::ListedWord>>>,
 }
 
 impl App {
@@ -324,6 +327,7 @@ impl App {
             dictionaries: Mutex::new(HashMap::new()),
             catalogs: Mutex::new(HashMap::new()),
             catalog_fits: Mutex::new(HashMap::new()),
+            listed_words: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -376,8 +380,24 @@ impl App {
     pub fn list_terms(&self, language_code: String) -> Result<Vec<SavedTerm>, AllreadsError> {
         let db = self.db()?;
         let waiting = db.waiting_for_anki(&language_code)?;
-        Ok(db
-            .terms(&language_code)?
+        let terms = db.terms(&language_code)?;
+        let listed = terms
+            .iter()
+            .map(|term| allreads_core::arrange::ListedWord {
+                id: term.id,
+                term_key: term.text.clone(),
+                translation: term.translation.clone(),
+                status: term.status,
+                lemma: term.lemma.clone(),
+                imported_from: term.imported_from.clone(),
+                waiting_for_anki: waiting.contains(&term.id),
+            })
+            .collect();
+        self.listed_words
+            .lock()
+            .map_err(|_| crate::error::poisoned())?
+            .insert(language_code, listed);
+        Ok(terms
             .into_iter()
             .map(|term| {
                 let queued = waiting.contains(&term.id);
@@ -2624,6 +2644,45 @@ mod tests {
             .collect();
         assert_eq!(keys, ["chat", "homme"]);
         assert!(app.list_terms("de".into()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn arrange_words_orders_what_list_terms_listed() {
+        use crate::arrange::{WordFilter, WordSort, WordSource, WordView};
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        app.save_term(input("chat", WordStatus::Learning { level: 2 }))
+            .unwrap();
+        app.save_term(input("été", WordStatus::WellKnown)).unwrap();
+        let terms = app.list_terms("fr".into()).unwrap();
+        let view = WordView {
+            query: String::new(),
+            filter: WordFilter::All,
+            source: WordSource::All,
+            sort: WordSort::Alphabetical,
+            waiting_only: false,
+            only_keys: None,
+        };
+        let arranged = app.arrange_words("fr".into(), view.clone()).unwrap();
+        let keys: Vec<&str> = arranged
+            .ids
+            .iter()
+            .map(|id| {
+                terms
+                    .iter()
+                    .find(|t| t.id == *id)
+                    .unwrap()
+                    .term_key
+                    .as_str()
+            })
+            .collect();
+        assert_eq!(keys, ["chat", "été"]);
+        assert_eq!((arranged.counts.all, arranged.counts.learning), (2, 1));
+        let known = WordView {
+            filter: WordFilter::Known,
+            ..view
+        };
+        assert_eq!(app.arrange_words("fr".into(), known).unwrap().ids.len(), 1);
     }
 
     #[test]

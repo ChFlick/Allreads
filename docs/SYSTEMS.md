@@ -153,7 +153,7 @@ With "lire" saved, "lisait", "lu" and its other forms take its level in the read
 - **Book difficulty** uses the same levels: the library's "% new" matches what the reader colours.
 - **Fixing saved forms:** Words → "Check forms" lists saved words whose stored dictionary form the dictionary disagrees with, with one tap to take the dictionary's; the drawer offers the dictionary's candidates as chips.
 - **The vocabulary check still saves every form:** its forms come from the frequency source (Lexique), which links more forms than the dictionary's cautious pick, and they work with the switch off and before a book is counted.
-- **Switches:** Settings → Learning, "Word forms follow their word" (on by default; kept in the app's settings and passed to the core). Each import has its own checkbox, stored per word (`term.forms_follow`): words imported with it off pass nothing on.
+- **Switches:** Settings → Learning, "Word forms follow their word" (on by default; stored with the other settings in the core's database). Each import has its own checkbox, stored per word (`term.forms_follow`): words imported with it off pass nothing on.
 - **Nothing else changes:** no rows are added, the word list stays as it is, and AnkiDroid gets no cards for forms. A level picked in the drawer saves the form as its own word.
 - **Limit:** a form the dictionary files under one word can belong to another too ("été": "summer", or a form of "être").
 

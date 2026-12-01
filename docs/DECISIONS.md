@@ -161,3 +161,7 @@ The French book list is published from Wikisource's catalog feed alone, so no bo
 ## 2026-11-30: book list counts per dictionary form, top 20,000
 
 Counting every word form of 8,225 books would make a ~40 MB download. Measured on 200 sample books: counts per dictionary form, for the 20,000 most common across the list, are a third of the size and give the same share of new words for readers knowing up to 15,000 dictionary forms (words beyond count as new, which they almost always are). Storing only which words occur, without counts, was rejected: up to 26 points off for beginners. With "forms follow their word" switched off, a book list still judges forms by their dictionary form, as it no longer keeps them apart.
+
+## 2026-12-01: list rules and settings in the core
+
+Before backup and a possible iOS app, the rules that decide what a list shows moved from Kotlin into the core: settings (one JSON value in the `setting` table, so a backup of the database carries them), difficulty bands, library and book-list arranging, the word list, and chapter stats. The core keeps each list's last load (`list_terms`, `catalog_books`) so the app sends only the view (search, filters, order) and gets ids back, instead of sending thousands of words on every keystroke. Alphabetical order folds accents ("été" with "ete") rather than following the phone's collator, so both platforms agree. Kotlin keeps labels, layout and anything tied to Android (TTS, AnkiDroid, the Keystore).
