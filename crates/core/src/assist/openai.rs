@@ -11,6 +11,19 @@ pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1";
 /// Google's Gemini API, through its OpenAI-compatible endpoint.
 pub const GOOGLE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
 
+/// How a host is told to keep a model's thinking short: answers come much
+/// sooner, and an explanation needs little reasoning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Thinking {
+    /// Not sent: the host's own default.
+    Default,
+    /// OpenAI's `reasoning_effort: "low"`, which Google's endpoint also reads.
+    ReasoningEffort,
+    /// OpenRouter's `reasoning: {"effort": "low"}`, passed on to models that
+    /// think and ignored by those that do not.
+    OpenRouter,
+}
+
 /// A client for an OpenAI-compatible API.
 pub struct OpenAiCompatible {
     name: &'static str,
@@ -21,6 +34,8 @@ pub struct OpenAiCompatible {
     /// chat model, so they all count as free, and models that do not chat
     /// (embeddings, speech, images) are left out.
     google_models: bool,
+    /// How this host is asked to think little before answering.
+    thinking: Thinking,
     key: String,
     base_url: String,
     agent: ureq::Agent,
@@ -32,6 +47,7 @@ impl OpenAiCompatible {
     pub fn openrouter(key: &str) -> Self {
         OpenAiCompatible {
             key_path: "/key",
+            thinking: Thinking::OpenRouter,
             ..Self::with_base_url("openrouter", key, OPENROUTER_URL)
         }
     }
@@ -41,6 +57,7 @@ impl OpenAiCompatible {
     pub fn google(key: &str) -> Self {
         OpenAiCompatible {
             google_models: true,
+            thinking: Thinking::ReasoningEffort,
             ..Self::with_base_url("google", key, GOOGLE_URL)
         }
     }
@@ -52,6 +69,7 @@ impl OpenAiCompatible {
             name,
             key_path: "/models",
             google_models: false,
+            thinking: Thinking::Default,
             key: key.trim().to_string(),
             base_url: base_url.trim_end_matches('/').to_string(),
             agent: http_agent(),
@@ -69,6 +87,42 @@ impl OpenAiCompatible {
             .read_to_string()
             .map_err(|e| AiError::Network(e.to_string()))?;
         Ok((status, body))
+    }
+}
+
+/// True when an error body is about the thinking setting.
+fn mentions_thinking(body: &str) -> bool {
+    let message = error_message(body).to_lowercase();
+    message.contains("reasoning") || message.contains("thinking")
+}
+
+impl OpenAiCompatible {
+    /// Sends a chat request, with `thinking` kept short as this host is told to.
+    fn post_chat(
+        &self,
+        request: &ChatRequest,
+        thinking: Thinking,
+    ) -> Result<(u16, String), AiError> {
+        let mut body = json!({
+            "model": request.model,
+            "messages": [
+                {"role": "system", "content": request.system},
+                {"role": "user", "content": request.user},
+            ],
+            "temperature": 0.2,
+        });
+        match thinking {
+            Thinking::Default => {}
+            Thinking::ReasoningEffort => body["reasoning_effort"] = json!("low"),
+            Thinking::OpenRouter => body["reasoning"] = json!({"effort": "low"}),
+        }
+        Self::read(
+            self.agent
+                .post(format!("{}/chat/completions", self.base_url))
+                .header("Authorization", format!("Bearer {}", self.key))
+                .header("X-Title", "Allreads")
+                .send_json(&body),
+        )
     }
 }
 
@@ -110,21 +164,13 @@ impl AiProvider for OpenAiCompatible {
     }
 
     fn complete(&self, request: &ChatRequest) -> Result<String, AiError> {
-        let body = json!({
-            "model": request.model,
-            "messages": [
-                {"role": "system", "content": request.system},
-                {"role": "user", "content": request.user},
-            ],
-            "temperature": 0.2,
-        });
-        let (status, text) = Self::read(
-            self.agent
-                .post(format!("{}/chat/completions", self.base_url))
-                .header("Authorization", format!("Bearer {}", self.key))
-                .header("X-Title", "Allreads")
-                .send_json(&body),
-        )?;
+        let (status, text) = match self.post_chat(request, self.thinking) {
+            // A model that does not take the thinking setting is asked again without it.
+            Ok((400, body)) if self.thinking != Thinking::Default && mentions_thinking(&body) => {
+                self.post_chat(request, Thinking::Default)?
+            }
+            other => other?,
+        };
         check_status(status, &text)?;
         let value: Value =
             serde_json::from_str(&text).map_err(|e| AiError::BadResponse(e.to_string()))?;
@@ -237,7 +283,7 @@ fn google_model(id: &str) -> Option<AiModel> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::translate::mock_server::serve_once;
+    use crate::translate::mock_server::{serve, serve_once};
 
     fn request() -> ChatRequest<'static> {
         ChatRequest {
@@ -262,6 +308,51 @@ mod tests {
         assert_eq!(body["model"], "some/model:free");
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][1]["content"], "Explain « chat ».");
+    }
+
+    fn body_of(raw: &str) -> Value {
+        serde_json::from_str(&raw[raw.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+    }
+
+    #[test]
+    fn thinking_is_kept_low_as_each_host_reads_it() {
+        let reply = r#"{"choices":[{"message":{"content":"ok"}}]}"#;
+        for (thinking, field, value) in [
+            (Thinking::ReasoningEffort, "reasoning_effort", json!("low")),
+            (Thinking::OpenRouter, "reasoning", json!({"effort": "low"})),
+        ] {
+            let (url, server) = serve_once(200, reply);
+            let client = OpenAiCompatible {
+                thinking,
+                ..OpenAiCompatible::with_base_url("test", "k", &url)
+            };
+            client.complete(&request()).unwrap();
+            assert_eq!(body_of(&server.join().unwrap())[field], value);
+        }
+        let (url, server) = serve_once(200, reply);
+        OpenAiCompatible::with_base_url("test", "k", &url)
+            .complete(&request())
+            .unwrap();
+        let body = body_of(&server.join().unwrap());
+        assert!(body.get("reasoning_effort").is_none() && body.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn a_model_that_refuses_the_thinking_setting_is_asked_without_it() {
+        let (url, server) = serve(&[
+            (
+                400,
+                r#"{"error":{"message":"reasoning_effort is not supported by this model"}}"#,
+            ),
+            (200, r#"{"choices":[{"message":{"content":"ok"}}]}"#),
+        ]);
+        let client = OpenAiCompatible {
+            thinking: Thinking::ReasoningEffort,
+            ..OpenAiCompatible::with_base_url("test", "k", &url)
+        };
+        assert_eq!(client.complete(&request()).unwrap(), "ok");
+        let raw = server.join().unwrap();
+        assert!(body_of(&raw[1]).get("reasoning_effort").is_none());
     }
 
     #[test]
