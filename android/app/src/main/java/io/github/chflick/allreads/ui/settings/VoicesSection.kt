@@ -73,7 +73,10 @@ private fun ModelChoice(services: Services, engine: SpeechEngine) {
     val chosen = settings.speechModels[engine.name].orEmpty()
     val models by produceState(emptyList<uniffi.allreads_ffi.VoiceModelOption>(), engine, hints[engine], settings.localSpeechUrl) {
         val service = CloudSpeech.serviceFor(engine, settings.localSpeechUrl) ?: return@produceState
-        val key = withContext(Dispatchers.IO) { services.apiKeys.voiceKey(engine) } ?: if (engine == SpeechEngine.Local) "" else return@produceState
+        val key = withContext(Dispatchers.IO) {
+            services.apiKeys.voiceKey(engine)
+                ?: if (engine == SpeechEngine.OpenRouter) services.apiKeys.aiKey(io.github.chflick.allreads.data.AiProviderChoice.OpenRouter) else null
+        } ?: if (engine == SpeechEngine.Local) "" else return@produceState
         value = runCatching { services.repository.voiceModels(service, key) }.getOrDefault(emptyList())
     }
     val usual = AppText.get(R.string.voice_model_usual, engine.defaultModel.ifBlank { AppText.get(R.string.voice_model_default) })
@@ -165,8 +168,11 @@ private fun VoiceKeyFields(services: Services, engine: SpeechEngine, optional: B
     var checking by remember(engine) { mutableStateOf(false) }
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
+    val aiHints by services.apiKeys.aiKeyHints.collectAsStateWithLifecycle()
+    val sharedHint = aiHints[io.github.chflick.allreads.data.AiProviderChoice.OpenRouter]?.takeIf { engine == SpeechEngine.OpenRouter && hint == null }
     Text(
         hint?.let { AppText.get(R.string.ai_key_saved, it) }
+            ?: sharedHint?.let { AppText.get(R.string.voice_uses_explain_key, it) }
             ?: AppText.get(if (optional) R.string.voice_key_optional else R.string.ai_no_key),
         style = MaterialTheme.typography.bodyMedium,
     )
@@ -212,5 +218,7 @@ private fun modelsHint(engine: SpeechEngine): Int? = when (engine) {
     SpeechEngine.ElevenLabs -> R.string.elevenlabs_models_hint
     SpeechEngine.MiniMax -> R.string.minimax_models_hint
     SpeechEngine.Gradium -> R.string.gradium_models_hint
+    SpeechEngine.Cartesia -> R.string.cartesia_models_hint
+    SpeechEngine.OpenRouter -> R.string.openrouter_voice_models_hint
     else -> null
 }

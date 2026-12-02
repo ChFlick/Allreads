@@ -605,4 +605,9 @@
     <string name="gradium_models_hint">Gradium has one model; each voice speaks one language, so only the book\'s are listed.</string>
     <string name="voice_word_model">Model for single words</string>
     <string name="voice_word_model_hint">Used when a single word or short phrase is read (with the same voice). Flash and Turbo v2.5 can be told the book\'s language, so a word like \"pain\" is not read as English; Multilingual v2 cannot.</string>
+    <string name="cartesia_key_help">Create an API key in Cartesia\'s playground (API Keys). The free plan includes a monthly allowance.</string>
+    <string name="cartesia_models_hint">Each Cartesia voice speaks one language, so only the book\'s are listed. The book\'s language is sent along, which helps single words.</string>
+    <string name="openrouter_voice_key_help">OpenRouter\'s speech models (Fish Audio, HeyGen…) use your OpenRouter key. The key saved for Explain is used unless you save another here.</string>
+    <string name="openrouter_voice_models_hint">Free models are listed first. Fish Audio speaks 80+ languages and takes the language from the text. The voice is optional: leave it empty for the model\'s own, or paste a voice id from Fish Audio\'s voice library.</string>
+    <string name="voice_uses_explain_key">Using the OpenRouter key saved for Explain (ends in %1$s)</string>
 </resources>

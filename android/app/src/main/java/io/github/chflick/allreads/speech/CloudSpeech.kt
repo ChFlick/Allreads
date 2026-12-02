@@ -41,12 +41,17 @@ class CloudSpeech(
             SpeechEngine.ElevenLabs -> VoiceService.ElevenLabs
             SpeechEngine.Gradium -> VoiceService.Gradium
             SpeechEngine.MiniMax -> VoiceService.MiniMax
+            SpeechEngine.Cartesia -> VoiceService.Cartesia
+            SpeechEngine.OpenRouter -> VoiceService.OpenRouter
             SpeechEngine.Local -> localUrl.trim().takeIf { it.isNotEmpty() }?.let { VoiceService.Local(it) }
         }
     }
 
-    /** The key for an engine; a local server may need none. */
-    private suspend fun key(engine: SpeechEngine): String? = withContext(Dispatchers.IO) { apiKeys.voiceKey(engine) }
+    /** The key for an engine; a local server may need none. OpenRouter also takes the key saved for Explain. */
+    private suspend fun key(engine: SpeechEngine): String? = withContext(Dispatchers.IO) {
+        apiKeys.voiceKey(engine)
+            ?: if (engine == SpeechEngine.OpenRouter) apiKeys.aiKey(io.github.chflick.allreads.data.AiProviderChoice.OpenRouter) else null
+    }
 
     /** The service's voices for a language, the most fitting first. */
     suspend fun voices(engine: SpeechEngine, settings: AppSettings, localeTag: String, fresh: Boolean = false): List<SpeechVoice> {
@@ -55,6 +60,8 @@ class CloudSpeech(
         val cacheKey = "${engine.name}:${settings.localSpeechUrl}:$language"
         if (!fresh) voiceLists[cacheKey]?.let { return it }
         val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else return emptyList()
+        // OpenRouter has no voice list: a voice id (e.g. from Fish Audio) is typed, or none.
+        if (engine == SpeechEngine.OpenRouter) return emptyList()
         val voices = repository.voiceList(service, key, language).map { voice ->
             SpeechVoice(voice.id, voice.language ?: localeTag, offline = false, label = voice.name.ifBlank { voice.id })
         }
@@ -72,7 +79,8 @@ class CloudSpeech(
         val language = localeTag.substringBefore('-').lowercase()
         val voice = settings.cloudVoices["${engine.name}:$language"]
             ?: voices(engine, settings, localeTag).firstOrNull()?.name
-            ?: throw VoiceNotReady("Choose a ${engine.label} voice in Settings → Read aloud.")
+            // OpenRouter's models speak with their default voice when none is given.
+            ?: if (engine == SpeechEngine.OpenRouter) "" else throw VoiceNotReady("Choose a ${engine.label} voice in Settings → Read aloud.")
         // A single word or short phrase (it comes with its sentence) may use its own
         // model: ElevenLabs' Multilingual v2 cannot be told the language, Flash v2.5 can.
         val sentenceModel = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }

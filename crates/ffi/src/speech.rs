@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use allreads_core::speech::{
-    self as core, ElevenLabs, Gradium, MiniMax, OpenAiSpeech, VoiceProvider,
+    self as core, Cartesia, ElevenLabs, Gradium, MiniMax, OpenAiSpeech, VoiceProvider,
 };
 
 use crate::app::App;
@@ -16,6 +16,9 @@ pub enum VoiceService {
     ElevenLabs,
     Gradium,
     MiniMax,
+    Cartesia,
+    /// OpenRouter's speech models (Fish Audio, HeyGen…).
+    OpenRouter,
     /// An OpenAI-compatible speech server, e.g. `http://192.168.1.20:8880/v1`.
     Local {
         base_url: String,
@@ -28,6 +31,8 @@ impl VoiceService {
             VoiceService::ElevenLabs => Box::new(ElevenLabs::new(key)),
             VoiceService::Gradium => Box::new(Gradium::new(key)),
             VoiceService::MiniMax => Box::new(MiniMax::new(key)),
+            VoiceService::Cartesia => Box::new(Cartesia::new(key)),
+            VoiceService::OpenRouter => Box::new(OpenAiSpeech::openrouter(key)),
             VoiceService::Local { base_url } => Box::new(OpenAiSpeech::new(base_url, key)),
         }
     }

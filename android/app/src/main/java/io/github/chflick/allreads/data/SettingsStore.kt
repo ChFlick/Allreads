@@ -67,6 +67,8 @@ enum class SpeechEngine(
     ElevenLabs("ElevenLabs", "elevenlabs", "https://elevenlabs.io/app/settings/api-keys", "eleven_multilingual_v2", R.string.elevenlabs_permissions, "eleven_flash_v2_5"),
     Gradium("Gradium", "gradium", "https://gradium.ai", "default", R.string.gradium_key_help),
     MiniMax("MiniMax", "minimax", "https://www.minimax.io/platform", "speech-2.8-hd", R.string.minimax_key_help),
+    Cartesia("Cartesia", "cartesia", "https://play.cartesia.ai/keys", "sonic-3", R.string.cartesia_key_help),
+    OpenRouter("OpenRouter", "openrouter", "https://openrouter.ai/keys", "fish-audio/s2.1-pro-free:free", R.string.openrouter_voice_key_help),
     Local("Local speech server", "local", null, "", R.string.local_key_help),
 }
 

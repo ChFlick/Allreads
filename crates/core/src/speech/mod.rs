@@ -1,4 +1,5 @@
-//! Read-aloud voices from online services (ElevenLabs, Gradium, MiniMax) and
+//! Read-aloud voices from online services (ElevenLabs, Gradium, MiniMax,
+//! Cartesia, OpenRouter's speech models) and
 //! from a speech server on the reader's own network (any OpenAI-compatible
 //! `/audio/speech`, e.g. Kokoro-FastAPI or LocalAI), behind one small trait
 //! so more can be added, as for "Explain". The phone's own voices stay on the
@@ -9,6 +10,7 @@
 //! per call from the Android Keystore; they are never stored or logged.
 
 pub mod cache;
+pub mod cartesia;
 pub mod elevenlabs;
 pub mod gradium;
 pub mod minimax;
@@ -21,6 +23,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 pub use cache::{cached_audio, speak_cached};
+pub use cartesia::Cartesia;
 pub use elevenlabs::ElevenLabs;
 pub use gradium::Gradium;
 pub use minimax::MiniMax;
@@ -470,6 +473,73 @@ mod tests {
         assert_eq!(u32::from_le_bytes(fixed[40..44].try_into().unwrap()), 4);
         // Not a WAV file: left as it is.
         assert_eq!(fix_wav_lengths(b"ID3abc".to_vec()), b"ID3abc");
+    }
+
+    #[test]
+    fn cartesia_speaks_in_the_book_s_language_and_lists_its_voices() {
+        let (url, server) = serve(&[
+            (200, "ID3MP3"),
+            (
+                200,
+                r#"{"data":[{"id":"a1","name":"Hélène","language":"fr"},{"id":"b2","name":"Jack","language":"en"}],"has_more":true}"#,
+            ),
+            (
+                200,
+                r#"{"data":[{"id":"c3","name":"Antoine","language":"fr"}],"has_more":false}"#,
+            ),
+        ]);
+        let client = Cartesia::with_base_url("ck", &url);
+        let audio = client.synthesize(&request()).unwrap();
+        assert_eq!(audio.extension, "mp3");
+        let voices = client.voices("fr-FR").unwrap();
+        assert_eq!(
+            voices.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+            ["c3", "a1"]
+        );
+        let raw = server.join().unwrap();
+        assert!(raw[0].starts_with("POST /tts/bytes"));
+        assert!(raw[0].contains("Bearer ck"));
+        assert!(raw[0]
+            .to_lowercase()
+            .contains("cartesia-version: 2026-08-14"));
+        let body = body_of(&raw[0]);
+        assert_eq!(
+            (body["model_id"].as_str(), body["language"].as_str()),
+            (Some("sonic-3"), Some("fr"))
+        );
+        assert_eq!(body["voice"]["id"], "v1");
+        assert!(raw[2].contains("starting_after=b2"));
+    }
+
+    #[test]
+    fn openrouter_speaks_with_its_free_model_and_lists_only_speech_models() {
+        let (url, server) = serve(&[
+            (200, "MP3"),
+            (
+                200,
+                r#"{"data":[{"id":"openai/gpt-5","name":"GPT-5","architecture":{"output_modalities":["text"]}},
+                            {"id":"fish-audio/s2.1-pro","name":"S2.1 Pro","architecture":{"output_modalities":["audio"]}},
+                            {"id":"fish-audio/s2.1-pro-free:free","name":"S2.1 Pro Free","architecture":{"output_modalities":["audio"]}}]}"#,
+            ),
+        ]);
+        let client = OpenAiSpeech::openrouter_at(&url, "or-key");
+        client
+            .synthesize(&SpeechRequest {
+                voice: "",
+                ..request()
+            })
+            .unwrap();
+        let models = client.models().unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["fish-audio/s2.1-pro-free:free", "fish-audio/s2.1-pro"]
+        );
+        let raw = server.join().unwrap();
+        let body = body_of(&raw[0]);
+        assert_eq!(body["model"], openai::OPENROUTER_DEFAULT_MODEL);
+        // No voice chosen: none is sent, and the model's default speaks.
+        assert!(body.get("voice").is_none());
+        assert!(raw[0].contains("Bearer or-key"));
     }
 
     /// Counts how often it is asked.
