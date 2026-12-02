@@ -56,8 +56,14 @@ class AnkiDroidBridge(context: Context) : AnkiBridge {
             runCatching { api.updateNoteTags(noteId, tags) }.getOrDefault(false)
     }
 
-    override fun findNote(noteTypeId: Long, word: String): Long? =
-        api.findDuplicateNotes(noteTypeId, word)?.firstOrNull()?.id
+    override fun findNote(noteTypeId: Long, sentence: String): Long? {
+        // AnkiDroid's duplicate check looks at the first field only, so search the
+        // Sentence field instead, then check the note type and the exact text.
+        val search = "\"Sentence:${ankiSearchEscape(sentence)}\""
+        return query(search, withFields = true)
+            .firstOrNull { it.noteTypeId == noteTypeId && it.fields.getOrNull(SENTENCE_FIELD) == sentence }
+            ?.id
+    }
 
     override fun fieldNames(noteTypeId: Long): List<String> =
         runCatching { api.getFieldList(noteTypeId)?.toList() }.getOrNull().orEmpty()
@@ -138,5 +144,13 @@ class AnkiDroidBridge(context: Context) : AnkiBridge {
     companion object {
         const val PERMISSION: String = AddContentApi.READ_WRITE_PERMISSION
         const val PACKAGE = "com.ichi2.anki"
+    }
+}
+
+/** Escapes text for an Anki search inside double quotes: backslash, quote and the wildcards. */
+internal fun ankiSearchEscape(text: String): String = buildString {
+    for (c in text) {
+        if (c == '\\' || c == '"' || c == '*' || c == '_') append('\\')
+        append(c)
     }
 }

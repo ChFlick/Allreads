@@ -43,8 +43,12 @@ interface AnkiBridge {
     /** Replaces a note's fields and tags; `false` if the note no longer exists. */
     fun updateNote(noteId: Long, fields: List<String>, tags: Set<String>): Boolean
 
-    /** A note of this type whose first field (Word) is `word`, if one exists. */
-    fun findNote(noteTypeId: Long, word: String): Long?
+    /**
+     * A note of this type whose Sentence field is exactly `sentence`, if one
+     * exists. Matching on the sentence, not the word, keeps a second card for
+     * the same word from being taken for the first one.
+     */
+    fun findNote(noteTypeId: Long, sentence: String): Long?
 
     /** A note type's field names, in order; empty if it does not exist. */
     fun fieldNames(noteTypeId: Long): List<String>
@@ -71,3 +75,6 @@ interface AnkiBridge {
 
 /** The tag on cards of words forgotten in Allreads, whose cards were suspended. */
 const val FORGOTTEN_TAG = "allreads-forgotten"
+
+/** The index of the Sentence field in Allreads' note type (see `FIELDS` in the core's anki module). */
+const val SENTENCE_FIELD = 3

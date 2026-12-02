@@ -18,20 +18,21 @@ class FakeQueue : SyncStore {
     val links = mutableMapOf<Long, Long>()
     val failures = mutableMapOf<Long, Int>()
 
-    fun save(termId: Long, word: String, translation: String) {
-        queue[termId] = AnkiNote(termId, cardId = termId, queueId = termId, languageCode = "fr", noteId = links[termId],
-            fields = listOf(word, "", translation, "<b>$word</b>", "", ""), tags = listOf("allreads", "fr"))
+    /** Queues a card: its id doubles as the note's queue id, and its sentence is the Sentence field. */
+    fun save(cardId: Long, word: String, translation: String, sentence: String = "<b>$word</b>") {
+        queue[cardId] = AnkiNote(cardId, cardId = cardId, queueId = cardId, languageCode = "fr", noteId = links[cardId],
+            fields = listOf(word, "", translation, sentence, "", ""), tags = listOf("allreads", "fr"))
     }
 
     override suspend fun deckId() = deck
     override suspend fun pendingNotes() = queue.values.toList()
     override suspend fun waitingCount() = queue.size
     override suspend fun recordPush(note: AnkiNote, noteId: Long, deckId: Long) {
-        links[note.termId] = noteId
-        queue.remove(note.termId)
+        links[note.cardId] = noteId
+        queue.remove(note.cardId)
     }
     override suspend fun recordFailure(note: AnkiNote) {
-        failures.merge(note.termId, 1, Int::plus)
+        failures.merge(note.cardId, 1, Int::plus)
     }
 
     /** Note ids of forgotten words waiting to be suspended. */
@@ -145,5 +146,28 @@ class AnkiSyncTest {
         assertEquals(false, fresh == old)
         assertEquals(null, anki.noteTags(old))
         assertEquals(false, anki.noteTags(fresh)?.contains(FORGOTTEN_TAG))
+    }
+
+    @Test
+    fun twoCardsOfOneWordBecomeTwoNotes() = runBlocking {
+        queue.save(1, "lit", "bed", "Il dort dans son <b>lit</b>.")
+        queue.save(2, "lit", "reads", "Il <b>lit</b> un livre.")
+        assertEquals(SyncResult.Done(pushed = 2, failed = 0), sync.drain())
+        assertEquals(2, anki.notes.size)
+        assertEquals(setOf("bed", "reads"), anki.notes.values.map { it.fields[2] }.toSet())
+        assert(queue.links.getValue(1) != queue.links.getValue(2))
+    }
+
+    @Test
+    fun aRequeuedCardUpdatesItsOwnNoteOnly() = runBlocking {
+        queue.save(1, "lit", "bed", "Il dort dans son <b>lit</b>.")
+        queue.save(2, "lit", "reads", "Il <b>lit</b> un livre.")
+        sync.drain()
+        val second = queue.links.getValue(2)
+        queue.save(2, "lit", "reads a book", "Il <b>lit</b> un livre.")
+        assertEquals(SyncResult.Done(pushed = 1, failed = 0), sync.drain())
+        assertEquals(2, anki.notes.size)
+        assertEquals("reads a book", anki.notes.getValue(second).fields[2])
+        assertEquals("bed", anki.notes.getValue(queue.links.getValue(1)).fields[2])
     }
 }
