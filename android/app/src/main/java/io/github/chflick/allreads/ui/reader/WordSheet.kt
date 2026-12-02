@@ -5,6 +5,7 @@ import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.res.stringResource
 import io.github.chflick.allreads.R
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.Switch
 import io.github.chflick.allreads.data.CardLayout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.CornerRadius
@@ -153,6 +154,8 @@ fun WordSheet(
     onExplain: (fresh: Boolean) -> Unit = {},
     onAddCard: (meaning: String) -> Unit = {},
     onSaveCard: (card: SavedCard, meaning: String) -> Unit = { _, _ -> },
+    onSaveFamily: (WordStatus) -> Unit = {},
+    onSaveCardNotes: (card: SavedCard, notes: String) -> Unit = { _, _ -> },
     editCards: Boolean = false,
     onUpdateCard: (card: SavedCard, meaning: String, notes: String) -> Unit = { _, _, _ -> },
     onDeleteCard: (card: SavedCard) -> Unit = {},
@@ -178,6 +181,8 @@ fun WordSheet(
             onExplain = onExplain,
             onAddCard = onAddCard,
             onSaveCard = onSaveCard,
+            onSaveFamily = onSaveFamily,
+            onSaveCardNotes = onSaveCardNotes,
             editCards = editCards,
             onUpdateCard = onUpdateCard,
             onDeleteCard = onDeleteCard,
@@ -206,6 +211,8 @@ fun WordSheetContent(
     onExplain: (fresh: Boolean) -> Unit = {},
     onAddCard: (meaning: String) -> Unit = {},
     onSaveCard: (card: SavedCard, meaning: String) -> Unit = { _, _ -> },
+    onSaveFamily: (WordStatus) -> Unit = {},
+    onSaveCardNotes: (card: SavedCard, notes: String) -> Unit = { _, _ -> },
     editCards: Boolean = false,
     onUpdateCard: (card: SavedCard, meaning: String, notes: String) -> Unit = { _, _, _ -> },
     onDeleteCard: (card: SavedCard) -> Unit = {},
@@ -318,7 +325,20 @@ fun WordSheetContent(
         // "New" on a form coloured through its word cannot be saved (new is not
         // stored): it explains where the level comes from instead.
         var followsHint by remember(word.text) { mutableStateOf(false) }
-        val selectLevel: (WordStatus) -> Unit = { choice ->
+        // A form of a saved word ("lisait" of "lire"): the levels change the family,
+        // unless "Only this form" is on.
+        var onlyThisForm by remember(word.text) { mutableStateOf(false) }
+        val familyMode = word.family != null && word.saved == null && !onlyThisForm && draft.lastSaved == null
+        val selectLevel: (WordStatus) -> Unit = selectLevel@{ choice ->
+            if (familyMode) {
+                // "New" would forget the whole family: it explains instead.
+                followsHint = choice == WordStatus.New
+                if (choice != WordStatus.New) {
+                    justSaved = choice
+                    onSaveFamily(choice)
+                }
+                return@selectLevel
+            }
             followsHint = choice == WordStatus.New && draft.lastSaved == null && word.follows != null
             draft.status = choice
             if (choice != WordStatus.New || draft.lastSaved != null) {
@@ -342,19 +362,49 @@ fun WordSheetContent(
         }
         // Not saved, but coloured through its word ("lisait" through "lire"): say so;
         // a level picked below gives it its own.
-        word.follows?.takeIf { word.saved == null && justSaved == null }?.let { lemma ->
+        val family = word.family?.takeIf { word.saved == null }
+        if (family != null) {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+                Text(
+                    buildAnnotatedString {
+                        append(stringResource(R.string.form_of) + " ")
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(family.displayText) }
+                        family.translation.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+        } else {
+            word.follows?.takeIf { word.saved == null && justSaved == null }?.let { lemma ->
+                Text(
+                    stringResource(R.string.level_through, word.status.longLabel(), lemma),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (familyMode && family != null) {
             Text(
-                stringResource(R.string.level_through, word.status.longLabel(), lemma),
-                style = MaterialTheme.typography.bodySmall,
+                stringResource(R.string.level_of_family, family.displayText),
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         LevelBar(
             // A level taken from its word shows as that level; tapping one saves it as the form's own.
-            selected = draft.status.takeIf { draft.lastSaved != null }
+            selected = if (familyMode) word.status
+            else draft.status.takeIf { draft.lastSaved != null }
                 ?: word.status.takeIf { word.follows != null && justSaved == null },
             onSelect = selectLevel,
         )
+        if (family != null && draft.lastSaved == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.only_this_form), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = onlyThisForm, onCheckedChange = { onlyThisForm = it })
+            }
+        }
         word.follows?.takeIf { followsHint }?.let { lemma ->
             Text(
                 stringResource(R.string.follows_hint, lemma),
@@ -405,12 +455,13 @@ fun WordSheetContent(
         // --- Pull the drawer up for more context ---
         // A word saved without a sentence (an import) has none to show.
         val dark = LocalDarkTheme.current
-        val mark = (draft.status.takeIf { draft.lastSaved != null } ?: WordStatus.New).highlight(dark)
+        // A form of a saved word shows in its family's level, as in the reader.
+        val mark = (draft.status.takeIf { draft.lastSaved != null } ?: word.status.takeIf { familyMode } ?: WordStatus.New).highlight(dark)
             ?: MaterialTheme.colorScheme.surfaceContainerHighest
         // In Words the cards below are the sentences, so the sentence is not shown on its own.
         val sentenceText = word.sentence.takeIf { it.isNotBlank() && !editCards }?.let { sentenceWithWord(it, word.text, mark) }
         // A saved word met in a sentence: the sentence is its card (or the card it could have).
-        val asCard = !editCards && word.saved != null && sentenceText != null
+        val asCard = !editCards && (word.saved != null || familyMode) && sentenceText != null
         if (sentenceText != null) {
             Text(stringResource(R.string.in_this_sentence), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
         }
@@ -423,6 +474,8 @@ fun WordSheetContent(
                     draft.notes = it
                     draft.typed = true
                 },
+                // A family's card shown on a form: its notes are the card's, saved at once.
+                onCardNotes = if (familyMode) onSaveCardNotes else null,
                 meanings = meaningChoices(word, translation),
                 onAddCard = onAddCard,
                 onSaveCard = onSaveCard,
@@ -448,31 +501,34 @@ fun WordSheetContent(
                     draft.typed = true
                 }
             }
-            EditableRow(AppText.get(R.string.dictionary_form), draft.lemma, placeholder = AppText.get(R.string.add_one)) {
-                draft.lemma = it
-                draft.typed = true
-            }
-            // The dictionary's candidates, likeliest first ("suis": être, suivre): one tap
-            // picks one. Phrases and the word itself are left out.
-            // Compared as the dictionary keys words: any case, either apostrophe.
-            fun keyOf(text: String) = text.trim().lowercase().replace('’', '\'')
-            val own = keyOf(word.saved?.termKey ?: word.text)
-            val candidates = word.dictionary?.forms.orEmpty().map { it.lemma }
-                .filter { it.isNotBlank() && ' ' !in it && keyOf(it) != own }
-                .distinctBy(::keyOf)
-                .take(4)
-            val chosen = keyOf(draft.lemma)
-            if (candidates.isNotEmpty() && (candidates.size > 1 || keyOf(candidates.first()) != chosen)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                    candidates.forEach { candidate ->
-                        FilterChip(
-                            selected = keyOf(candidate) == chosen,
-                            onClick = {
-                                draft.lemma = candidate
-                                draft.typed = true
-                            },
-                            label = { Text(candidate) },
-                        )
+            // The family names the dictionary form, so a form of it has nothing to set here.
+            if (!familyMode) {
+                EditableRow(AppText.get(R.string.dictionary_form), draft.lemma, placeholder = AppText.get(R.string.add_one)) {
+                    draft.lemma = it
+                    draft.typed = true
+                }
+                // The dictionary's candidates, likeliest first ("suis": être, suivre): one tap
+                // picks one. Phrases and the word itself are left out.
+                // Compared as the dictionary keys words: any case, either apostrophe.
+                fun keyOf(text: String) = text.trim().lowercase().replace('’', '\'')
+                val own = keyOf(word.saved?.termKey ?: word.text)
+                val candidates = word.dictionary?.forms.orEmpty().map { it.lemma }
+                    .filter { it.isNotBlank() && ' ' !in it && keyOf(it) != own }
+                    .distinctBy(::keyOf)
+                    .take(4)
+                val chosen = keyOf(draft.lemma)
+                if (candidates.isNotEmpty() && (candidates.size > 1 || keyOf(candidates.first()) != chosen)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                        candidates.forEach { candidate ->
+                            FilterChip(
+                                selected = keyOf(candidate) == chosen,
+                                onClick = {
+                                    draft.lemma = candidate
+                                    draft.typed = true
+                                },
+                                label = { Text(candidate) },
+                            )
+                        }
                     }
                 }
             }
@@ -540,6 +596,7 @@ private fun SentenceCard(
     sentence: AnnotatedString,
     notes: String,
     onNotes: (String) -> Unit,
+    onCardNotes: ((SavedCard, String) -> Unit)?,
     meanings: List<MeaningChoice>,
     onAddCard: (String) -> Unit,
     onSaveCard: (SavedCard, String) -> Unit,
@@ -568,7 +625,11 @@ private fun SentenceCard(
                 sentenceText()
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     MeaningRow(stringResource(R.string.card_meaning), card.meaning) { onSaveCard(card, it) }
-                    EditableRow(AppText.get(R.string.notes), notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false, onChange = onNotes)
+                    if (onCardNotes != null) {
+                        MeaningRow(AppText.get(R.string.notes), card.notes, allowBlank = true) { onCardNotes(card, it) }
+                    } else {
+                        EditableRow(AppText.get(R.string.notes), notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false, onChange = onNotes)
+                    }
                 }
                 HorizontalDivider(color = outline)
                 AnkiState(card.anki, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))

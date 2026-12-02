@@ -68,6 +68,11 @@ data class SelectedWord(
     val isPhrase: Boolean = false,
     /** The word's cards, oldest first: the sentence it was met in, and the meanings it has elsewhere. */
     val cards: List<SavedCard> = emptyList(),
+    /**
+     * The saved dictionary form an unsaved form belongs to ("lire" for "lisait"):
+     * its level is the family's, and [cards] are the family's cards.
+     */
+    val family: SavedTerm? = null,
     /** Dictionary phrases around a tapped word, e.g. "pierre précieuse", to save instead. */
     val phraseSuggestions: List<PhraseChoice> = emptyList(),
     /** "Explain" for this word or phrase, once asked. */
@@ -335,7 +340,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         selectJob?.cancel()
         selectJob = viewModelScope.launch {
             val saved = runCatching { repository.findTerm(language, text) }.getOrNull()
-            val cards = saved?.let { runCatching { repository.cardsForTerm(it.id) }.getOrNull() }.orEmpty()
+            // An unsaved form coloured through its word belongs to that word's family.
+            val family = follows?.takeIf { saved == null }?.let { lemma -> runCatching { repository.findTerm(language, lemma) }.getOrNull() }
+            val owner = saved ?: family
+            val cards = owner?.let { runCatching { repository.cardsForTerm(it.id) }.getOrNull() }.orEmpty()
             val selected = SelectedWord(
                 text = text,
                 sentence = row.sentence,
@@ -347,6 +355,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 isPhrase = isPhrase,
                 follows = follows.takeIf { saved == null },
                 cards = cards,
+                family = family,
             )
             _state.update { it.copy(selected = selected) }
             if (services.settings.settings.value.speakOnTap) speakWord()
@@ -356,7 +365,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             // saved word met in a sentence it has no card for: its saved meaning may not fit here
             // ("lit" saved as "bed", read in "il lit un livre").
             val hasCardHere = cards.any { it.sentence.trim() == row.sentence.trim() }
-            if (saved?.translation.isNullOrBlank() || (saved != null && !hasCardHere)) translateSelected()
+            if (owner?.translation.isNullOrBlank() || (owner != null && !hasCardHere)) translateSelected()
         }
     }
 
@@ -527,13 +536,47 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     }
 
     /**
+     * Sets the level of the family the drawer's form belongs to ("lire" for
+     * "lisait"): the form and all the family's forms take it in the reader.
+     */
+    fun saveFamilyLevel(status: WordStatus) {
+        val selected = _state.value.selected ?: return
+        val family = selected.family ?: return
+        val language = _state.value.book?.languageCode ?: return
+        viewModelScope.launch {
+            val result = runCatching { repository.setTermStatus(language, family.termKey, status) }
+            _state.update { state ->
+                val current = state.selected?.takeIf { it.text == selected.text } ?: return@update state
+                state.copy(
+                    selected = if (result.isSuccess) current.copy(status = status, family = family.copy(status = status)) else current,
+                    message = result.exceptionOrNull()?.let(::describe),
+                )
+            }
+            reloadStatuses()
+            if (result.isSuccess) services.syncAnki { reloadCards() }
+        }
+    }
+
+    /** Changes a card's notes, for a family's card shown on one of its forms. */
+    fun saveCardNotes(card: SavedCard, notes: String) {
+        val owner = _state.value.selected?.let { it.saved ?: it.family } ?: return
+        viewModelScope.launch {
+            val result = runCatching {
+                repository.updateCard(card.id, with(repository) { card.asInput(notes = notes.trim()) })
+                repository.cardsForTerm(owner.id)
+            }
+            showCards(result)
+        }
+    }
+
+    /**
      * Adds a card for the drawer's sentence, with `meaning`. The drawer then
      * shows that card; it is sent to AnkiDroid like any card added by hand.
      */
     fun addSentenceCard(meaning: String) {
         val state = _state.value
         val selected = state.selected ?: return
-        val saved = selected.saved ?: return
+        val saved = selected.saved ?: selected.family ?: return
         val book = state.book ?: return
         val sentenceTranslation = (state.translations[selected.rowKey] as? SentenceTranslation.Shown)?.text.orEmpty()
         viewModelScope.launch {
@@ -547,6 +590,8 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                         sourceBook = book.title,
                         sourceChapter = state.chapterTitle.orEmpty(),
                         notes = "",
+                        // A card of the family made from this form: the note teaches the form.
+                        form = if (selected.saved == null) selected.text else "",
                     ),
                 )
                 repository.cardsForTerm(saved.id)
@@ -557,7 +602,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /** Changes a card's meaning, from the drawer's pencil. */
     fun saveCardMeaning(card: SavedCard, meaning: String) {
-        val saved = _state.value.selected?.saved ?: return
+        val saved = _state.value.selected?.let { it.saved ?: it.family } ?: return
         viewModelScope.launch {
             val result = runCatching {
                 repository.updateCard(card.id, with(repository) { card.asInput(meaning = meaning.trim()) })
@@ -581,10 +626,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /** Reads the drawer word's cards again, so their AnkiDroid state shows after a send. */
     private suspend fun reloadCards() {
-        val saved = _state.value.selected?.saved ?: return
+        val saved = _state.value.selected?.let { it.saved ?: it.family } ?: return
         val cards = runCatching { repository.cardsForTerm(saved.id) }.getOrNull() ?: return
         _state.update { state ->
-            val current = state.selected?.takeIf { it.saved?.id == saved.id } ?: return@update state
+            val current = state.selected?.takeIf { (it.saved ?: it.family)?.id == saved.id } ?: return@update state
             state.copy(selected = current.copy(cards = cards))
         }
     }

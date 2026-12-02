@@ -571,4 +571,7 @@
     <string name="checking_forms_note">Checking dictionary forms: use the dictionary\'s or keep yours</string>
     <string name="check">Check</string>
     <string name="in_anki_count">In AnkiDroid %1$d</string>
+    <string name="form_of">Form of</string>
+    <string name="level_of_family">Level of %1$s and its forms</string>
+    <string name="only_this_form">Only this form</string>
 </resources>
