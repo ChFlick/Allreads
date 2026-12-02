@@ -1,0 +1,336 @@
+//! Read-aloud voices from online services ("ElevenLabs", "Gradium") and
+//! from a speech server on the reader's own network (any OpenAI-compatible
+//! `/audio/speech`, e.g. Kokoro-FastAPI or LocalAI), behind one small trait
+//! so more can be added, as for "Explain". The phone's own voices stay on the
+//! Android side.
+//!
+//! Audio is cached on disk by provider, model, voice and text, so a sentence
+//! is fetched (and paid for) once and replays offline. API keys are passed in
+//! per call from the Android Keystore; they are never stored or logged.
+
+pub mod cache;
+pub mod elevenlabs;
+pub mod gradium;
+pub mod openai;
+
+use std::io::Read;
+use std::time::Duration;
+
+use serde_json::Value;
+use thiserror::Error;
+
+pub use cache::{cached_audio, speak_cached};
+pub use elevenlabs::ElevenLabs;
+pub use gradium::Gradium;
+pub use openai::OpenAiSpeech;
+
+/// Errors from a voice service. None of them contain the API key.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+pub enum SpeechError {
+    #[error("could not reach the voice service: {0}")]
+    Network(String),
+    #[error("the voice service rejected the API key")]
+    Unauthorized,
+    /// The account's characters or credits are used up.
+    #[error("the voice service has no credits left for this")]
+    NoCredits,
+    #[error("the voice service is busy; try again in a moment")]
+    RateLimited,
+    #[error("the voice service answered HTTP {status}: {message}")]
+    Http { status: u16, message: String },
+    #[error("unexpected answer from the voice service: {0}")]
+    BadResponse(String),
+    #[error("could not keep the audio: {0}")]
+    Storage(String),
+}
+
+/// What to say, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpeechRequest<'a> {
+    pub text: &'a str,
+    /// The service's id for the voice.
+    pub voice: &'a str,
+    /// The service's model, or empty for its usual one.
+    pub model: &'a str,
+    /// The text's language code, e.g. `fr`.
+    pub language: &'a str,
+}
+
+/// Spoken audio, as the service sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Audio {
+    pub bytes: Vec<u8>,
+    /// The file extension for its format: `mp3` or `wav`.
+    pub extension: &'static str,
+}
+
+/// A voice a service offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceInfo {
+    pub id: String,
+    pub name: String,
+    /// Its language, when the service says; multilingual voices have none.
+    pub language: Option<String>,
+}
+
+/// A voice service.
+pub trait VoiceProvider {
+    /// A stable name, part of the audio cache's key.
+    fn name(&self) -> &'static str;
+
+    /// Speaks the text.
+    ///
+    /// # Errors
+    /// Returns a `SpeechError` if the service cannot be reached or refuses.
+    fn synthesize(&self, request: &SpeechRequest) -> Result<Audio, SpeechError>;
+
+    /// The voices that can speak `language` (e.g. `fr`), the most fitting first.
+    ///
+    /// # Errors
+    /// Returns a `SpeechError` if the list cannot be fetched.
+    fn voices(&self, language: &str) -> Result<Vec<VoiceInfo>, SpeechError>;
+
+    /// Checks that the key is accepted, before it is saved.
+    ///
+    /// # Errors
+    /// Returns `Unauthorized` for a key the service refuses.
+    fn check_key(&self) -> Result<(), SpeechError>;
+}
+
+/// The HTTP client for voice services: speech can take a few seconds.
+pub(crate) fn http_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(60)))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .proxy(None)
+        .build()
+        .into()
+}
+
+/// A finished response's status and body bytes.
+pub(crate) fn read(
+    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<(u16, Vec<u8>), SpeechError> {
+    let mut response = response.map_err(|e| SpeechError::Network(e.to_string()))?;
+    let status = response.status().as_u16();
+    let mut bytes = Vec::new();
+    response
+        .body_mut()
+        .as_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|e| SpeechError::Network(e.to_string()))?;
+    Ok((status, bytes))
+}
+
+/// Turns an error status into a `SpeechError`, with the service's message.
+/// A refused key whose message is about quota counts as no credits
+/// (ElevenLabs answers 401 "quota_exceeded").
+pub(crate) fn check_status(status: u16, body: &[u8]) -> Result<(), SpeechError> {
+    if (200..300).contains(&status) {
+        return Ok(());
+    }
+    let message = error_message(body);
+    let about_quota =
+        message.to_lowercase().contains("quota") || message.to_lowercase().contains("credit");
+    Err(match status {
+        401 | 403 if about_quota => SpeechError::NoCredits,
+        401 | 403 => SpeechError::Unauthorized,
+        402 => SpeechError::NoCredits,
+        429 => SpeechError::RateLimited,
+        _ => SpeechError::Http { status, message },
+    })
+}
+
+/// The service's error message from a JSON body (`detail`, `message`,
+/// `error`), or the start of the body.
+fn error_message(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return text.chars().take(200).collect();
+    };
+    let candidates = [
+        &value["detail"]["message"],
+        &value["detail"]["status"],
+        &value["detail"],
+        &value["message"],
+        &value["error"]["message"],
+        &value["error"],
+    ];
+    candidates
+        .iter()
+        .find_map(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| text.chars().take(200).collect())
+}
+
+/// The language part of a code: `fr` for `fr-FR` or `fr_fr`.
+pub(crate) fn language_part(code: &str) -> String {
+    code.split(['-', '_']).next().unwrap_or("").to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::translate::mock_server::{serve, serve_once};
+
+    fn request() -> SpeechRequest<'static> {
+        SpeechRequest {
+            text: "Le chat dort.",
+            voice: "v1",
+            model: "",
+            language: "fr",
+        }
+    }
+
+    fn body_of(raw: &str) -> Value {
+        serde_json::from_str(&raw[raw.find("\r\n\r\n").unwrap() + 4..]).unwrap()
+    }
+
+    #[test]
+    fn elevenlabs_speaks_with_its_key_and_multilingual_model() {
+        let (url, server) = serve_once(200, "MP3BYTES");
+        let audio = ElevenLabs::with_base_url("sk-el", &url)
+            .synthesize(&request())
+            .unwrap();
+        assert_eq!(
+            (audio.bytes.as_slice(), audio.extension),
+            (&b"MP3BYTES"[..], "mp3")
+        );
+        let raw = server.join().unwrap();
+        assert!(raw.starts_with("POST /text-to-speech/v1?output_format=mp3_44100_128"));
+        assert!(raw.to_lowercase().contains("xi-api-key: sk-el"));
+        assert_eq!(body_of(&raw)["model_id"], elevenlabs::DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn elevenlabs_errors_and_voices() {
+        let (url, server) = serve(&[
+            (
+                401,
+                r#"{"detail":{"status":"quota_exceeded","message":"This request exceeds your quota"}}"#,
+            ),
+            (
+                401,
+                r#"{"detail":{"status":"invalid_api_key","message":"Invalid API key"}}"#,
+            ),
+            (
+                200,
+                r#"{"voices":[{"voice_id":"a","name":"Rachel","labels":{"language":"en"}},
+                              {"voice_id":"b","name":"Zoé","labels":{"language":"fr"}}]}"#,
+            ),
+        ]);
+        let client = ElevenLabs::with_base_url("k", &url);
+        assert_eq!(client.synthesize(&request()), Err(SpeechError::NoCredits));
+        assert_eq!(
+            client.synthesize(&request()),
+            Err(SpeechError::Unauthorized)
+        );
+        let voices = client.voices("fr-FR").unwrap();
+        // The French voice first, then the others, which speak French too.
+        assert_eq!(
+            voices.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn gradium_speaks_lists_its_language_s_voices_and_checks_keys() {
+        let (url, server) = serve(&[
+            (200, "RIFFWAVE"),
+            (
+                200,
+                r#"[{"uid":"x1","name":"Emma","language":"en"},{"uid":"x2","name":"Élise","language":"fr"}]"#,
+            ),
+            (401, r#"{"detail":"Invalid API key"}"#),
+        ]);
+        let client = Gradium::with_base_url("g-key", &url);
+        let audio = client.synthesize(&request()).unwrap();
+        assert_eq!(audio.extension, "wav");
+        let voices = client.voices("fr").unwrap();
+        assert_eq!(voices.len(), 1);
+        assert_eq!(
+            (voices[0].id.as_str(), voices[0].name.as_str()),
+            ("x2", "Élise")
+        );
+        assert_eq!(client.check_key(), Err(SpeechError::Unauthorized));
+        let raw = server.join().unwrap();
+        assert!(raw[0].starts_with("POST /post/speech/tts"));
+        assert!(raw[0].to_lowercase().contains("x-api-key: g-key"));
+        let body = body_of(&raw[0]);
+        assert_eq!(
+            (body["voice_id"].as_str(), body["output_format"].as_str()),
+            (Some("v1"), Some("wav"))
+        );
+        assert!(raw[1].starts_with("GET /voices/?limit=0&include_catalog=1"));
+        assert!(raw[2].starts_with("GET /usages/credits"));
+    }
+
+    #[test]
+    fn a_local_server_needs_no_key_and_may_list_no_voices() {
+        let (url, server) = serve(&[
+            (200, "MP3"),
+            (404, "Not Found"),
+            (200, r#"{"voices":["ff_siwis","af_heart"]}"#),
+            (404, "Not Found"),
+        ]);
+        let client = OpenAiSpeech::new(&format!("{url}/v1/"), "");
+        client.synthesize(&request()).unwrap();
+        assert!(client.voices("fr").unwrap().is_empty());
+        let voices = client.voices("fr").unwrap();
+        assert_eq!(voices[0].id, "ff_siwis");
+        client.check_key().unwrap();
+        let raw = server.join().unwrap();
+        assert!(raw[0].starts_with("POST /v1/audio/speech"));
+        assert!(!raw[0].to_lowercase().contains("authorization"));
+        let body = body_of(&raw[0]);
+        assert_eq!(
+            (body["input"].as_str(), body["voice"].as_str()),
+            (Some("Le chat dort."), Some("v1"))
+        );
+        assert!(raw[1].starts_with("GET /v1/audio/voices"));
+        assert!(raw[3].starts_with("GET /v1/models"));
+    }
+
+    /// Counts how often it is asked.
+    struct Counting(Cell<u32>);
+
+    impl VoiceProvider for Counting {
+        fn name(&self) -> &'static str {
+            "counting"
+        }
+        fn synthesize(&self, request: &SpeechRequest) -> Result<Audio, SpeechError> {
+            self.0.set(self.0.get() + 1);
+            Ok(Audio {
+                bytes: request.text.as_bytes().to_vec(),
+                extension: "mp3",
+            })
+        }
+        fn voices(&self, _language: &str) -> Result<Vec<VoiceInfo>, SpeechError> {
+            Ok(Vec::new())
+        }
+        fn check_key(&self) -> Result<(), SpeechError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_sentence_is_fetched_once_and_then_played_from_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Counting(Cell::new(0));
+        let first = speak_cached(&provider, dir.path(), &request()).unwrap();
+        let again = speak_cached(&provider, dir.path(), &request()).unwrap();
+        assert_eq!(first, again);
+        assert_eq!(provider.0.get(), 1);
+        assert_eq!(std::fs::read(&first).unwrap(), b"Le chat dort.");
+        // Another voice is another file.
+        let other = SpeechRequest {
+            voice: "v2",
+            ..request()
+        };
+        assert_ne!(speak_cached(&provider, dir.path(), &other).unwrap(), first);
+        assert_eq!(provider.0.get(), 2);
+    }
+}
