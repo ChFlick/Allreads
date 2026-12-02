@@ -35,17 +35,30 @@ struct FormReadings {
 }
 
 impl FormReadings {
-    /// The text to store for this form. If the lemma's table has a reading for
-    /// the form, the form's own page is ignored: its one lumped reading lists
-    /// every cell's tags and would swallow the precise readings. Without a
-    /// table reading (participles, some plurals) the page's reading is all we have.
+    /// The text to store for this form. A reading from the form's own page
+    /// that contains a table reading is the lumped one (it lists every cell's
+    /// tags) and would swallow the precise readings, so it is dropped. Other
+    /// page readings say something the table does not ("archaic …", or a form
+    /// the table lacks, such as some participles) and are kept.
     fn to_store(&self) -> String {
-        let has_table = self.from_table.iter().any(|tags| !tags.is_empty());
-        if has_table {
-            merge_tags(&self.from_table)
-        } else {
-            merge_tags(&self.from_sense)
+        let words = |tags: &str| -> BTreeSet<String> {
+            tags.split_whitespace().map(String::from).collect()
+        };
+        let table: Vec<BTreeSet<String>> = self
+            .from_table
+            .iter()
+            .map(|tags| words(tags))
+            .filter(|set| !set.is_empty())
+            .collect();
+        let mut kept = self.from_table.clone();
+        for reading in &self.from_sense {
+            let set = words(reading);
+            let lumped = table.iter().any(|cell| cell.is_subset(&set));
+            if !lumped {
+                kept.insert(reading.clone());
+            }
         }
+        merge_tags(&kept)
     }
 }
 
@@ -214,6 +227,18 @@ mod tests {
         assert_eq!(
             readings.to_store(),
             "first-person indicative present singular; indicative present singular third-person"
+        );
+    }
+
+    #[test]
+    fn a_sense_reading_the_table_lacks_is_kept() {
+        let readings = FormReadings {
+            from_table: sets(&["first-person indicative present singular"]),
+            from_sense: sets(&["archaic past singular"]),
+        };
+        assert_eq!(
+            readings.to_store(),
+            "archaic past singular; first-person indicative present singular"
         );
     }
 

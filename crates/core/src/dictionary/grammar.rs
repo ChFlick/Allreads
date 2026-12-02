@@ -116,8 +116,10 @@ fn describe_reading(reading: &str) -> String {
     let has = |tag: &str| tags.contains(&tag);
 
     // Wiktionary's tables mark imperatives as "present", but an imperative is
-    // always present, so saying so adds nothing ("imperative, 2nd sg.").
-    let imperative = has("imperative");
+    // always present, so saying so adds nothing ("imperative, 2nd sg."). Only
+    // when imperative is the only mood: joined with the indicative, "present"
+    // belongs to the indicative.
+    let imperative = has("imperative") && MOODS.iter().filter(|m| has(m)).count() == 1;
     let tenses: Vec<&str> = TENSES
         .iter()
         .copied()
@@ -253,6 +255,16 @@ mod tests {
                  imperative present second-person singular"
             ),
             "present indicative & subjunctive, 1st/3rd sg. · imperative, 2nd sg."
+        );
+    }
+
+    #[test]
+    fn a_present_imperative_joined_with_the_indicative_keeps_its_tense() {
+        assert_eq!(
+            describe_readings(
+                "second-person indicative present singular; imperative present second-person singular"
+            ),
+            "present indicative & imperative, 2nd sg."
         );
     }
 
