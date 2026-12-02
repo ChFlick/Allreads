@@ -409,6 +409,7 @@ impl App {
             Default::default()
         };
         let terms = db.terms(&language_code)?;
+        let summaries = db.card_summaries(&language_code)?;
         let listed = terms
             .iter()
             .map(|term| allreads_core::arrange::ListedWord {
@@ -429,8 +430,11 @@ impl App {
             .into_iter()
             .map(|term| {
                 let queued = waiting.contains(&term.id);
+                let summary = summaries.get(&term.id).cloned().unwrap_or_default();
                 SavedTerm {
                     waiting_for_anki: queued,
+                    card_count: u32::try_from(summary.count).unwrap_or(u32::MAX),
+                    card_meanings: summary.meanings,
                     ..SavedTerm::from(term)
                 }
             })
@@ -1999,6 +2003,74 @@ mod tests {
         })
         .unwrap();
         assert_eq!(app.cards_for_term(saved.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_words_list_shows_each_words_card_count_and_meanings() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let word = app
+            .save_term(input("lit", WordStatus::Learning { level: 2 }))
+            .unwrap();
+        for meaning in ["bed", "reads", "bed"] {
+            app.add_card(
+                word.id,
+                CardInput {
+                    meaning: meaning.into(),
+                    sentence: format!("Une phrase : {meaning}."),
+                    ..CardInput::default()
+                },
+            )
+            .unwrap();
+        }
+        let listed = app.list_terms("fr".into()).unwrap();
+        let row = listed.iter().find(|t| t.term_key == "lit").unwrap();
+        assert_eq!(row.card_count, 3);
+        // Distinct meanings, in the order the cards were made.
+        assert_eq!(row.card_meanings, ["bed", "reads"]);
+    }
+
+    #[test]
+    fn an_edited_or_deleted_card_reaches_the_anki_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let word = app
+            .save_term(input("lit", WordStatus::Learning { level: 2 }))
+            .unwrap();
+        let card = app
+            .add_card(
+                word.id,
+                CardInput {
+                    meaning: "bed".into(),
+                    sentence: "Il dort dans son lit.".into(),
+                    ..CardInput::default()
+                },
+            )
+            .unwrap();
+        let queued = app.pending_anki_notes().unwrap();
+        app.record_anki_push(card, queued[0].queue_id, 900, 1)
+            .unwrap();
+        assert!(app.pending_anki_notes().unwrap().is_empty());
+
+        // Edited in the Words editor: its note is updated.
+        app.update_card(
+            card,
+            CardInput {
+                meaning: "bunk".into(),
+                sentence: "Il dort dans son lit.".into(),
+                ..CardInput::default()
+            },
+        )
+        .unwrap();
+        let notes = app.pending_anki_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].note_id, Some(900));
+        assert_eq!(notes[0].fields[2], "bunk");
+
+        // Deleted: its note is suspended after the Undo window.
+        app.delete_card(card).unwrap();
+        assert!(app.cards_for_term(word.id).unwrap().is_empty());
+        assert_eq!(app.pending_anki_suspends(0).unwrap(), [900]);
     }
 
     #[test]

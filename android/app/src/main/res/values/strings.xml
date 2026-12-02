@@ -537,4 +537,7 @@
     <string name="edit_the_meaning">Edit the meaning</string>
     <string name="cards_for_this_word">Cards for this word (%1$d)</string>
     <string name="add_card_for_this_sentence">+ Card for this sentence</string>
+    <string name="no_cards_yet">No cards yet. A card is made when the word is saved in a sentence at levels 1 to 4.</string>
+    <string name="delete_card">Delete this card</string>
+    <string name="cards_count">%1$d cards</string>
 </resources>

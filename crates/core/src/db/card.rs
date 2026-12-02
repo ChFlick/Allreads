@@ -1,6 +1,8 @@
 //! Sentence cards: one card per sentence a word was met in, each with its own
 //! meaning. A word keeps its status; its cards keep what is about the sentence.
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::term::{Status, NOW_MS};
@@ -17,6 +19,14 @@ pub struct CardFields {
     pub source_book: String,
     pub source_chapter: String,
     pub notes: String,
+}
+
+/// What the Words screen shows of a word's cards: how many there are and
+/// their distinct, non-blank meanings, oldest card first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardSummary {
+    pub count: usize,
+    pub meanings: Vec<String>,
 }
 
 /// A saved card.
@@ -148,6 +158,35 @@ impl Database {
             .conn()
             .query_row(&sql, [card_id], card_from_row)
             .optional()?)
+    }
+
+    /// The card summary of every word in a language that has cards, by word
+    /// id, in one query for the whole Words list.
+    ///
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn card_summaries(
+        &self,
+        language_code: &str,
+    ) -> Result<HashMap<i64, CardSummary>, DbError> {
+        let mut statement = self.conn().prepare(
+            "SELECT c.term_id, c.meaning FROM card c JOIN term t ON t.id = c.term_id
+             WHERE t.language_code = ?1 ORDER BY c.id",
+        )?;
+        let rows = statement.query_map([language_code], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut summaries: HashMap<i64, CardSummary> = HashMap::new();
+        for row in rows {
+            let (term_id, meaning) = row?;
+            let summary = summaries.entry(term_id).or_default();
+            summary.count += 1;
+            let meaning = meaning.trim();
+            if !meaning.is_empty() && !summary.meanings.iter().any(|m| m == meaning) {
+                summary.meanings.push(meaning.to_string());
+            }
+        }
+        Ok(summaries)
     }
 
     /// The cards of a word, oldest first.

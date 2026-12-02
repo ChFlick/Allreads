@@ -226,6 +226,27 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                 explanation = explanation,
             ),
             explainAvailable = explainAvailable,
+            editCards = true,
+            onUpdateCard = { card, meaning, notes ->
+                val services = services ?: return@WordSheet
+                scope.launch {
+                    runCatching {
+                        services.repository.updateCard(card.id, with(services.repository) { card.asInput(meaning = meaning, notes = notes) })
+                    }
+                    cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards)
+                    viewModel.refresh()
+                    services.syncAnki()
+                }
+            },
+            onDeleteCard = { card ->
+                val services = services ?: return@WordSheet
+                scope.launch {
+                    runCatching { services.repository.deleteCard(card.id) }
+                    cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards)
+                    viewModel.refresh()
+                    services.syncAnki()
+                }
+            },
             onExplain = { fresh ->
                 val services = services ?: return@WordSheet
                 explanation = ExplainState.Loading
@@ -298,13 +319,20 @@ private fun TermRow(
             }
             // "believe · croire": a form says which word it belongs to.
             val lemma = term.lemma?.takeIf { it.isNotBlank() && it != term.termKey }
-            if (term.translation.isNotBlank() || lemma != null) {
+            // The word's own meaning, then the meanings of its cards: "bed; reads".
+            val meanings = (listOf(term.translation) + term.cardMeanings).filter { it.isNotBlank() }.distinct()
+            val cardsLabel = if (term.cardCount > 1u) stringResource(R.string.cards_count, term.cardCount.toInt()) else null
+            if (meanings.isNotEmpty() || lemma != null || cardsLabel != null) {
                 Text(
                     buildAnnotatedString {
-                        append(term.translation)
+                        append(meanings.joinToString("; "))
                         if (lemma != null) {
-                            if (term.translation.isNotBlank()) append(" · ")
+                            if (meanings.isNotEmpty()) append(" · ")
                             withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(lemma) }
+                        }
+                        if (cardsLabel != null) {
+                            if (meanings.isNotEmpty() || lemma != null) append(" · ")
+                            append(cardsLabel)
                         }
                     },
                     style = MaterialTheme.typography.bodyMedium,

@@ -301,6 +301,49 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun wordsWithCards() = shot {
+        val withCards = listOf(
+            SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
+            SavedTerm(41, "fr", "lire", "lire", WordStatus.Learning(4u), "to read", null, "", false, cardCount = 1u, cardMeanings = listOf("to read")),
+        )
+        WordsContent(
+            state = WordsState(languages = listOf("fr"), language = "fr", terms = withCards + Samples.terms, filter = WordFilter.All),
+            snackbar = SnackbarHostState(),
+            onLanguage = {},
+            onSearch = {},
+            onFilter = {},
+            onEdit = {},
+        )
+    }
+
+    @Test
+    fun wordsEditorCards() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lit",
+                    sentence = "Il lit un livre.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
+                    cards = listOf(
+                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place"),
+                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", ""),
+                    ),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+                editCards = true,
+            )
+        }
+    }
+
+    @Test
     fun wordsCheckForms() = shot {
         val check = "Vocabulary check"
         val marked = listOf(

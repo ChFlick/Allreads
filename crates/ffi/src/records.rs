@@ -246,6 +246,12 @@ pub struct SavedTerm {
     pub imported_from: String,
     /// Still waiting to be sent to `AnkiDroid` (filled by `list_terms` only).
     pub waiting_for_anki: bool,
+    /// How many cards the word has, and their distinct meanings (filled by
+    /// `list_terms` only).
+    #[uniffi(default = 0)]
+    pub card_count: u32,
+    #[uniffi(default = [])]
+    pub card_meanings: Vec<String>,
 }
 
 impl From<Term> for SavedTerm {
@@ -260,6 +266,8 @@ impl From<Term> for SavedTerm {
             lemma: term.lemma,
             imported_from: term.imported_from,
             waiting_for_anki: false,
+            card_count: 0,
+            card_meanings: Vec::new(),
         }
     }
 }
