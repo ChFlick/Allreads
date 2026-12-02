@@ -2,6 +2,7 @@ package io.github.chflick.allreads.screenshots
 
 import io.github.chflick.allreads.ui.reader.ExplainState
 import uniffi.allreads_ffi.Explanation
+import uniffi.allreads_ffi.CardAnkiState
 import uniffi.allreads_ffi.SavedCard
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.platform.LocalContext
@@ -145,7 +146,7 @@ class Screenshots(private val dark: Boolean) {
                     status = WordStatus.Learning(2u),
                     saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
                     machineTranslation = "reads",
-                    cards = listOf(SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "")),
+                    cards = listOf(SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "", CardAnkiState.SENT)),
                 ),
                 onTranslate = {},
                 speakingWord = false,
@@ -169,8 +170,8 @@ class Screenshots(private val dark: Boolean) {
                     status = WordStatus.Learning(2u),
                     saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
                     cards = listOf(
-                        SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "a sleeping place"),
-                        SavedCard(2, 1, "reads", "Il lit un livre.", "", "", "", ""),
+                        SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT),
+                        SavedCard(2, 1, "reads", "Il lit un livre.", "", "", "", "", CardAnkiState.WAITING),
                     ),
                 ),
                 onTranslate = {},
@@ -327,8 +328,8 @@ class Screenshots(private val dark: Boolean) {
                     status = WordStatus.Learning(2u),
                     saved = SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
                     cards = listOf(
-                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place"),
-                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", ""),
+                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT),
+                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", "", CardAnkiState.WAITING),
                     ),
                 ),
                 onTranslate = {},

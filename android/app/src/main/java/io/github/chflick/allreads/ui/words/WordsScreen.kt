@@ -235,7 +235,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                     }
                     cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards)
                     viewModel.refresh()
-                    services.syncAnki()
+                    services.syncAnki { cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards) }
                 }
             },
             onDeleteCard = { card ->
@@ -244,7 +244,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                     runCatching { services.repository.deleteCard(card.id) }
                     cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards)
                     viewModel.refresh()
-                    services.syncAnki()
+                    services.syncAnki { cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards) }
                 }
             },
             onExplain = { fresh ->

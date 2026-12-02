@@ -29,16 +29,33 @@ pub struct CardSummary {
     pub meanings: Vec<String>,
 }
 
+/// Where a card stands with `AnkiDroid`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CardAnki {
+    /// Never sent, and not waiting: a known word's card, or one of a word
+    /// imported with its own card in Anki.
+    #[default]
+    NotSent,
+    /// Waiting to be sent, or to be sent again after an edit.
+    Waiting,
+    /// Sent, and nothing waiting: the note in `AnkiDroid` is up to date.
+    Sent,
+}
+
 /// A saved card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub id: i64,
     pub term_id: i64,
     pub fields: CardFields,
+    /// Read with the card; ignored when a card is written.
+    pub anki: CardAnki,
 }
 
 const COLUMNS: &str = "id, term_id, meaning, sentence, sentence_translation, source_book, \
-     source_chapter, notes";
+     source_chapter, notes, \
+     EXISTS (SELECT 1 FROM anki_note n WHERE n.card_id = card.id), \
+     EXISTS (SELECT 1 FROM anki_outbox o WHERE o.card_id = card.id)";
 
 impl Database {
     /// Adds a card to a word and returns the card's id. A word can have any
@@ -281,6 +298,11 @@ fn card_from_row(row: &Row) -> rusqlite::Result<Card> {
             source_chapter: row.get(6)?,
             notes: row.get(7)?,
         },
+        anki: match (row.get::<_, bool>(8)?, row.get::<_, bool>(9)?) {
+            (_, true) => CardAnki::Waiting,
+            (true, false) => CardAnki::Sent,
+            (false, false) => CardAnki::NotSent,
+        },
     })
 }
 
@@ -389,6 +411,20 @@ mod tests {
         db.set_term_status("fr", "chat", Status::Learning(2))
             .unwrap();
         assert_eq!(queued(&db), [cards[0].id]);
+    }
+
+    #[test]
+    fn a_card_says_whether_it_is_waiting_or_in_anki() {
+        let db = french_db();
+        let id = db.save_term(&new_term("lit", Status::Learning(2))).unwrap();
+        let card = db.add_card(id, &fields("bed", "Il dort.")).unwrap();
+        assert_eq!(db.card(card).unwrap().unwrap().anki, CardAnki::Waiting);
+        let queue_id = db.anki_queue().unwrap()[0].queue_id;
+        db.record_anki_push(card, queue_id, 501, 7).unwrap();
+        assert_eq!(db.card(card).unwrap().unwrap().anki, CardAnki::Sent);
+        // Edited: waiting again, to update the note.
+        db.update_card(card, &fields("a bed", "Il dort.")).unwrap();
+        assert_eq!(db.cards_for_term(id).unwrap()[0].anki, CardAnki::Waiting);
     }
 
     #[test]

@@ -576,7 +576,17 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 message = result.exceptionOrNull()?.let(::describe),
             )
         }
-        if (result.isSuccess) services.syncAnki()
+        if (result.isSuccess) services.syncAnki { reloadCards() }
+    }
+
+    /** Reads the drawer word's cards again, so their AnkiDroid state shows after a send. */
+    private suspend fun reloadCards() {
+        val saved = _state.value.selected?.saved ?: return
+        val cards = runCatching { repository.cardsForTerm(saved.id) }.getOrNull() ?: return
+        _state.update { state ->
+            val current = state.selected?.takeIf { it.saved?.id == saved.id } ?: return@update state
+            state.copy(selected = current.copy(cards = cards))
+        }
     }
 
     /** PRD F8: marks every new word from `fromBlock` to the chapter's end as known. */

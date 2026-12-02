@@ -263,6 +263,7 @@ pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::card::CardAnki;
     use crate::db::term::{NewTerm, Status};
     use crate::db::tests_support::french_db;
     use crate::text::test_rules::builtin;
@@ -373,6 +374,7 @@ mod tests {
             id: 9,
             term_id: 1,
             fields,
+            anki: CardAnki::default(),
         };
         let note = build_note(&term, &card, &builtin("fr"), 1, Some(9));
         assert_eq!(note.fields[1], "&lt;chat&gt;");
@@ -398,6 +400,7 @@ mod tests {
             id: 1,
             term_id: 1,
             fields: CardFields::default(),
+            anki: CardAnki::default(),
         };
         let note = build_note(&term, &card, &builtin("fr"), 1, None);
         assert_eq!(note.fields[3], "<b>Chat</b>");

@@ -84,8 +84,11 @@ class Services(
     /** A link or text shared to the app ("Share → Allreads"), waiting for the library to import it. */
     val sharedImport = MutableStateFlow<SharedImport?>(null)
 
-    /** Pushes queued words to AnkiDroid in the background; words that fail stay queued. */
-    fun syncAnki() {
-        scope.launch { runCatching { ankiSync.drain() } }
+    /** Sends what is queued to AnkiDroid in the background; [onDone] runs afterwards, sent or not (to show cards' new state). */
+    fun syncAnki(onDone: suspend () -> Unit = {}) {
+        scope.launch {
+            runCatching { ankiSync.drain() }
+            runCatching { onDone() }
+        }
     }
 }

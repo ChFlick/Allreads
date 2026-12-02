@@ -545,4 +545,7 @@
     <string name="other_meaning">✎ Other</string>
     <string name="make_card_with">Make a card with “%1$s”</string>
     <string name="other_cards_of_this_word">Other cards of this word</string>
+    <string name="card_in_anki">✓ In AnkiDroid</string>
+    <string name="card_waiting_for_anki">Waiting for AnkiDroid</string>
+    <string name="card_not_sent">Not sent to AnkiDroid</string>
 </resources>

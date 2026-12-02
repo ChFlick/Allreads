@@ -1,6 +1,6 @@
 //! The plain records and enums that cross into Kotlin.
 
-use allreads_core::db::card::{Card, CardFields};
+use allreads_core::db::card::{Card, CardAnki, CardFields};
 use allreads_core::db::term::{Status, Term};
 
 use crate::error::AllreadsError;
@@ -212,6 +212,19 @@ pub struct SavedCard {
     pub source_book: String,
     pub source_chapter: String,
     pub notes: String,
+    /// Where it stands with `AnkiDroid`.
+    pub anki: CardAnkiState,
+}
+
+/// Where a card stands with `AnkiDroid`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CardAnkiState {
+    /// Never sent and not waiting (a known word's card, or an imported word's).
+    NotSent,
+    /// Waiting to be sent, or sent again after an edit.
+    Waiting,
+    /// In `AnkiDroid` and up to date.
+    Sent,
 }
 
 impl From<Card> for SavedCard {
@@ -225,6 +238,11 @@ impl From<Card> for SavedCard {
             source_book: card.fields.source_book,
             source_chapter: card.fields.source_chapter,
             notes: card.fields.notes,
+            anki: match card.anki {
+                CardAnki::NotSent => CardAnkiState::NotSent,
+                CardAnki::Waiting => CardAnkiState::Waiting,
+                CardAnki::Sent => CardAnkiState::Sent,
+            },
         }
     }
 }

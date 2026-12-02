@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import io.github.chflick.allreads.ui.theme.StatusChip
 import io.github.chflick.allreads.ui.theme.longLabel
 import io.github.chflick.allreads.ui.theme.wordStatusChoices
+import uniffi.allreads_ffi.CardAnkiState
 import uniffi.allreads_ffi.SavedCard
 import uniffi.allreads_ffi.WordStatus
 
@@ -487,6 +488,17 @@ fun WordSheetContent(
     }
 }
 
+/** Where a card stands with AnkiDroid, as one short line. */
+@Composable
+private fun AnkiState(state: CardAnkiState, modifier: Modifier = Modifier) {
+    val (text, colour) = when (state) {
+        CardAnkiState.SENT -> stringResource(R.string.card_in_anki) to MaterialTheme.colorScheme.primary
+        CardAnkiState.WAITING -> stringResource(R.string.card_waiting_for_anki) to MaterialTheme.colorScheme.onSurfaceVariant
+        CardAnkiState.NOT_SENT -> stringResource(R.string.card_not_sent) to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(text, style = MaterialTheme.typography.labelMedium, color = colour, modifier = modifier)
+}
+
 /** A meaning to offer for a new card, and where it came from (shown small before it). */
 private data class MeaningChoice(val text: String, val source: String?)
 
@@ -553,6 +565,8 @@ private fun SentenceCard(
                     MeaningRow(stringResource(R.string.card_meaning), card.meaning) { onSaveCard(card, it) }
                     EditableRow(AppText.get(R.string.notes), notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false, onChange = onNotes)
                 }
+                HorizontalDivider(color = outline)
+                AnkiState(card.anki, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
             }
         }
     } else {
@@ -638,7 +652,10 @@ private fun SentenceCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(other.meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(other.meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        AnkiState(other.anki)
+                    }
                 }
             }
         }
@@ -677,8 +694,9 @@ private fun CardsEditor(
                 }
                 MeaningRow(stringResource(R.string.card_meaning), card.meaning) { onUpdate(card, it, card.notes) }
                 MeaningRow(AppText.get(R.string.notes), card.notes, allowBlank = true) { onUpdate(card, card.meaning, it) }
-                TextButton(onClick = { onDelete(card) }, modifier = Modifier.align(Alignment.End)) {
-                    Text(stringResource(R.string.delete_card))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnkiState(card.anki, Modifier.weight(1f))
+                    TextButton(onClick = { onDelete(card) }) { Text(stringResource(R.string.delete_card)) }
                 }
             }
         }
