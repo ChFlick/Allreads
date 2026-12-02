@@ -6,7 +6,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    check_status, http_agent, read, Audio, SpeechError, SpeechRequest, VoiceInfo, VoiceProvider,
+    check_status, http_agent, read, Audio, SpeechError, SpeechRequest, VoiceInfo, VoiceModel,
+    VoiceProvider,
 };
 
 /// The model asked for when none is chosen; local servers mostly ignore it.
@@ -119,5 +120,37 @@ impl VoiceProvider for OpenAiSpeech {
             return Ok(());
         }
         check_status(status, &bytes)
+    }
+
+    /// The server's models (`/models`, as OpenAI lists them), where it has the list.
+    fn models(&self) -> Result<Vec<VoiceModel>, SpeechError> {
+        let (status, bytes) = read(
+            self.with_key(self.agent.get(format!("{}/models", self.base_url)))
+                .call(),
+        )?;
+        if status == 404 || status == 405 {
+            return Ok(Vec::new());
+        }
+        check_status(status, &bytes)?;
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            return Ok(Vec::new());
+        };
+        let list = value["data"]
+            .as_array()
+            .or_else(|| value.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(list
+            .iter()
+            .filter_map(|model| {
+                let id = model["id"].as_str().or_else(|| model.as_str())?;
+                Some(VoiceModel {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    description: String::new(),
+                    languages: Vec::new(),
+                })
+            })
+            .collect())
     }
 }

@@ -598,4 +598,9 @@
     <string name="voice_model_usual">Usual (%1$s)</string>
     <string name="elevenlabs_permissions">When you create the key, allow: Text to Speech (Access) to read aloud, Voices (Read) to list the voices, and Models (Read) to list the models. Nothing else is needed.</string>
     <string name="elevenlabs_models_hint">Every voice works with every model. Multilingual v2 sounds most natural for sentences; Flash and Turbo v2.5 are faster and can be told the book\'s language, which helps single words.</string>
+    <string name="gradium_key_help">Create a key in Gradium\'s studio under API keys. It is checked against your credit balance before it is saved.</string>
+    <string name="minimax_key_help">Create an API key on MiniMax\'s platform (API Keys) and add a pay-as-you-go balance: speech is not free there. Use a key for the international platform (minimax.io).</string>
+    <string name="local_key_help">Most local servers need no key; give one only if yours asks for it.</string>
+    <string name="minimax_models_hint">Every voice works with every model. HD sounds most natural, Turbo is faster and cheaper. The book\'s language is sent along, which helps single words.</string>
+    <string name="gradium_models_hint">Gradium has one model; each voice speaks one language, so only the book\'s are listed.</string>
 </resources>

@@ -46,12 +46,22 @@ enum class AiProviderChoice(val label: String, val storageId: String, val keyUrl
     Google("Google Gemini", "google", "https://aistudio.google.com/apikey"),
 }
 
-/** Who reads aloud: the phone's own voices, an online service, or a speech server on the reader's network. */
-enum class SpeechEngine(val label: String, val storageId: String, val keyUrl: String?, val defaultModel: String) {
+/**
+ * Who reads aloud: the phone's own voices, an online service, or a speech
+ * server on the reader's network. [helpId] says how to set up its key.
+ */
+enum class SpeechEngine(
+    val label: String,
+    val storageId: String,
+    val keyUrl: String?,
+    val defaultModel: String,
+    @StringRes val helpId: Int? = null,
+) {
     Phone("Phone voices", "phone", null, ""),
-    ElevenLabs("ElevenLabs", "elevenlabs", "https://elevenlabs.io/app/settings/api-keys", "eleven_multilingual_v2"),
-    Gradium("Gradium", "gradium", "https://gradium.ai", ""),
-    Local("Local speech server", "local", null, ""),
+    ElevenLabs("ElevenLabs", "elevenlabs", "https://elevenlabs.io/app/settings/api-keys", "eleven_multilingual_v2", R.string.elevenlabs_permissions),
+    Gradium("Gradium", "gradium", "https://gradium.ai", "default", R.string.gradium_key_help),
+    MiniMax("MiniMax", "minimax", "https://www.minimax.io/platform", "speech-2.8-hd", R.string.minimax_key_help),
+    Local("Local speech server", "local", null, "", R.string.local_key_help),
 }
 
 /** How a word's cards are listed in the Words editor: tiles that open to edit, or one dense row each. */

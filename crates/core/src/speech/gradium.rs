@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::{
     check_status, http_agent, language_part, read, Audio, SpeechError, SpeechRequest, VoiceInfo,
-    VoiceProvider,
+    VoiceModel, VoiceProvider,
 };
 
 /// Gradium's API.
@@ -125,5 +125,21 @@ impl VoiceProvider for Gradium {
                 .call(),
         )?;
         check_status(status, &bytes)
+    }
+
+    /// Gradium has one speech model.
+    fn models(&self) -> Result<Vec<VoiceModel>, SpeechError> {
+        Ok(vec![VoiceModel {
+            id: "default".into(),
+            name: "Default".into(),
+            description: "Gradium's speech model.".into(),
+            languages: vec![
+                "en".into(),
+                "fr".into(),
+                "de".into(),
+                "es".into(),
+                "pt".into(),
+            ],
+        }])
     }
 }

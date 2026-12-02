@@ -40,6 +40,7 @@ class CloudSpeech(
             SpeechEngine.Phone -> null
             SpeechEngine.ElevenLabs -> VoiceService.ElevenLabs
             SpeechEngine.Gradium -> VoiceService.Gradium
+            SpeechEngine.MiniMax -> VoiceService.MiniMax
             SpeechEngine.Local -> localUrl.trim().takeIf { it.isNotEmpty() }?.let { VoiceService.Local(it) }
         }
     }

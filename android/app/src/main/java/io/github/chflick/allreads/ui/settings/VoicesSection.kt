@@ -101,9 +101,7 @@ private fun ModelChoice(services: Services, engine: SpeechEngine) {
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    if (engine == SpeechEngine.ElevenLabs) {
-        Text(stringResource(R.string.elevenlabs_models_hint), style = MaterialTheme.typography.bodySmall)
-    }
+    modelsHint(engine)?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
 }
 
 /** The phone's installed text-to-speech engines; "Phone default" uses Android's own choice. */
@@ -158,9 +156,8 @@ private fun VoiceKeyFields(services: Services, engine: SpeechEngine, optional: B
             ?: AppText.get(if (optional) R.string.voice_key_optional else R.string.ai_no_key),
         style = MaterialTheme.typography.bodyMedium,
     )
-    if (engine == SpeechEngine.ElevenLabs) {
-        Text(stringResource(R.string.elevenlabs_permissions), style = MaterialTheme.typography.bodySmall)
-    }
+    // How to set up this service's key (permissions, where to get it).
+    engine.helpId?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
     engine.keyUrl?.takeIf { hint == null }?.let { url ->
         TextButton(onClick = { uri.openUri(url) }) { Text(stringResource(R.string.voice_get_a_key, engine.label)) }
     }
@@ -194,4 +191,12 @@ private fun VoiceKeyFields(services: Services, engine: SpeechEngine, optional: B
         if (hint != null) TextButton(onClick = { services.apiKeys.clearVoiceKey(engine) }) { Text(stringResource(R.string.remove)) }
     }
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** What to know about a service's models and voices, if anything. */
+private fun modelsHint(engine: SpeechEngine): Int? = when (engine) {
+    SpeechEngine.ElevenLabs -> R.string.elevenlabs_models_hint
+    SpeechEngine.MiniMax -> R.string.minimax_models_hint
+    SpeechEngine.Gradium -> R.string.gradium_models_hint
+    else -> null
 }

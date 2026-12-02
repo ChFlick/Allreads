@@ -1,4 +1,4 @@
-//! Read-aloud voices from online services ("ElevenLabs", "Gradium") and
+//! Read-aloud voices from online services (ElevenLabs, Gradium, MiniMax) and
 //! from a speech server on the reader's own network (any OpenAI-compatible
 //! `/audio/speech`, e.g. Kokoro-FastAPI or LocalAI), behind one small trait
 //! so more can be added, as for "Explain". The phone's own voices stay on the
@@ -11,6 +11,7 @@
 pub mod cache;
 pub mod elevenlabs;
 pub mod gradium;
+pub mod minimax;
 pub mod openai;
 
 use std::io::Read;
@@ -22,6 +23,7 @@ use thiserror::Error;
 pub use cache::{cached_audio, speak_cached};
 pub use elevenlabs::ElevenLabs;
 pub use gradium::Gradium;
+pub use minimax::MiniMax;
 pub use openai::OpenAiSpeech;
 
 /// Errors from a voice service. None of them contain the API key.
@@ -369,6 +371,51 @@ mod tests {
         );
         assert!(raw[1].starts_with("GET /v1/audio/voices"));
         assert!(raw[3].starts_with("GET /v1/models"));
+    }
+
+    #[test]
+    fn minimax_speaks_from_hex_with_the_language_and_maps_its_codes() {
+        let (url, server) = serve(&[
+            (
+                200,
+                r#"{"data":{"audio":"494433","status":2},"base_resp":{"status_code":0,"status_msg":"success"}}"#,
+            ),
+            (
+                200,
+                r#"{"base_resp":{"status_code":1004,"status_msg":"login fail"}}"#,
+            ),
+            (
+                200,
+                r#"{"base_resp":{"status_code":1008,"status_msg":"insufficient balance"}}"#,
+            ),
+            (
+                200,
+                r#"{"system_voice":[{"voice_id":"English_Graceful_Lady","voice_name":"Graceful Lady"},
+                                    {"voice_id":"French_Female_News Anchor","voice_name":"Présentatrice"}],
+                    "base_resp":{"status_code":0}}"#,
+            ),
+        ]);
+        let client = MiniMax::with_base_url("mm-key", &url);
+        let audio = client.synthesize(&request()).unwrap();
+        assert_eq!(
+            (audio.bytes.as_slice(), audio.extension),
+            (&b"ID3"[..], "mp3")
+        );
+        assert_eq!(
+            client.synthesize(&request()),
+            Err(SpeechError::Unauthorized)
+        );
+        assert_eq!(client.synthesize(&request()), Err(SpeechError::NoCredits));
+        let voices = client.voices("fr").unwrap();
+        assert_eq!(voices[0].id, "French_Female_News Anchor");
+        assert_eq!(client.models().unwrap()[0].id, minimax::DEFAULT_MODEL);
+        let raw = server.join().unwrap();
+        assert!(raw[0].starts_with("POST /t2a_v2"));
+        assert!(raw[0].contains("Bearer mm-key"));
+        let body = body_of(&raw[0]);
+        assert_eq!(body["language_boost"], "French");
+        assert_eq!(body["voice_setting"]["voice_id"], "v1");
+        assert!(raw[3].starts_with("POST /get_voice"));
     }
 
     /// Counts how often it is asked.
