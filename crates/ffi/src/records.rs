@@ -174,6 +174,10 @@ pub struct TermInput {
     /// 4). Later sentences are added with `add_card`. Give `None` from the
     /// Words screen, where cards are edited one by one.
     pub first_card: Option<CardInput>,
+    /// The notes, for the card of `first_card`'s sentence (else the first
+    /// card; a card is made for them if there is none). `None` leaves notes alone.
+    #[uniffi(default = None)]
+    pub notes: Option<String>,
 }
 
 /// What a card says: the word's meaning in its sentence, the sentence and its
@@ -222,6 +226,12 @@ pub struct SavedCard {
     /// The form met in the sentence, if it is not the word itself.
     #[uniffi(default = "")]
     pub form: String,
+    /// Where its word (or form) stands in its sentence, to mark it.
+    #[uniffi(default = [])]
+    pub marks: Vec<crate::cards::TextSpan>,
+    /// The card the notes of the sentence it was listed for go to.
+    #[uniffi(default = false)]
+    pub notes_here: bool,
 }
 
 /// Where a card stands with `AnkiDroid`.
@@ -247,6 +257,8 @@ impl From<Card> for SavedCard {
             source_chapter: card.fields.source_chapter,
             notes: card.fields.notes,
             form: card.fields.form,
+            marks: Vec::new(),
+            notes_here: false,
             anki: match card.anki {
                 CardAnki::NotSent => CardAnkiState::NotSent,
                 CardAnki::Waiting => CardAnkiState::Waiting,

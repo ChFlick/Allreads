@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.allreads_ffi.SavedTerm
+import uniffi.allreads_ffi.raisedStatus
 import io.github.chflick.allreads.ui.reader.WordFields
 import uniffi.allreads_ffi.FormCheck
 import uniffi.allreads_ffi.ImportSourceCount
@@ -347,10 +348,7 @@ class WordsViewModel(
 
     /** A swipe to the left: one level up, 5 becomes known, as the reader's double tap. */
     fun raise(term: SavedTerm) {
-        val next = when (val status = term.status) {
-            is WordStatus.Learning -> if (status.level < 5u) WordStatus.Learning((status.level + 1u).toUByte()) else WordStatus.WellKnown
-            else -> return
-        }
+        val next = raisedStatus(term.status) ?: return
         viewModelScope.launch {
             val result = runCatching { repository.setTermStatus(term.languageCode, term.termKey, next) }
             _state.update {

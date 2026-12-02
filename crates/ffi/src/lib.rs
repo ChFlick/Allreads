@@ -11,6 +11,7 @@
 mod app;
 mod arrange;
 mod backup;
+mod cards;
 mod catalog;
 mod error;
 mod explain;

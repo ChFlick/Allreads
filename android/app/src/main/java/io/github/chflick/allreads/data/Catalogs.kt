@@ -1,5 +1,6 @@
 package io.github.chflick.allreads.data
 
+import uniffi.allreads_ffi.isNewerBuild
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -83,7 +84,7 @@ class Catalogs(
     fun outdated(): List<AvailableCatalog> {
         val list = _list.value
         return list.installed.mapNotNull { installed ->
-            list.available?.firstOrNull { it.languageCode == installed.languageCode && it.built > installed.built }
+            list.available?.firstOrNull { it.languageCode == installed.languageCode && isNewerBuild(it.built, installed.built) }
         }
     }
 

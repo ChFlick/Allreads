@@ -60,7 +60,120 @@ const COLUMNS: &str = "id, term_id, meaning, sentence, sentence_translation, sou
      EXISTS (SELECT 1 FROM anki_note n WHERE n.card_id = card.id), \
      EXISTS (SELECT 1 FROM anki_outbox o WHERE o.card_id = card.id)";
 
+/// Where a meaning offered for a new card comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeaningSource {
+    /// DeepL's translation in this sentence.
+    Machine,
+    /// The dictionary form's first meaning ("lire": to read); holds the form.
+    DictionaryForm(String),
+    /// A meaning the word already has: on a card, or its own.
+    Saved,
+}
+
+/// A meaning offered for a new card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeaningChoice {
+    pub text: String,
+    pub source: MeaningSource,
+}
+
+/// The meanings to offer for a new card, likeliest first: DeepL's in this
+/// sentence, the dictionary forms' (as `(lemma, meaning)`), the word's
+/// meanings on its cards, then its own. Blank ones and repeats (in any case)
+/// are left out; at most five.
+#[must_use]
+pub fn meaning_choices(
+    machine: Option<&str>,
+    dictionary_forms: &[(String, String)],
+    card_meanings: &[String],
+    own: &str,
+) -> Vec<MeaningChoice> {
+    let mut all = Vec::new();
+    if let Some(text) = machine {
+        all.push(MeaningChoice {
+            text: text.into(),
+            source: MeaningSource::Machine,
+        });
+    }
+    for (lemma, meaning) in dictionary_forms {
+        all.push(MeaningChoice {
+            text: meaning.clone(),
+            source: MeaningSource::DictionaryForm(lemma.clone()),
+        });
+    }
+    for text in card_meanings.iter().map(String::as_str).chain([own]) {
+        all.push(MeaningChoice {
+            text: text.into(),
+            source: MeaningSource::Saved,
+        });
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut choices = Vec::new();
+    for mut choice in all {
+        choice.text = choice.text.trim().to_string();
+        let folded = choice.text.to_lowercase();
+        if choice.text.is_empty() || seen.contains(&folded) {
+            continue;
+        }
+        seen.push(folded);
+        choices.push(choice);
+        if choices.len() == 5 {
+            break;
+        }
+    }
+    choices
+}
+
+/// The card a word's notes belong to in `sentence`: the card made in that
+/// sentence, else the word's first card. `None` when it has no card.
+#[must_use]
+pub fn notes_card(cards: &[Card], sentence: &str) -> Option<i64> {
+    let here = sentence.trim();
+    cards
+        .iter()
+        .find(|card| !here.is_empty() && card.fields.sentence.trim() == here)
+        .or_else(|| cards.first())
+        .map(|card| card.id)
+}
+
 impl Database {
+    /// Sets a word's notes as met in `sentence`: on its card for that
+    /// sentence, else its first card; a word with no card gets one made from
+    /// `new_card` when there are notes to keep. A card whose notes are
+    /// already these is left alone (and not sent again).
+    ///
+    /// # Errors
+    /// Returns a database error if a statement fails.
+    pub fn set_sentence_notes(
+        &self,
+        term_id: i64,
+        sentence: &str,
+        notes: &str,
+        new_card: &CardFields,
+    ) -> Result<(), DbError> {
+        let wanted = notes.trim();
+        let cards = self.cards_for_term(term_id)?;
+        match notes_card(&cards, sentence).and_then(|id| cards.iter().find(|c| c.id == id)) {
+            Some(card) if card.fields.notes.trim() != wanted => {
+                let fields = CardFields {
+                    notes: wanted.to_string(),
+                    ..card.fields.clone()
+                };
+                self.update_card(card.id, &fields)
+            }
+            Some(_) => Ok(()),
+            None if wanted.is_empty() => Ok(()),
+            None => {
+                let fields = CardFields {
+                    notes: wanted.to_string(),
+                    ..new_card.clone()
+                };
+                self.add_card(term_id, &fields).map(|_| ())
+            }
+        }
+    }
+
     /// Adds a card to a word and returns the card's id. A word can have any
     /// number of cards; they are listed in the order they were added.
     ///
@@ -431,6 +544,46 @@ mod tests {
         // Edited: waiting again, to update the note.
         db.update_card(card, &fields("a bed", "Il dort.")).unwrap();
         assert_eq!(db.cards_for_term(id).unwrap()[0].anki, CardAnki::Waiting);
+    }
+
+    #[test]
+    fn notes_go_to_the_sentence_s_card_else_the_first() {
+        let db = french_db();
+        let id = db.save_term(&new_term("lit", Status::Learning(2))).unwrap();
+        // No card yet: notes make one; empty notes make none.
+        db.set_sentence_notes(id, "Il lit.", "", &fields("reads", "Il lit."))
+            .unwrap();
+        assert!(db.cards_for_term(id).unwrap().is_empty());
+        db.set_sentence_notes(id, "Il dort.", "a bed", &fields("bed", "Il dort."))
+            .unwrap();
+        let bed = db.cards_for_term(id).unwrap()[0].id;
+        let reads = db.add_card(id, &fields("reads", "Il lit.")).unwrap();
+        db.set_sentence_notes(id, "Il lit.", "a verb", &CardFields::default())
+            .unwrap();
+        let cards = db.cards_for_term(id).unwrap();
+        assert_eq!(
+            cards.iter().find(|c| c.id == reads).unwrap().fields.notes,
+            "a verb"
+        );
+        // Another sentence: the first card's notes.
+        assert_eq!(notes_card(&cards, "Ailleurs."), Some(bed));
+        assert_eq!(notes_card(&[], "Il lit."), None);
+    }
+
+    #[test]
+    fn meaning_choices_put_deepl_first_and_drop_repeats() {
+        let choices = meaning_choices(
+            Some("reads"),
+            &[("lire".into(), "to read".into())],
+            &["bed".into(), "Reads".into()],
+            " bed ",
+        );
+        let texts: Vec<&str> = choices.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["reads", "to read", "bed"]);
+        assert_eq!(
+            choices[1].source,
+            MeaningSource::DictionaryForm("lire".into())
+        );
     }
 
     #[test]

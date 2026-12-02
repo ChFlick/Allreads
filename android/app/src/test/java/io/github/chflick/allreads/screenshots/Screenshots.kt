@@ -5,6 +5,7 @@ import uniffi.allreads_ffi.Explanation
 import io.github.chflick.allreads.data.CardLayout
 import uniffi.allreads_ffi.CardAnkiState
 import uniffi.allreads_ffi.SavedCard
+import uniffi.allreads_ffi.TextSpan
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
@@ -143,11 +144,12 @@ class Screenshots(private val dark: Boolean) {
                 word = SelectedWord(
                     text = "lit",
                     sentence = "Il lit un livre.",
+                    marks = marks("Il lit un livre.", "lit"),
                     rowKey = "",
                     status = WordStatus.Learning(2u),
                     saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
                     machineTranslation = "reads",
-                    cards = listOf(SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "", CardAnkiState.SENT)),
+                    cards = listOf(SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "", CardAnkiState.SENT, marks = marks("Il dort dans son lit.", "lit"))),
                 ),
                 onTranslate = {},
                 speakingWord = false,
@@ -167,13 +169,14 @@ class Screenshots(private val dark: Boolean) {
                 word = SelectedWord(
                     text = "lisait",
                     sentence = "Elle lisait chaque papier.",
+                    marks = marks("Elle lisait chaque papier.", "lisait"),
                     rowKey = "",
                     status = WordStatus.Learning(2u),
                     saved = null,
                     follows = "lire",
                     machineTranslation = "was reading",
                     family = SavedTerm(3, "fr", "lire", "lire", WordStatus.Learning(2u), "to read", null, "", false),
-                    cards = listOf(SavedCard(5, 3, "reads", "Il lit un livre.", "", "Le Livre", "I", "", CardAnkiState.SENT)),
+                    cards = listOf(SavedCard(5, 3, "reads", "Il lit un livre.", "", "Le Livre", "I", "", CardAnkiState.SENT, marks = marks("Il lit un livre.", "lit"))),
                 ),
                 onTranslate = {},
                 speakingWord = false,
@@ -193,12 +196,13 @@ class Screenshots(private val dark: Boolean) {
                 word = SelectedWord(
                     text = "lit",
                     sentence = "Il dort dans son lit.",
+                    marks = marks("Il dort dans son lit.", "lit"),
                     rowKey = "",
                     status = WordStatus.Learning(2u),
                     saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
                     cards = listOf(
-                        SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT),
-                        SavedCard(2, 1, "reads", "Il lit un livre.", "", "", "", "", CardAnkiState.WAITING),
+                        SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT, marks = marks("Il dort dans son lit.", "lit")),
+                        SavedCard(2, 1, "reads", "Il lit un livre.", "", "", "", "", CardAnkiState.WAITING, marks = marks("Il lit un livre.", "lit")),
                     ),
                 ),
                 onTranslate = {},
@@ -219,6 +223,7 @@ class Screenshots(private val dark: Boolean) {
                 word = SelectedWord(
                     text = "crois",
                     sentence = Samples.pierre.sentence,
+                    marks = marks(Samples.pierre.sentence, "crois"),
                     rowKey = Samples.pierre.rowKey,
                     status = WordStatus.Learning(4u),
                     saved = null,
@@ -351,12 +356,13 @@ class Screenshots(private val dark: Boolean) {
                 word = SelectedWord(
                     text = "lit",
                     sentence = "Il lit un livre.",
+                    marks = marks("Il lit un livre.", "lit"),
                     rowKey = "",
                     status = WordStatus.Learning(2u),
                     saved = SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
                     cards = listOf(
-                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT),
-                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", "", CardAnkiState.WAITING),
+                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT, marks = marks("Il dort dans son lit.", "lit")),
+                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", "", CardAnkiState.WAITING, marks = marks("Il lit un livre.", "lit")),
                     ),
                 ),
                 onTranslate = {},
@@ -378,12 +384,13 @@ class Screenshots(private val dark: Boolean) {
                 word = SelectedWord(
                     text = "lit",
                     sentence = "Il lit un livre.",
+                    marks = marks("Il lit un livre.", "lit"),
                     rowKey = "",
                     status = WordStatus.Learning(2u),
                     saved = SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
                     cards = listOf(
-                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT),
-                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", "", CardAnkiState.WAITING),
+                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT, marks = marks("Il dort dans son lit.", "lit")),
+                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", "", CardAnkiState.WAITING, marks = marks("Il lit un livre.", "lit")),
                     ),
                 ),
                 onTranslate = {},
@@ -616,6 +623,7 @@ private object Samples {
     val pierre = SelectedWord(
         text = "Perle",
         sentence = rows[1].sentence,
+        marks = marks(rows[1].sentence, "Perle"),
         rowKey = rows[1].key,
         status = WordStatus.Learning(3u),
         saved = SavedTerm(1, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", null, "", false),
@@ -667,4 +675,10 @@ private object Samples {
         SavedTerm(7, "fr", "trouva", "trouva", WordStatus.Learning(1u), "found", "trouver", "", true),
         SavedTerm(8, "fr", "un", "un", WordStatus.WellKnown, "a, one", null, "Anki · Vocabulaire", false),
     )
+}
+
+/** Where [word] stands in [sentence], as the core would mark it (the samples are simple enough for a search). */
+internal fun marks(sentence: String, word: String): List<TextSpan> {
+    val at = sentence.indexOf(word, ignoreCase = true)
+    return if (at < 0) emptyList() else listOf(TextSpan(at.toUInt(), (at + word.length).toUInt()))
 }

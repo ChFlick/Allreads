@@ -1,5 +1,6 @@
 package io.github.chflick.allreads.ui.settings
 
+import uniffi.allreads_ffi.isNewerBuild
 import io.github.chflick.allreads.ui.sharedAxisX
 import androidx.compose.animation.AnimatedContent
 import io.github.chflick.allreads.ui.AppText
@@ -205,7 +206,7 @@ private fun SettingsOverview(services: Services, onOpen: (SettingsPage) -> Unit)
                 problem = ankiAccess == AnkiAccess.NeedsPermission || waiting > 0)
             // A newer build of an installed dictionary is published.
             val updates = dictionaries.installed.any { installed ->
-                dictionaries.available.orEmpty().any { it.pair == installed.pair && it.built > installed.built }
+                dictionaries.available.orEmpty().any { it.pair == installed.pair && isNewerBuild(it.built, installed.built) }
             }
             OverviewRow("D", AppText.get(R.string.dictionaries), onClick = { onOpen(SettingsPage.Dictionaries) },
                 summary = if (updates) {

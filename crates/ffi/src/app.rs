@@ -217,7 +217,7 @@ impl App {
     }
 
     /// The tokenizing rules of a stored language.
-    fn rules(&self, language_code: &str) -> Result<LanguageRules, AllreadsError> {
+    pub(crate) fn rules(&self, language_code: &str) -> Result<LanguageRules, AllreadsError> {
         let language =
             self.db()?
                 .language(language_code)?
@@ -1086,6 +1086,11 @@ impl App {
         };
         let db = self.db()?;
         let first_card = input.first_card.map(CardFields::from);
+        // A card made for notes alone has the word's meaning, and the sentence if one was given.
+        let notes_card = first_card.clone().unwrap_or_else(|| CardFields {
+            meaning: input.translation.clone(),
+            ..CardFields::default()
+        });
         let id = db.save_term(&NewTerm {
             first_card,
             language_code: input.language_code,
@@ -1095,6 +1100,9 @@ impl App {
             translation: input.translation,
             parent_id: None,
         })?;
+        if let Some(notes) = input.notes {
+            db.set_sentence_notes(id, &notes_card.sentence, &notes, &notes_card)?;
+        }
         let term = db.term(id)?.ok_or_else(|| AllreadsError::Missing {
             what: format!("term {id}"),
         })?;
@@ -1106,12 +1114,7 @@ impl App {
     /// # Errors
     /// Returns `Database` if the database cannot be read.
     pub fn cards_for_term(&self, term_id: i64) -> Result<Vec<SavedCard>, AllreadsError> {
-        Ok(self
-            .db()?
-            .cards_for_term(term_id)?
-            .into_iter()
-            .map(SavedCard::from)
-            .collect())
+        self.cards_with_marks(term_id, "")
     }
 
     /// Adds a card to a saved word and queues it for `AnkiDroid`. Returns the
@@ -1945,6 +1948,7 @@ mod tests {
             translation: "man".into(),
             lemma: None,
             first_card: None,
+            notes: None,
         }
     }
 

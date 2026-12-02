@@ -155,28 +155,18 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     suspend fun saveTerm(input: TermInput): SavedTerm = io { app.saveTerm(input) }
 
     /**
-     * Saves a word and its notes. The notes go to the card of the sentence the
-     * word was met in (`input.firstCard`), else to the word's first card; a
-     * card is made for them when the word has none (a word at a level that
-     * makes no card of its own, for example). A card whose notes differ is updated.
+     * Saves a word and its notes. The core puts the notes on the card of the
+     * sentence the word was met in (`input.firstCard`), else its first card,
+     * and makes a card for them when the word has none.
      */
-    suspend fun saveTermWithNotes(input: TermInput, notes: String): SavedTerm {
-        val saved = saveTerm(input)
-        val wanted = notes.trim()
-        val cards = cardsForTerm(saved.id)
-        val sentence = input.firstCard?.sentence?.trim().orEmpty()
-        val target = cards.firstOrNull { sentence.isNotEmpty() && it.sentence.trim() == sentence } ?: cards.firstOrNull()
-        if (target == null) {
-            if (wanted.isNotEmpty()) {
-                val fallback = input.firstCard?.copy(notes = wanted)
-                    ?: CardInput(meaning = input.translation, sentence = "", sentenceTranslation = "", sourceBook = "", sourceChapter = "", notes = wanted)
-                addCard(saved.id, fallback)
-            }
-        } else if (target.notes != wanted) {
-            updateCard(target.id, target.asInput(notes = wanted))
-        }
-        return saved
-    }
+    suspend fun saveTermWithNotes(input: TermInput, notes: String): SavedTerm = saveTerm(input.copy(notes = notes))
+
+    /** A word's cards as met in [sentence]: each with its word marked, and the one this sentence's notes go to. */
+    suspend fun cardsInSentence(termId: Long, sentence: String): List<SavedCard> = io { app.cardsInSentence(termId, sentence) }
+
+    /** Where [text] stands in [sentence], found by its key as the Anki card marks it. */
+    suspend fun markWord(languageCode: String, sentence: String, text: String): List<uniffi.allreads_ffi.TextSpan> =
+        io { app.markWord(languageCode, sentence, text) }
 
     /** The cards of a saved word, oldest first. */
     suspend fun cardsForTerm(termId: Long): List<SavedCard> = io { app.cardsForTerm(termId) }

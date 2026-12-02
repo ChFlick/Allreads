@@ -91,6 +91,9 @@ import io.github.chflick.allreads.ui.theme.longLabel
 import io.github.chflick.allreads.ui.theme.wordStatusChoices
 import uniffi.allreads_ffi.CardAnkiState
 import uniffi.allreads_ffi.SavedCard
+import uniffi.allreads_ffi.meaningChoices as coreMeaningChoices
+import uniffi.allreads_ffi.MeaningOrigin
+import uniffi.allreads_ffi.TextSpan
 import uniffi.allreads_ffi.WordStatus
 
 /** What the drawer would save: the status and the three text fields. */
@@ -100,12 +103,8 @@ data class WordFields(val status: WordStatus, val translation: String, val notes
  * The drawer's editable state. A status chip saves at once; text typed after
  * that is saved when the drawer closes, so nothing typed is lost.
  */
-/** The notes of the card the drawer shows: the sentence's card, else the word's first card. */
-private fun notesShown(word: SelectedWord): String {
-    val sentence = word.sentence.trim()
-    val card = word.cards.firstOrNull { sentence.isNotEmpty() && it.sentence.trim() == sentence } ?: word.cards.firstOrNull()
-    return card?.notes.orEmpty()
-}
+/** The notes of the card the drawer shows: the one the core picked for this sentence. */
+private fun notesShown(word: SelectedWord): String = word.cards.firstOrNull { it.notesHere }?.notes.orEmpty()
 
 class WordDraft(word: SelectedWord) {
     // A first tap on a new word suggests level 1, the usual choice.
@@ -475,7 +474,7 @@ fun WordSheetContent(
         val mark = (draft.status.takeIf { draft.lastSaved != null } ?: word.status.takeIf { familyMode } ?: WordStatus.New).highlight(dark)
             ?: MaterialTheme.colorScheme.surfaceContainerHighest
         // In Words the cards below are the sentences, so the sentence is not shown on its own.
-        val sentenceText = word.sentence.takeIf { it.isNotBlank() && !editCards }?.let { sentenceWithWord(it, word.text, mark) }
+        val sentenceText = word.sentence.takeIf { it.isNotBlank() && !editCards }?.let { sentenceWithWord(it, word.marks, mark) }
         // A saved word met in a sentence: the sentence is its card (or the card it could have).
         val asCard = !editCards && (word.saved != null || familyMode) && sentenceText != null
         if (sentenceText != null) {
@@ -576,36 +575,26 @@ private fun AnkiState(state: CardAnkiState, modifier: Modifier = Modifier) {
     Text(text, style = MaterialTheme.typography.labelMedium, color = colour, modifier = modifier)
 }
 
-/** In family mode, the family card notes go to: the one for this sentence, else the first; null otherwise. */
-private fun familyNotesTarget(word: SelectedWord, familyMode: Boolean): SavedCard? {
-    if (!familyMode) return null
-    val here = word.sentence.trim()
-    return word.cards.firstOrNull { here.isNotEmpty() && it.sentence.trim() == here } ?: word.cards.firstOrNull()
-}
+/** In family mode, the family card the notes go to (the core picked it for this sentence); null otherwise. */
+private fun familyNotesTarget(word: SelectedWord, familyMode: Boolean): SavedCard? =
+    word.cards.firstOrNull { it.notesHere }.takeIf { familyMode }
 
 /** A meaning to offer for a new card, and where it came from (shown small before it). */
 private data class MeaningChoice(val text: String, val source: String?)
 
-/**
- * The meanings to offer for this sentence's card, likeliest first: DeepL's in
- * this sentence, the dictionary form's ("lire": to read), the word's meanings
- * on its other cards, and its own saved meaning. Duplicates are left out.
- */
-private fun meaningChoices(word: SelectedWord, translation: String): List<MeaningChoice> {
-    val choices = buildList {
-        word.machineTranslation?.let { add(MeaningChoice(it, AppText.get(R.string.source_deepl))) }
-        word.dictionary?.forms.orEmpty().forEach { form ->
-            form.meaning?.let { add(MeaningChoice(it, form.lemma)) }
+/** The meanings to offer for this sentence's card, as the core orders them; DeepL's and the dictionary's are labelled. */
+private fun meaningChoices(word: SelectedWord, translation: String): List<MeaningChoice> =
+    coreMeaningChoices(word.machineTranslation, word.dictionary?.forms.orEmpty(), word.cards.map { it.meaning }, translation)
+        .map { choice ->
+            MeaningChoice(
+                choice.text,
+                when (val origin = choice.origin) {
+                    is MeaningOrigin.Machine -> AppText.get(R.string.source_deepl)
+                    is MeaningOrigin.DictionaryForm -> origin.lemma
+                    is MeaningOrigin.Saved -> null
+                },
+            )
         }
-        word.cards.forEach { add(MeaningChoice(it.meaning, null)) }
-        add(MeaningChoice(translation, null))
-    }
-    return choices
-        .map { it.copy(text = it.text.trim()) }
-        .filter { it.text.isNotEmpty() }
-        .distinctBy { it.text.lowercase() }
-        .take(5)
-}
 
 /**
  * The sentence as the word's card. With a card for it: a solid card with its
@@ -829,7 +818,7 @@ private fun CardTile(
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             if (card.sentence.isNotBlank()) {
-                Text(sentenceWithWord(card.sentence, word, mark), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 22.sp))
+                Text(sentenceWithWord(card.sentence, card.marks, mark), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 22.sp))
             }
             if (isOpen) {
                 CardEditFields(card, onUpdate, onDelete)
@@ -866,7 +855,7 @@ private fun CardRow(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(card.meaning.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(92.dp))
             Text(
-                sentenceWithWord(card.sentence.ifBlank { "—" }, word, mark),
+                if (card.sentence.isBlank()) AnnotatedString("—") else sentenceWithWord(card.sentence, card.marks, mark),
                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Literata),
                 maxLines = if (isOpen) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
@@ -942,16 +931,14 @@ private fun MeaningRow(label: String, value: String, allowBlank: Boolean = false
     }
 }
 
-/** The sentence with the word marked in its level colour, as on the Anki card. */
-private fun sentenceWithWord(sentence: String, word: String, colour: Color): AnnotatedString = buildAnnotatedString {
-    val at = sentence.indexOf(word, ignoreCase = true)
-    if (at < 0) {
-        append(sentence)
-        return@buildAnnotatedString
+/** The sentence with the word marked in its level colour where the core found it (as the Anki card bolds it). */
+private fun sentenceWithWord(sentence: String, marks: List<TextSpan>, colour: Color): AnnotatedString = buildAnnotatedString {
+    append(sentence)
+    marks.forEach { mark ->
+        val start = mark.start.toInt().coerceIn(0, sentence.length)
+        val end = mark.end.toInt().coerceIn(start, sentence.length)
+        addStyle(SpanStyle(background = colour), start, end)
     }
-    append(sentence.substring(0, at))
-    withStyle(SpanStyle(background = colour)) { append(sentence.substring(at, at + word.length)) }
-    append(sentence.substring(at + word.length))
 }
 
 /** A dictionary phrase around the word: "Part of perle rare · rare gem   Save ›". */

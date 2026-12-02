@@ -111,6 +111,7 @@ mod tests {
             translation: String::new(),
             lemma: None,
             first_card: None,
+            notes: None,
         }
     }
 

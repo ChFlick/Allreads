@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
 import uniffi.allreads_ffi.Explanation
+import uniffi.allreads_ffi.explanationNotes
 
 /** An "Explain" request and its answer. */
 sealed interface ExplainState {
@@ -47,9 +48,12 @@ fun Explanation.sections(): List<Pair<String, String>> = listOf(
     AppText.get(R.string.explain_expression) to expression,
 ).filter { it.second.isNotBlank() }.ifEmpty { listOf("" to plain) }.filter { it.second.isNotBlank() }
 
-/** The answer as plain text, for a word's notes (and so its Anki card), without the word marks. */
-fun Explanation.asNotes(): String =
-    sections().joinToString("\n") { (title, text) -> if (title.isEmpty()) text else "$title: $text" }.replace("*", "")
+/** The answer as plain text, for a word's notes (and so its Anki card): the core writes it, without the word marks. */
+fun Explanation.asNotes(): String = explanationNotes(
+    this,
+    listOf(R.string.explain_literal, R.string.explain_natural, R.string.explain_why, R.string.explain_grammar, R.string.explain_expression)
+        .map { AppText.get(it) },
+)
 
 /** A section's lines: points ("• ...") apart from plain text; a point's text without its bullet. */
 internal fun sectionLines(text: String): List<Pair<Boolean, String>> =

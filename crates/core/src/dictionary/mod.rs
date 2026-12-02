@@ -65,6 +65,13 @@ pub enum DictionaryError {
     Sqlite(#[from] rusqlite::Error),
 }
 
+/// Whether a published build of a dictionary or book list is newer than the
+/// one installed. Builds are dates ("2026-12-02"), so they compare as text.
+#[must_use]
+pub fn is_newer_build(published: &str, installed: &str) -> bool {
+    published.trim() > installed.trim()
+}
+
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::path::Path;

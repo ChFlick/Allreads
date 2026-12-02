@@ -18,6 +18,17 @@ pub enum Status {
 }
 
 impl Status {
+    /// The next level up, for a double tap or a swipe: 1 to 4 go up one, 5
+    /// becomes Known. Known and Ignored have none.
+    #[must_use]
+    pub fn raised(self) -> Option<Self> {
+        match self {
+            Status::Learning(level) if level < 5 => Some(Status::Learning(level + 1)),
+            Status::Learning(_) => Some(Status::WellKnown),
+            Status::WellKnown | Status::Ignored => None,
+        }
+    }
+
     /// A learning status at `level`, or `None` if the level is not 1 to 5.
     #[must_use]
     pub fn learning(level: u8) -> Option<Self> {

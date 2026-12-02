@@ -1,5 +1,6 @@
 package io.github.chflick.allreads.ui.settings
 
+import uniffi.allreads_ffi.isNewerBuild
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -115,7 +116,7 @@ private fun DictionaryRow(
             AppText.get(R.string.download_on_the_phone, megabytes(it.downloadBytes.toLong()), megabytes(it.installedBytes.toLong()))
         },
         // A newer build published than the one installed (dates as yyyy-mm-dd compare as text).
-        updateText = available?.takeIf { installed != null && it.built > installed.built }?.let {
+        updateText = available?.takeIf { installed != null && isNewerBuild(it.built, installed.built) }?.let {
             stringResource(R.string.update_available, it.built, megabytes(it.downloadBytes.toLong()))
         },
         downloadBytes = available?.downloadBytes?.toLong() ?: 0,

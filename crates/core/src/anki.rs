@@ -222,10 +222,9 @@ pub fn form_field(readings: &str, base: &str) -> String {
     )
 }
 
-/// The sentence, HTML-escaped, with every occurrence of the term in bold: a
-/// word whose key is `key`, or the run of words a phrase key matches.
-fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
-    let tokens = tokenize(sentence, rules);
+/// The `(first, last)` token indexes of every occurrence of the term in
+/// `tokens`: a word whose key is `key`, or the run of words a phrase key matches.
+fn marked_tokens(tokens: &[crate::text::tokens::Token], key: &str) -> Vec<(usize, usize)> {
     let slots: Vec<WordSlot> = tokens
         .iter()
         .map(|t| WordSlot {
@@ -233,7 +232,6 @@ fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
             sentence: 0,
         })
         .collect();
-    // (first, last) token indexes to bold.
     let mut spans: Vec<(usize, usize)> = find_phrases(&slots, &|k| k == key)
         .into_iter()
         .map(|span| (span.first, span.last))
@@ -245,6 +243,14 @@ fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
             .filter(|(_, t)| t.key.as_deref() == Some(key))
             .map(|(i, _)| (i, i)),
     );
+    spans
+}
+
+/// The sentence, HTML-escaped, with every occurrence of the term in bold: a
+/// word whose key is `key`, or the run of words a phrase key matches.
+fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
+    let tokens = tokenize(sentence, rules);
+    let spans = marked_tokens(&tokens, key);
     let mut html = String::with_capacity(sentence.len() + 7);
     for (i, token) in tokens.iter().enumerate() {
         if spans.iter().any(|&(first, _)| first == i) {
@@ -256,6 +262,34 @@ fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
         }
     }
     html
+}
+
+/// Where the word (or phrase) `text` stands in `sentence`, as the Anki card
+/// marks it: each occurrence as a `(start, end)` range in UTF-16 code units,
+/// the units Kotlin and Swift strings count in. Matched by term key, so "l'"
+/// or "Coq" at a sentence start are found and "a" is not found inside "La".
+#[must_use]
+pub fn word_spans(sentence: &str, text: &str, rules: &LanguageRules) -> Vec<(usize, usize)> {
+    let key = rules.term_key(text);
+    if key.is_empty() {
+        return Vec::new();
+    }
+    let tokens = tokenize(sentence, rules);
+    // Where each token starts, in UTF-16 units; the tokens cover the sentence.
+    let mut starts = Vec::with_capacity(tokens.len() + 1);
+    let mut at = 0;
+    for token in &tokens {
+        starts.push(at);
+        at += token.text.encode_utf16().count();
+    }
+    starts.push(at);
+    let mut spans: Vec<(usize, usize)> = marked_tokens(&tokens, &key)
+        .into_iter()
+        .map(|(first, last)| (starts[first], starts[last + 1]))
+        .collect();
+    spans.sort_unstable();
+    spans.dedup();
+    spans
 }
 
 /// A tag for the book: lower case, words joined by `_`, at most 40 characters.
@@ -557,6 +591,22 @@ mod tests {
             bold_word("Un chat, un chat.", "chat", &rules),
             "Un <b>chat</b>, un <b>chat</b>."
         );
+    }
+
+    #[test]
+    fn a_word_is_found_by_its_key_not_inside_another() {
+        let rules = builtin("fr");
+        // "a" is the verb, not the "a" inside "La".
+        assert_eq!(
+            word_spans("La maison a deux portes.", "a", &rules),
+            [(10, 11)]
+        );
+        // Any case; offsets in UTF-16 units ("é" is one unit).
+        assert_eq!(
+            word_spans("Été comme hiver, l'été passe.", "été", &rules),
+            [(0, 3), (19, 22)]
+        );
+        assert!(word_spans("Il dort.", "chat", &rules).is_empty());
     }
 
     #[test]

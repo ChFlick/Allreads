@@ -66,6 +66,33 @@ pub struct Explanation {
 }
 
 impl Explanation {
+    /// The answer as plain text for a word's notes (and so its Anki card):
+    /// each section on its own line after its heading (`headings` in the
+    /// order literal, natural, why, grammar, expression), the marks around
+    /// book-language words left out. A reply without sections is its text.
+    #[must_use]
+    pub fn as_notes(&self, headings: &[&str; 5]) -> String {
+        let sections = [
+            &self.literal,
+            &self.natural,
+            &self.why,
+            &self.grammar,
+            &self.expression,
+        ];
+        let lines: Vec<String> = headings
+            .iter()
+            .zip(sections)
+            .filter(|(_, text)| !text.trim().is_empty())
+            .map(|(heading, text)| format!("{heading}: {}", text.trim()))
+            .collect();
+        let text = if lines.is_empty() {
+            self.plain.trim().to_string()
+        } else {
+            lines.join("\n")
+        };
+        text.replace('*', "")
+    }
+
     fn is_empty(&self) -> bool {
         [
             &self.literal,
@@ -670,6 +697,25 @@ mod tests {
             ask_streaming(&fake, &models, &request, &mut |_| false).unwrap_err(),
             AiError::Cancelled
         );
+    }
+
+    #[test]
+    fn an_answer_becomes_notes_without_the_word_marks() {
+        let answer = Explanation {
+            natural: "while you're at it".into(),
+            grammar: "• *y* stands for the place".into(),
+            ..Explanation::default()
+        };
+        let headings = ["Literally", "Naturally", "Why", "Grammar", "Expression"];
+        assert_eq!(
+            answer.as_notes(&headings),
+            "Naturally: while you're at it\nGrammar: • y stands for the place"
+        );
+        let plain = Explanation {
+            plain: "It means *that*.".into(),
+            ..Explanation::default()
+        };
+        assert_eq!(plain.as_notes(&headings), "It means that.");
     }
 
     #[test]
