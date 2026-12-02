@@ -432,6 +432,19 @@ pub struct AppPreferences {
     /// How a word's cards are listed in the Words editor: `Regular` or `Dense`.
     #[uniffi(default = "Regular")]
     pub card_layout: String,
+    /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium` or `Local`.
+    #[uniffi(default = "Phone")]
+    pub speech_engine: String,
+    /// The phone's text-to-speech engine (its package); empty for the default.
+    #[uniffi(default = "")]
+    pub phone_engine: String,
+    /// The voice chosen per service and language, keyed `ElevenLabs:fr`.
+    pub cloud_voices: std::collections::HashMap<String, String>,
+    /// The model chosen per service; empty for its usual one.
+    pub speech_models: std::collections::HashMap<String, String>,
+    /// The address of a local speech server.
+    #[uniffi(default = "")]
+    pub local_speech_url: String,
 }
 
 impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
@@ -463,6 +476,11 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             explain_in_book_language: p.explain_in_book_language,
             explain_whole: p.explain_whole,
             card_layout: p.card_layout,
+            speech_engine: p.speech_engine,
+            phone_engine: p.phone_engine,
+            cloud_voices: p.cloud_voices.into_iter().collect(),
+            speech_models: p.speech_models.into_iter().collect(),
+            local_speech_url: p.local_speech_url,
         }
     }
 }
@@ -497,6 +515,11 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             explain_in_book_language: p.explain_in_book_language,
             explain_whole: p.explain_whole,
             card_layout: p.card_layout,
+            speech_engine: p.speech_engine,
+            phone_engine: p.phone_engine,
+            cloud_voices: p.cloud_voices.into_iter().collect(),
+            speech_models: p.speech_models.into_iter().collect(),
+            local_speech_url: p.local_speech_url,
         }
     }
 }

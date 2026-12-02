@@ -73,6 +73,16 @@ pub struct Preferences {
     pub explain_whole: bool,
     /// How a word's cards are listed in the Words editor: `Regular` (tiles) or `Dense` (rows).
     pub card_layout: String,
+    /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium` or `Local`.
+    pub speech_engine: String,
+    /// The phone's text-to-speech engine to use (its package); empty for the default.
+    pub phone_engine: String,
+    /// The voice chosen per service and language, keyed `ElevenLabs:fr`.
+    pub cloud_voices: BTreeMap<String, String>,
+    /// The model chosen per service, keyed by its name; empty for its usual one.
+    pub speech_models: BTreeMap<String, String>,
+    /// The address of a local speech server, e.g. `http://192.168.1.20:8880/v1`.
+    pub local_speech_url: String,
 }
 
 impl Default for Preferences {
@@ -105,6 +115,11 @@ impl Default for Preferences {
             explain_in_book_language: false,
             explain_whole: false,
             card_layout: "Regular".into(),
+            speech_engine: "Phone".into(),
+            phone_engine: String::new(),
+            cloud_voices: BTreeMap::new(),
+            speech_models: BTreeMap::new(),
+            local_speech_url: String::new(),
         }
     }
 }

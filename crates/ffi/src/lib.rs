@@ -16,6 +16,7 @@ mod catalog;
 mod error;
 mod explain;
 mod records;
+mod speech;
 mod vocab_check;
 
 pub use app::{check_deepl_key, parse_dictionary_manifest, read_book_meta, App};

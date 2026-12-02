@@ -76,6 +76,21 @@ pub enum AllreadsError {
     /// A backup from a newer version of the app.
     #[error("this backup was made by a newer version of Allreads")]
     BackupTooNew,
+    /// The voice service could not be reached.
+    #[error("the voice service cannot be reached: {reason}")]
+    VoiceUnavailable { reason: String },
+    /// The voice service rejected the API key.
+    #[error("the voice service rejected the API key")]
+    VoiceKeyRejected,
+    /// The voice service's characters or credits are used up.
+    #[error("the voice service has no credits left")]
+    VoiceNoCredits,
+    /// Too many requests to the voice service.
+    #[error("the voice service is busy; try again in a moment")]
+    VoiceRateLimited,
+    /// Any other failure of the voice service.
+    #[error("the voice service failed: {reason}")]
+    VoiceFailed { reason: String },
     /// The data could not be opened again after a restore; restart the app.
     #[error("restart Allreads to open its data again")]
     RestartNeeded,
@@ -210,6 +225,21 @@ impl From<allreads_core::assist::AiError> for AllreadsError {
             AiError::NoCredits => AllreadsError::AiNoCredits,
             AiError::RateLimited => AllreadsError::AiRateLimited,
             other => AllreadsError::AiFailed {
+                reason: other.to_string(),
+            },
+        }
+    }
+}
+
+impl From<allreads_core::speech::SpeechError> for AllreadsError {
+    fn from(error: allreads_core::speech::SpeechError) -> Self {
+        use allreads_core::speech::SpeechError;
+        match error {
+            SpeechError::Network(reason) => AllreadsError::VoiceUnavailable { reason },
+            SpeechError::Unauthorized => AllreadsError::VoiceKeyRejected,
+            SpeechError::NoCredits => AllreadsError::VoiceNoCredits,
+            SpeechError::RateLimited => AllreadsError::VoiceRateLimited,
+            other => AllreadsError::VoiceFailed {
                 reason: other.to_string(),
             },
         }
