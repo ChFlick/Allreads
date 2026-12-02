@@ -31,11 +31,11 @@ sealed interface SyncResult {
 }
 
 /**
- * Step 18: pushes every queued word to AnkiDroid. A word with a card updates
- * that card; a word without one is matched to an existing note with the same
- * Word first (e.g. after forgetting and re-saving it), and only added if there
- * is none, so cards are never duplicated. A card deleted in Anki is added
- * again. Failures stay queued for the next drain.
+ * Pushes every queued card to AnkiDroid, one note per card. A card with a note
+ * updates that note; a card without one is matched to an existing note with the
+ * same Sentence (e.g. after forgetting and re-saving the word), and only added
+ * if there is none, so notes are never duplicated. A note deleted in Anki is
+ * added again. Failures stay queued for the next drain.
  */
 class AnkiSync(
     private val bridge: AnkiBridge,
@@ -113,11 +113,14 @@ class AnkiSync(
             } else if (bridge.updateNote(linked, note.fields, tags)) return linked
         }
         val noteTypeId = noteTypes.ensure(note.languageCode, deckId, includeWordCard()) ?: return null
-        val word = note.fields.firstOrNull() ?: return null
-        bridge.findNote(noteTypeId, word)?.let { existing ->
-            if (isForgotten(existing)) {
-                if (bridge.deleteNotes(listOf(existing)) < 1) return null
-            } else if (bridge.updateNote(existing, note.fields, tags)) return existing
+        val word = note.fields.getOrNull(WORD_FIELD) ?: return null
+        val sentence = note.fields.getOrNull(SENTENCE_FIELD) ?: return null
+        // A card without a sentence matches nothing: an empty Sentence field is no way to tell notes apart.
+        val existing = if (sentence.isBlank()) null else bridge.findNote(noteTypeId, word, sentence)
+        existing?.let { found ->
+            if (isForgotten(found)) {
+                if (bridge.deleteNotes(listOf(found)) < 1) return null
+            } else if (bridge.updateNote(found, note.fields, tags)) return found
         }
         return bridge.addNote(noteTypeId, deckId, note.fields, tags)
     }

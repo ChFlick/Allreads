@@ -2,6 +2,7 @@
 
 use rusqlite::{params, OptionalExtension, Row};
 
+use super::card::{insert_card, CardFields};
 use super::{require_text, Database, DbError};
 use crate::text::key::{parse_substitutions, term_key};
 
@@ -61,23 +62,15 @@ pub struct NewTerm {
     pub lemma: Option<String>,
     pub status: Status,
     pub translation: String,
-    pub notes: String,
     /// The lemma this form links to. `None` keeps an existing link, so
     /// re-saving a word from the reader never unlinks it.
     pub parent_id: Option<i64>,
-    /// Where the word was met, for its Anki card. `None` keeps the stored
-    /// context, so re-saving from the Words tab never erases the sentence.
-    pub context: Option<TermContext>,
-}
-
-/// Where a word was met: its sentence and source, for the Anki card.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TermContext {
-    pub sentence: String,
-    /// The sentence's translation, if one was shown while reading.
-    pub sentence_translation: String,
-    pub source_book: String,
-    pub source_chapter: String,
+    /// The sentence the word was met in. It becomes the word's first card when
+    /// the word has no card yet, at any level; it goes to AnkiDroid only at
+    /// levels 1 to 4.
+    /// Later sentences are added with `add_card`, so saving a word never
+    /// changes its cards.
+    pub first_card: Option<CardFields>,
 }
 
 /// A saved term.
@@ -92,10 +85,7 @@ pub struct Term {
     pub lemma: Option<String>,
     pub status: Status,
     pub translation: String,
-    pub notes: String,
     pub parent_id: Option<i64>,
-    /// Where the word was saved; empty fields when it was saved without context.
-    pub context: TermContext,
     /// Where an imported word came from ("Anki · French vocabulary"); empty otherwise.
     pub imported_from: String,
 }
@@ -103,8 +93,8 @@ pub struct Term {
 /// The current time in Unix milliseconds, in SQL (as for `anki_suspend.queued_at`).
 pub(crate) const NOW_MS: &str = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 
-const COLUMNS: &str = "id, language_code, text, lemma, status, translation, notes, parent_id, \
-     display_text, context_sentence, context_translation, source_book, source_chapter, imported_from";
+const COLUMNS: &str = "id, language_code, text, lemma, status, translation, parent_id, \
+     display_text, imported_from";
 
 impl Database {
     /// Saves a term and returns its id. An existing term with the same language
@@ -129,9 +119,6 @@ impl Database {
             }
         }
         self.check_parent_link(&term.language_code, display_text, term.parent_id)?;
-        // On conflict the display text is kept: it is the form as first seen.
-        // The context (?9..?12) is NULL when not given, which keeps the stored one.
-        let context = term.context.as_ref();
         // The term and its queue entry are saved together or not at all.
         let transaction = self.conn().unchecked_transaction()?;
         let existing: Option<i64> = transaction
@@ -144,21 +131,15 @@ impl Database {
         if let Some(existing) = existing {
             self.note_vocabulary_check_change(existing, Some(term.status))?;
         }
+        // On conflict the display text is kept: it is the form as first seen.
         let id = transaction.query_row(
-            "INSERT INTO term (language_code, text, lemma, status, translation, notes, parent_id,
-                 display_text, context_sentence, context_translation, source_book, source_chapter)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                 COALESCE(?9, ''), COALESCE(?10, ''), COALESCE(?11, ''), COALESCE(?12, ''))
+            "INSERT INTO term (language_code, text, lemma, status, translation, parent_id, display_text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (language_code, text) DO UPDATE SET
                  lemma = excluded.lemma,
                  status = excluded.status,
                  translation = excluded.translation,
-                 notes = excluded.notes,
-                 parent_id = COALESCE(excluded.parent_id, term.parent_id),
-                 context_sentence = COALESCE(?9, term.context_sentence),
-                 context_translation = COALESCE(?10, term.context_translation),
-                 source_book = COALESCE(?11, term.source_book),
-                 source_chapter = COALESCE(?12, term.source_chapter)
+                 parent_id = COALESCE(excluded.parent_id, term.parent_id)
              RETURNING id",
             params![
                 term.language_code,
@@ -166,19 +147,15 @@ impl Database {
                 term.lemma,
                 term.status.code(),
                 term.translation,
-                term.notes,
                 term.parent_id,
                 display_text,
-                context.map(|c| c.sentence.trim()),
-                context.map(|c| c.sentence_translation.trim()),
-                context.map(|c| c.source_book.trim()),
-                context.map(|c| c.source_chapter.trim()),
             ],
             |row| row.get(0),
         )?;
-        if self.wants_anki_card(id, term.status)? {
-            self.queue_for_anki(id)?;
+        if let Some(fields) = &term.first_card {
+            self.make_first_card(id, term.status, fields)?;
         }
+        self.queue_unsent_cards(id, term.status)?;
         // Saved again (e.g. Undo after forgetting): its card is not suspended after all.
         self.conn().execute(
             "DELETE FROM anki_suspend WHERE language_code = ?1 AND term_key = ?2",
@@ -190,17 +167,15 @@ impl Database {
         Ok(id)
     }
 
-    /// Whether a save at `status` should go to AnkiDroid: words being learned
-    /// (levels 1 to 4) get a card, and a word with a card has it updated. A
-    /// word with a card elsewhere (imported from Anki) never does, so no
-    /// duplicate is made.
-    pub(crate) fn wants_anki_card(&self, id: i64, status: Status) -> Result<bool, DbError> {
-        let elsewhere: bool = self.conn().query_row(
+    /// Whether the word has a card in Anki already, imported from there. Its
+    /// cards are then never sent to AnkiDroid automatically, so no duplicate
+    /// is made.
+    pub(crate) fn word_card_elsewhere(&self, id: i64) -> Result<bool, DbError> {
+        Ok(self.conn().query_row(
             "SELECT card_elsewhere FROM term WHERE id = ?1",
             [id],
             |row| row.get(0),
-        )?;
-        Ok(!elsewhere && (status.makes_anki_card() || self.anki_link(id)?.is_some()))
+        )?)
     }
 
     /// Fails if `parent_id` is the term itself, or if following its parents
@@ -360,16 +335,14 @@ impl Database {
             "UPDATE term SET status = ?2 WHERE id = ?1",
             params![term.id, status.code()],
         )?;
-        if self.wants_anki_card(term.id, status)? {
-            self.queue_for_anki(term.id)?;
-        }
+        self.queue_unsent_cards(term.id, status)?;
         self.record_word_counts(Some(language_code))?;
         transaction.commit()?;
         Ok(Some(term.status))
     }
 
     /// Undoes [`Database::mark_known`]: deletes the terms it added, except any
-    /// that were changed since (another status, notes, or an `AnkiDroid`
+    /// that were changed since (another status, a card, or an `AnkiDroid`
     /// card): those were saved on purpose. The meaning does not count, as
     /// marking fills it from the offline dictionary. Returns how many were deleted.
     ///
@@ -381,8 +354,9 @@ impl Database {
         {
             let mut delete = transaction.prepare(
                 "DELETE FROM term
-                 WHERE id = ?1 AND status = ?2 AND notes = ''
-                   AND id NOT IN (SELECT term_id FROM anki_link)",
+                 WHERE id = ?1 AND status = ?2
+                   AND id NOT IN (SELECT term_id FROM card)
+                   AND id NOT IN (SELECT c.term_id FROM anki_note n JOIN card c ON c.id = n.card_id)",
             )?;
             for id in term_ids {
                 deleted += delete.execute(params![id, Status::WellKnown.code()])?;
@@ -416,10 +390,9 @@ impl Database {
         Ok(filled)
     }
 
-    /// Deletes a term. Its `AnkiDroid` link and queue entry go with it. A card
-    /// Allreads made is queued to be suspended in `AnkiDroid` (see
-    /// [`Database::pending_anki_suspends`]); cards of words imported from Anki
-    /// are left alone. A copy is kept for a day, for
+    /// Deletes a term and its cards. Each card pushed to `AnkiDroid` has its
+    /// note queued for suspension, and a card's place in the push queue goes
+    /// with it. A copy of the word and its cards is kept for a day, for
     /// [`Database::restore_forgotten_term`].
     ///
     /// # Errors
@@ -428,42 +401,61 @@ impl Database {
         let term = self.term(id)?.ok_or_else(|| DbError::NotFound {
             what: format!("term {id}"),
         })?;
-        let link = self.anki_link(id)?;
-        let elsewhere: bool = self.conn().query_row(
-            "SELECT card_elsewhere FROM term WHERE id = ?1",
-            [id],
-            |row| row.get(0),
-        )?;
         let transaction = self.conn().unchecked_transaction()?;
         self.note_vocabulary_check_change(id, None)?;
-        if let (Some(link), false) = (link, elsewhere) {
-            transaction.execute(
+        transaction.execute(
+            &format!(
                 "INSERT INTO anki_suspend (note_id, language_code, term_key, queued_at)
-                 VALUES (?1, ?2, ?3, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
-                 ON CONFLICT (note_id) DO UPDATE SET queued_at = excluded.queued_at",
-                params![link.note_id, term.language_code, term.text],
-            )?;
-        }
+                 SELECT n.note_id, ?1, ?2, {NOW_MS}
+                 FROM anki_note n JOIN card c ON c.id = n.card_id
+                 WHERE c.term_id = ?3
+                 ON CONFLICT (note_id) DO UPDATE SET queued_at = excluded.queued_at"
+            ),
+            params![term.language_code, term.text, id],
+        )?;
         transaction.execute(
             &format!("DELETE FROM forgotten_term WHERE forgotten_at < {NOW_MS} - 86400000"),
             [],
         )?;
+        // The cards are copied for Undo, with their links and queue state,
+        // before the cascade deletes them.
+        transaction.execute(
+            "DELETE FROM forgotten_card WHERE language_code = ?1 AND text = ?2",
+            params![term.language_code, term.text],
+        )?;
+        transaction.execute(
+            "INSERT INTO forgotten_card
+                 (language_code, text, meaning, sentence, sentence_translation, source_book,
+                  source_chapter, notes, note_id, deck_id, was_queued)
+             SELECT ?1, ?2, c.meaning, c.sentence, c.sentence_translation, c.source_book,
+                    c.source_chapter, c.notes, l.note_id, l.deck_id,
+                    EXISTS (SELECT 1 FROM anki_outbox o WHERE o.card_id = c.id)
+             FROM card c LEFT JOIN anki_note l ON l.card_id = c.id
+             WHERE c.term_id = ?3
+             ORDER BY c.id",
+            params![term.language_code, term.text, id],
+        )?;
+        // The word's own link columns are no longer used: they stay empty.
         transaction.execute(
             &format!(
                 "INSERT OR REPLACE INTO forgotten_term
-                     (language_code, text, term_id, display_text, lemma, status, translation, notes,
-                      parent_id, context_sentence, context_translation, source_book, source_chapter,
-                      imported_from, card_elsewhere, note_id, deck_id, was_queued, forgotten_at,
-                      forms_follow)
+                     (language_code, text, term_id, display_text, lemma, status, translation,
+                      parent_id, imported_from, card_elsewhere, note_id, deck_id, was_queued,
+                      forgotten_at, forms_follow,
+                      context_sentence, context_translation, source_book, source_chapter, notes)
                  SELECT t.language_code, t.text, t.id, t.display_text, t.lemma, t.status, t.translation,
-                        t.notes, t.parent_id, t.context_sentence, t.context_translation, t.source_book,
-                        t.source_chapter, t.imported_from, t.card_elsewhere, l.note_id, l.deck_id,
-                        EXISTS (SELECT 1 FROM anki_outbox o WHERE o.term_id = t.id), {NOW_MS},
-                        t.forms_follow
-                 FROM term t LEFT JOIN anki_link l ON l.term_id = t.id
-                 WHERE t.id = ?1"
+                        t.parent_id, t.imported_from, t.card_elsewhere, NULL, NULL, 0, {NOW_MS},
+                        t.forms_follow, '', '', '', '', ''
+                 FROM term t WHERE t.id = ?1"
             ),
             [id],
+        )?;
+        // Cards of words no longer forgotten (too old to undo) go too.
+        transaction.execute(
+            "DELETE FROM forgotten_card WHERE NOT EXISTS (
+                 SELECT 1 FROM forgotten_term f
+                 WHERE f.language_code = forgotten_card.language_code AND f.text = forgotten_card.text)",
+            [],
         )?;
         transaction.execute("DELETE FROM term WHERE id = ?1", [id])?;
         self.record_word_counts(None)?;
@@ -472,9 +464,10 @@ impl Database {
     }
 
     /// Brings back a word forgotten in the last day exactly as it was: level,
-    /// meaning, sentence, import badge, `AnkiDroid` card (whose suspension is
-    /// called off) and place in the push queue. Returns its id, or `None` when
-    /// there is nothing to bring back, or the word has been saved again since.
+    /// meaning, import badge, its cards with their sentences, their
+    /// `AnkiDroid` notes (whose suspension is called off) and their places in
+    /// the push queue. Returns the word's id, or `None` when there is nothing
+    /// to bring back, or the word has been saved again since.
     ///
     /// # Errors
     /// Returns a database error if a statement fails.
@@ -486,22 +479,22 @@ impl Database {
         let Some(key) = self.term_key(language_code, text)? else {
             return Ok(None);
         };
-        let saved: Option<(Option<i64>, Option<i64>, bool)> = self
-            .conn()
-            .query_row(
-                "SELECT note_id, deck_id, was_queued FROM forgotten_term
-                 WHERE language_code = ?1 AND text = ?2",
-                params![language_code, key],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        let Some((note_id, deck_id, was_queued)) = saved else {
+        let forgotten: bool = self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM forgotten_term WHERE language_code = ?1 AND text = ?2)",
+            params![language_code, key],
+            |row| row.get(0),
+        )?;
+        if !forgotten {
             return Ok(None);
-        };
+        }
         if self.find_term(language_code, &key)?.is_some() {
             // Saved again in the meantime: that newer word stays as it is.
             self.conn().execute(
                 "DELETE FROM forgotten_term WHERE language_code = ?1 AND text = ?2",
+                params![language_code, key],
+            )?;
+            self.conn().execute(
+                "DELETE FROM forgotten_card WHERE language_code = ?1 AND text = ?2",
                 params![language_code, key],
             )?;
             return Ok(None);
@@ -511,29 +504,57 @@ impl Database {
         // parent only if it still exists.
         let id: i64 = transaction.query_row(
             "INSERT INTO term
-                 (id, language_code, text, display_text, lemma, status, translation, notes, parent_id,
-                  context_sentence, context_translation, source_book, source_chapter, imported_from,
-                  card_elsewhere, forms_follow)
+                 (id, language_code, text, display_text, lemma, status, translation, parent_id,
+                  imported_from, card_elsewhere, forms_follow)
              SELECT CASE WHEN EXISTS (SELECT 1 FROM term WHERE id = f.term_id) THEN NULL ELSE f.term_id END,
-                    f.language_code, f.text, f.display_text, f.lemma, f.status, f.translation, f.notes,
+                    f.language_code, f.text, f.display_text, f.lemma, f.status, f.translation,
                     CASE WHEN EXISTS (SELECT 1 FROM term WHERE id = f.parent_id) THEN f.parent_id END,
-                    f.context_sentence, f.context_translation, f.source_book, f.source_chapter,
                     f.imported_from, f.card_elsewhere, f.forms_follow
              FROM forgotten_term f WHERE f.language_code = ?1 AND f.text = ?2
              RETURNING id",
             params![language_code, key],
             |row| row.get(0),
         )?;
+        let cards: Vec<(CardFields, Option<i64>, Option<i64>, bool)> = {
+            let mut statement = transaction.prepare(
+                "SELECT meaning, sentence, sentence_translation, source_book, source_chapter,
+                        notes, note_id, deck_id, was_queued
+                 FROM forgotten_card WHERE language_code = ?1 AND text = ?2 ORDER BY id",
+            )?;
+            let rows = statement.query_map(params![language_code, key], |row| {
+                Ok((
+                    CardFields {
+                        meaning: row.get(0)?,
+                        sentence: row.get(1)?,
+                        sentence_translation: row.get(2)?,
+                        source_book: row.get(3)?,
+                        source_chapter: row.get(4)?,
+                        notes: row.get(5)?,
+                    },
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                ))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (fields, note_id, deck_id, was_queued) in cards {
+            let card_id = insert_card(&transaction, id, &fields)?;
+            if let (Some(note_id), Some(deck_id)) = (note_id, deck_id) {
+                self.link_anki_note(card_id, note_id, deck_id)?;
+            }
+            if was_queued {
+                self.queue_for_anki(card_id)?;
+            }
+        }
+        transaction.execute(
+            "DELETE FROM forgotten_card WHERE language_code = ?1 AND text = ?2",
+            params![language_code, key],
+        )?;
         transaction.execute(
             "DELETE FROM forgotten_term WHERE language_code = ?1 AND text = ?2",
             params![language_code, key],
         )?;
-        if let (Some(note_id), Some(deck_id)) = (note_id, deck_id) {
-            self.link_anki_note(id, note_id, deck_id)?;
-        }
-        if was_queued {
-            self.queue_for_anki(id)?;
-        }
         // A word the vocabulary check marked comes back with the forms it took along.
         self.restore_check_forms(language_code, &key, id)?;
         self.record_word_counts(None)?;
@@ -580,16 +601,9 @@ fn term_from_row(row: &Row) -> rusqlite::Result<Term> {
         lemma: row.get(3)?,
         status,
         translation: row.get(5)?,
-        notes: row.get(6)?,
-        parent_id: row.get(7)?,
-        display_text: row.get(8)?,
-        context: TermContext {
-            sentence: row.get(9)?,
-            sentence_translation: row.get(10)?,
-            source_book: row.get(11)?,
-            source_chapter: row.get(12)?,
-        },
-        imported_from: row.get(13)?,
+        parent_id: row.get(6)?,
+        display_text: row.get(7)?,
+        imported_from: row.get(8)?,
     })
 }
 
@@ -597,36 +611,6 @@ fn term_from_row(row: &Row) -> rusqlite::Result<Term> {
 mod tests {
     use super::*;
     use crate::db::tests_support::{french_db, new_term};
-
-    fn context(sentence: &str) -> TermContext {
-        TermContext {
-            sentence: sentence.into(),
-            sentence_translation: "The man reads.".into(),
-            source_book: "Le Livre".into(),
-            source_chapter: "Chapitre un".into(),
-        }
-    }
-
-    #[test]
-    fn context_is_stored_and_kept_when_re_saving_without_one() {
-        let db = french_db();
-        let mut term = new_term("homme", Status::Learning(1));
-        term.context = Some(context("L'homme lit."));
-        let id = db.save_term(&term).unwrap();
-        db.save_term(&new_term("homme", Status::Learning(2)))
-            .unwrap();
-        let saved = db.term(id).unwrap().unwrap();
-        assert_eq!(saved.context, context("L'homme lit."));
-        assert_eq!(saved.status, Status::Learning(2));
-        // A new context replaces the old one.
-        let mut again = new_term("homme", Status::Learning(2));
-        again.context = Some(context("Un homme dort."));
-        db.save_term(&again).unwrap();
-        assert_eq!(
-            db.term(id).unwrap().unwrap().context.sentence,
-            "Un homme dort."
-        );
-    }
 
     #[test]
     fn a_phrase_is_keyed_by_its_words_so_punctuation_and_spaces_do_not_matter() {
@@ -678,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn only_levels_one_to_four_are_queued_for_anki() {
+    fn only_levels_one_to_four_make_a_first_card_that_is_queued() {
         let db = french_db();
         let mut queued = Vec::new();
         for (text, status) in [
@@ -688,7 +672,12 @@ mod tests {
             ("connu", Status::WellKnown),
             ("ignore", Status::Ignored),
         ] {
-            let id = db.save_term(&new_term(text, status)).unwrap();
+            let mut term = new_term(text, status);
+            term.first_card = Some(CardFields {
+                meaning: "x".into(),
+                ..CardFields::default()
+            });
+            let id = db.save_term(&term).unwrap();
             if status.makes_anki_card() {
                 queued.push(id);
             }
@@ -697,23 +686,28 @@ mod tests {
             .anki_queue()
             .unwrap()
             .into_iter()
-            .map(|q| q.term_id)
+            .map(|q| db.card(q.card_id).unwrap().unwrap().term_id)
             .collect();
         assert_eq!(ids, queued);
         assert_eq!(ids.len(), 2);
     }
 
     #[test]
-    fn a_word_with_a_card_is_queued_again_when_edited_even_at_level_five() {
+    fn a_level_change_leaves_the_card_and_its_queue_entry_alone() {
         let db = french_db();
-        let id = db
-            .save_term(&new_term("chat", Status::Learning(2)))
-            .unwrap();
-        db.link_anki_note(id, 1001, 1).unwrap();
-        db.complete_anki_push(id).unwrap();
+        let mut first = new_term("chat", Status::Learning(2));
+        first.first_card = Some(CardFields {
+            meaning: "cat".into(),
+            sentence: "Le chat dort.".into(),
+            ..CardFields::default()
+        });
+        let id = db.save_term(&first).unwrap();
+        let card = db.cards_for_term(id).unwrap()[0].id;
+        db.link_anki_note(card, 1001, 1).unwrap();
+        db.complete_anki_push(card).unwrap();
         db.save_term(&new_term("chat", Status::Learning(5)))
             .unwrap();
-        assert_eq!(db.anki_queue().unwrap()[0].term_id, id);
+        assert!(db.anki_queue().unwrap().is_empty());
     }
 
     #[test]
@@ -958,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn undoing_mark_known_keeps_a_known_word_given_notes_since_but_not_a_filled_meaning() {
+    fn undoing_mark_known_keeps_a_known_word_given_a_card_since_but_not_a_filled_meaning() {
         let db = french_db();
         let added = db.mark_known("fr", &pairs(&["chien", "chat"])).unwrap();
         // The dictionary's meaning, filled when marking: still undone.
@@ -967,10 +961,16 @@ mod tests {
             .map(|id| (*id, "an animal".to_string()))
             .collect();
         assert_eq!(db.fill_empty_translations(&ids).unwrap(), 2);
-        // Notes are the reader's own: kept.
-        let mut edited = new_term("chien", Status::WellKnown);
-        edited.notes = "my dog".into();
-        db.save_term(&edited).unwrap();
+        // A card the reader added is the reader's own: kept.
+        let chien = db.find_term("fr", "chien").unwrap().unwrap().id;
+        db.add_card(
+            chien,
+            &CardFields {
+                notes: "my dog".into(),
+                ..CardFields::default()
+            },
+        )
+        .unwrap();
         assert_eq!(db.undo_mark_known(&added).unwrap(), 1);
         assert!(db.find_term("fr", "chien").unwrap().is_some());
         assert!(db.find_term("fr", "chat").unwrap().is_none());
@@ -1009,8 +1009,10 @@ mod tests {
             .unwrap();
         db.save_term(&new_term("oiseau", Status::Learning(1)))
             .unwrap();
-        db.link_anki_note(chat, 101, 1).unwrap();
-        db.link_anki_note(chien, 102, 1).unwrap();
+        let chat_card = db.add_card(chat, &CardFields::default()).unwrap();
+        let chien_card = db.add_card(chien, &CardFields::default()).unwrap();
+        db.link_anki_note(chat_card, 101, 1).unwrap();
+        db.link_anki_note(chien_card, 102, 1).unwrap();
         db.delete_term(chat).unwrap();
         db.delete_term(chien).unwrap();
         // A word without a card queues nothing.
@@ -1077,22 +1079,28 @@ mod tests {
         let db = french_db();
         let mut word = new_term("Perle", Status::Learning(3));
         word.translation = "pearl".into();
-        word.context = Some(TermContext {
+        word.first_card = Some(CardFields {
+            meaning: "pearl".into(),
             sentence: "Une perle rare.".into(),
             sentence_translation: "A rare pearl.".into(),
             source_book: "Un".into(),
             source_chapter: "I".into(),
+            notes: "a rare one".into(),
         });
         let id = db.save_term(&word).unwrap();
         db.link_anki_note(id, 1001, 77).unwrap();
         db.queue_for_anki(id).unwrap();
         let before = db.term(id).unwrap().unwrap();
+        let cards_before = db.cards_for_term(id).unwrap();
 
         db.delete_term(id).unwrap();
         assert_eq!(db.pending_anki_suspends(0).unwrap(), [1001]);
         assert_eq!(db.restore_forgotten_term("fr", "perle").unwrap(), Some(id));
 
         assert_eq!(db.term(id).unwrap().unwrap(), before);
+        let cards_after = db.cards_for_term(id).unwrap();
+        assert_eq!(cards_after.len(), 1);
+        assert_eq!(cards_after[0].fields, cards_before[0].fields);
         assert_eq!(db.anki_link(id).unwrap().map(|l| l.note_id), Some(1001));
         assert!(
             db.pending_anki_suspends(0).unwrap().is_empty(),

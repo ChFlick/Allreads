@@ -1,6 +1,7 @@
 //! The plain records and enums that cross into Kotlin.
 
-use allreads_core::db::term::{Status, Term, TermContext};
+use allreads_core::db::card::{Card, CardFields};
+use allreads_core::db::term::{Status, Term};
 
 use crate::error::AllreadsError;
 
@@ -167,35 +168,64 @@ pub struct TermInput {
     /// Any status but `New`; use `forget_term` to un-save a word.
     pub status: WordStatus,
     pub translation: String,
-    pub notes: String,
     pub lemma: Option<String>,
-    /// The sentence the word was met in, for the Anki card. The four context
-    /// fields are replaced together: give any of them and the ones left `None`
-    /// become empty. Give none (as the Words screen does) to keep what is stored.
-    pub sentence: Option<String>,
-    /// That sentence's translation, if the reader already showed one.
-    pub sentence_translation: Option<String>,
-    pub source_book: Option<String>,
-    pub source_chapter: Option<String>,
+    /// The sentence the word was met in. It becomes the word's first card, but
+    /// only when the word has no card yet and is being learned (levels 1 to
+    /// 4). Later sentences are added with `add_card`. Give `None` from the
+    /// Words screen, where cards are edited one by one.
+    pub first_card: Option<CardInput>,
 }
 
-impl TermInput {
-    /// The card context, or `None` if no part of it was given.
-    pub(crate) fn context(&self) -> Option<TermContext> {
-        if self.sentence.is_none()
-            && self.sentence_translation.is_none()
-            && self.source_book.is_none()
-            && self.source_chapter.is_none()
-        {
-            return None;
+/// What a card says: the word's meaning in its sentence, the sentence and its
+/// translation, the source and the notes. Every field may be empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct CardInput {
+    pub meaning: String,
+    pub sentence: String,
+    pub sentence_translation: String,
+    pub source_book: String,
+    pub source_chapter: String,
+    pub notes: String,
+}
+
+impl From<CardInput> for CardFields {
+    fn from(card: CardInput) -> Self {
+        CardFields {
+            meaning: card.meaning,
+            sentence: card.sentence,
+            sentence_translation: card.sentence_translation,
+            source_book: card.source_book,
+            source_chapter: card.source_chapter,
+            notes: card.notes,
         }
-        let text = |value: &Option<String>| value.clone().unwrap_or_default();
-        Some(TermContext {
-            sentence: text(&self.sentence),
-            sentence_translation: text(&self.sentence_translation),
-            source_book: text(&self.source_book),
-            source_chapter: text(&self.source_chapter),
-        })
+    }
+}
+
+/// A saved card, as the word sheet and the Words editor show it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SavedCard {
+    pub id: i64,
+    pub term_id: i64,
+    pub meaning: String,
+    pub sentence: String,
+    pub sentence_translation: String,
+    pub source_book: String,
+    pub source_chapter: String,
+    pub notes: String,
+}
+
+impl From<Card> for SavedCard {
+    fn from(card: Card) -> Self {
+        SavedCard {
+            id: card.id,
+            term_id: card.term_id,
+            meaning: card.fields.meaning,
+            sentence: card.fields.sentence,
+            sentence_translation: card.fields.sentence_translation,
+            source_book: card.fields.source_book,
+            source_chapter: card.fields.source_chapter,
+            notes: card.fields.notes,
+        }
     }
 }
 
@@ -210,18 +240,18 @@ pub struct SavedTerm {
     pub display_text: String,
     pub status: WordStatus,
     pub translation: String,
-    pub notes: String,
     pub lemma: Option<String>,
     /// Where an imported word came from, for its badge ("Anki · French
     /// vocabulary"); empty for words saved in Allreads.
     pub imported_from: String,
     /// Still waiting to be sent to `AnkiDroid` (filled by `list_terms` only).
     pub waiting_for_anki: bool,
-    /// The sentence it was saved from, and the book; empty without one.
-    #[uniffi(default = "")]
-    pub sentence: String,
-    #[uniffi(default = "")]
-    pub source_book: String,
+    /// How many cards the word has, and their distinct meanings (filled by
+    /// `list_terms` only).
+    #[uniffi(default = 0)]
+    pub card_count: u32,
+    #[uniffi(default = [])]
+    pub card_meanings: Vec<String>,
 }
 
 impl From<Term> for SavedTerm {
@@ -233,12 +263,11 @@ impl From<Term> for SavedTerm {
             display_text: term.display_text,
             status: term.status.into(),
             translation: term.translation,
-            notes: term.notes,
             lemma: term.lemma,
             imported_from: term.imported_from,
             waiting_for_anki: false,
-            sentence: term.context.sentence,
-            source_book: term.context.source_book,
+            card_count: 0,
+            card_meanings: Vec::new(),
         }
     }
 }
@@ -640,6 +669,8 @@ impl From<allreads_core::anki::NoteType> for AnkiNoteType {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AnkiNote {
     pub term_id: i64,
+    /// The card the note is made from.
+    pub card_id: i64,
     /// Pass back to `record_anki_push`.
     pub queue_id: i64,
     pub language_code: String,
@@ -652,6 +683,7 @@ impl From<allreads_core::anki::AnkiNote> for AnkiNote {
     fn from(note: allreads_core::anki::AnkiNote) -> Self {
         AnkiNote {
             term_id: note.term_id,
+            card_id: note.card_id,
             queue_id: note.queue_id,
             language_code: note.language_code,
             note_id: note.note_id,

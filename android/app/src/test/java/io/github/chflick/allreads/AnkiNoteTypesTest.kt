@@ -37,8 +37,10 @@ class FakeAnki : AnkiBridge {
         notes[noteId] = note.copy(fields = fields, tags = tags)
         return true
     }
-    override fun findNote(noteTypeId: Long, word: String): Long? =
-        notes.entries.firstOrNull { it.value.noteTypeId == noteTypeId && it.value.fields.first() == word }?.key
+    override fun findNote(noteTypeId: Long, word: String, sentence: String): Long? =
+        notes.entries.firstOrNull {
+            it.value.noteTypeId == noteTypeId && it.value.fields.getOrNull(0) == word && it.value.fields.getOrNull(3) == sentence
+        }?.key
     override fun decks() = listOf(AnkiDeck(1, "Default"))
     override fun addDeck(name: String): Long? = if (refuse) null else nextId.getAndIncrement()
     override fun noteTypes(): Map<Long, String> = noteTypes.mapValues { it.value.name } + typeNames

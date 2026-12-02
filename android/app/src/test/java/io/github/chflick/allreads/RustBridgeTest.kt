@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import uniffi.allreads_ffi.AllreadsException
 import uniffi.allreads_ffi.App
+import uniffi.allreads_ffi.CardInput
 import uniffi.allreads_ffi.TermInput
 import uniffi.allreads_ffi.WordStatus
 import uniffi.allreads_ffi.coreVersion
@@ -57,12 +58,8 @@ class RustBridgeTest {
                     text = "homme",
                     status = WordStatus.Learning(2u),
                     translation = "man",
-                    notes = "",
                     lemma = null,
-                    sentence = null,
-                    sentenceTranslation = null,
-                    sourceBook = null,
-                    sourceChapter = null,
+                    firstCard = CardInput(meaning = "man", sentence = "", sentenceTranslation = "", sourceBook = "", sourceChapter = "", notes = ""),
                 ),
             )
             val pending = app.pendingAnkiNotes()

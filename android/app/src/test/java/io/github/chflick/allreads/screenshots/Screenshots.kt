@@ -2,6 +2,7 @@ package io.github.chflick.allreads.screenshots
 
 import io.github.chflick.allreads.ui.reader.ExplainState
 import uniffi.allreads_ffi.Explanation
+import uniffi.allreads_ffi.SavedCard
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
@@ -134,6 +135,56 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun wordDrawerCards() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lit",
+                    sentence = "Il lit un livre.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
+                    machineTranslation = "reads",
+                    cards = listOf(SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "")),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+            )
+        }
+    }
+
+    @Test
+    fun wordDrawerSentenceCard() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lit",
+                    sentence = "Il dort dans son lit.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
+                    cards = listOf(
+                        SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "a sleeping place"),
+                        SavedCard(2, 1, "reads", "Il lit un livre.", "", "", "", ""),
+                    ),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+            )
+        }
+    }
+
+    @Test
     fun wordDrawerFollows() = shot {
         Column(Modifier.padding(top = 20.dp)) {
             WordSheetContent(
@@ -250,12 +301,55 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun wordsWithCards() = shot {
+        val withCards = listOf(
+            SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
+            SavedTerm(41, "fr", "lire", "lire", WordStatus.Learning(4u), "to read", null, "", false, cardCount = 1u, cardMeanings = listOf("to read")),
+        )
+        WordsContent(
+            state = WordsState(languages = listOf("fr"), language = "fr", terms = withCards + Samples.terms, filter = WordFilter.All),
+            snackbar = SnackbarHostState(),
+            onLanguage = {},
+            onSearch = {},
+            onFilter = {},
+            onEdit = {},
+        )
+    }
+
+    @Test
+    fun wordsEditorCards() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lit",
+                    sentence = "Il lit un livre.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
+                    cards = listOf(
+                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place"),
+                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", ""),
+                    ),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+                editCards = true,
+            )
+        }
+    }
+
+    @Test
     fun wordsCheckForms() = shot {
         val check = "Vocabulary check"
         val marked = listOf(
-            SavedTerm(20, "fr", "lire", "lire", WordStatus.WellKnown, "", "", null, check, false),
-            SavedTerm(21, "fr", "lisait", "lisait", WordStatus.WellKnown, "", "", "lire", check, false),
-            SavedTerm(22, "fr", "lu", "lu", WordStatus.WellKnown, "", "", "lire", check, false),
+            SavedTerm(20, "fr", "lire", "lire", WordStatus.WellKnown, "", null, check, false),
+            SavedTerm(21, "fr", "lisait", "lisait", WordStatus.WellKnown, "", "lire", check, false),
+            SavedTerm(22, "fr", "lu", "lu", WordStatus.WellKnown, "", "lire", check, false),
         )
         WordsContent(
             state = WordsState(languages = listOf("fr"), language = "fr", terms = Samples.terms + marked, filter = WordFilter.Known),
@@ -270,8 +364,8 @@ class Screenshots(private val dark: Boolean) {
     @Test
     fun wordsCheckingForms() = shot {
         val saved = listOf(
-            SavedTerm(30, "fr", "il", "il", WordStatus.WellKnown, "he", "", "ils", "", false),
-            SavedTerm(31, "fr", "est", "est", WordStatus.WellKnown, "is", "", "estre", "", false),
+            SavedTerm(30, "fr", "il", "il", WordStatus.WellKnown, "he", "ils", "", false),
+            SavedTerm(31, "fr", "est", "est", WordStatus.WellKnown, "is", "estre", "", false),
         )
         WordsContent(
             state = WordsState(
@@ -468,7 +562,7 @@ private object Samples {
         sentence = rows[1].sentence,
         rowKey = rows[1].key,
         status = WordStatus.Learning(3u),
-        saved = SavedTerm(1, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", "", null, "", false),
+        saved = SavedTerm(1, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", null, "", false),
         machineTranslation = "pearl",
         dictionary = DictionaryLookup(
             entries = listOf(
@@ -508,13 +602,13 @@ private object Samples {
     )
 
     val terms = listOf(
-        SavedTerm(1, "fr", "coq", "coq", WordStatus.Learning(2u), "rooster", "", null, "", false),
-        SavedTerm(2, "fr", "crois", "crois", WordStatus.Learning(4u), "believe", "", "croire", "", false),
-        SavedTerm(3, "fr", "lapidaire", "lapidaire", WordStatus.Learning(1u), "jeweller, gem cutter", "", null, "", false),
-        SavedTerm(4, "fr", "moindre", "moindre", WordStatus.Learning(5u), "least, smallest", "", null, "Anki · Vocabulaire", false),
-        SavedTerm(5, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", "", null, "", false),
-        SavedTerm(6, "fr", "pierre précieuse", "pierre précieuse", WordStatus.Learning(2u), "gemstone", "", null, "", false),
-        SavedTerm(7, "fr", "trouva", "trouva", WordStatus.Learning(1u), "found", "", "trouver", "", true),
-        SavedTerm(8, "fr", "un", "un", WordStatus.WellKnown, "a, one", "", null, "Anki · Vocabulaire", false),
+        SavedTerm(1, "fr", "coq", "coq", WordStatus.Learning(2u), "rooster", null, "", false),
+        SavedTerm(2, "fr", "crois", "crois", WordStatus.Learning(4u), "believe", "croire", "", false),
+        SavedTerm(3, "fr", "lapidaire", "lapidaire", WordStatus.Learning(1u), "jeweller, gem cutter", null, "", false),
+        SavedTerm(4, "fr", "moindre", "moindre", WordStatus.Learning(5u), "least, smallest", null, "Anki · Vocabulaire", false),
+        SavedTerm(5, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", null, "", false),
+        SavedTerm(6, "fr", "pierre précieuse", "pierre précieuse", WordStatus.Learning(2u), "gemstone", null, "", false),
+        SavedTerm(7, "fr", "trouva", "trouva", WordStatus.Learning(1u), "found", "trouver", "", true),
+        SavedTerm(8, "fr", "un", "un", WordStatus.WellKnown, "a, one", null, "Anki · Vocabulaire", false),
     )
 }

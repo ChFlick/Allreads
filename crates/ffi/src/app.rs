@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use allreads_core::catalog::Catalog;
 use allreads_core::db::book::Book as BookRow;
+use allreads_core::db::card::CardFields;
 use allreads_core::db::term::NewTerm;
 use allreads_core::db::translation_cache::CacheKey;
 use allreads_core::db::Database;
@@ -24,11 +25,11 @@ use allreads_core::word_tally;
 use crate::error::{poisoned, AllreadsError};
 use crate::records::{
     saturate_u32, AnkiNote, AnkiNoteType, AppPreferences, AvailableDictionary, BookDifficulty,
-    BookDifficultyOf, BookMeta, BookSummary, Chapter, ChapterBlock, DeepLKeyStatus,
+    BookDifficultyOf, BookMeta, BookSummary, CardInput, Chapter, ChapterBlock, DeepLKeyStatus,
     DictionaryLookup, FormCheck, ImportFieldGuess, ImportGroup, ImportOptions, ImportRow,
     ImportSourceCount, ImportStatus, ImportSummary, InstalledDictionary, LanguageInfo, MarkedKnown,
-    PhraseMark, PhraseSuggestion, PreparedText, SavedTerm, TermInput, Token, Translation,
-    WordProgress, WordStatus,
+    PhraseMark, PhraseSuggestion, PreparedText, SavedCard, SavedTerm, TermInput, Token,
+    Translation, WordProgress, WordStatus,
 };
 
 /// How many opened books `App` keeps in memory.
@@ -408,6 +409,7 @@ impl App {
             Default::default()
         };
         let terms = db.terms(&language_code)?;
+        let summaries = db.card_summaries(&language_code)?;
         let listed = terms
             .iter()
             .map(|term| allreads_core::arrange::ListedWord {
@@ -428,8 +430,11 @@ impl App {
             .into_iter()
             .map(|term| {
                 let queued = waiting.contains(&term.id);
+                let summary = summaries.get(&term.id).cloned().unwrap_or_default();
                 SavedTerm {
                     waiting_for_anki: queued,
+                    card_count: u32::try_from(summary.count).unwrap_or(u32::MAX),
+                    card_meanings: summary.meanings,
                     ..SavedTerm::from(term)
                 }
             })
@@ -1069,21 +1074,58 @@ impl App {
             common_form(input.text.trim(), kinds.as_ref(), &input.language_code)
         };
         let db = self.db()?;
-        let context = input.context();
+        let first_card = input.first_card.map(CardFields::from);
         let id = db.save_term(&NewTerm {
-            context,
+            first_card,
             language_code: input.language_code,
             text,
             lemma: input.lemma,
             status,
             translation: input.translation,
-            notes: input.notes,
             parent_id: None,
         })?;
         let term = db.term(id)?.ok_or_else(|| AllreadsError::Missing {
             what: format!("term {id}"),
         })?;
         Ok(term.into())
+    }
+
+    /// The cards of a saved word, oldest first.
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be read.
+    pub fn cards_for_term(&self, term_id: i64) -> Result<Vec<SavedCard>, AllreadsError> {
+        Ok(self
+            .db()?
+            .cards_for_term(term_id)?
+            .into_iter()
+            .map(SavedCard::from)
+            .collect())
+    }
+
+    /// Adds a card to a saved word and queues it for `AnkiDroid`. Returns the
+    /// card's id.
+    ///
+    /// # Errors
+    /// Returns `Missing` if the word does not exist.
+    pub fn add_card(&self, term_id: i64, card: CardInput) -> Result<i64, AllreadsError> {
+        Ok(self.db()?.add_card(term_id, &CardFields::from(card))?)
+    }
+
+    /// Replaces a card's fields. An edited card is sent to `AnkiDroid` again.
+    ///
+    /// # Errors
+    /// Returns `Missing` if the card does not exist.
+    pub fn update_card(&self, card_id: i64, card: CardInput) -> Result<(), AllreadsError> {
+        Ok(self.db()?.update_card(card_id, &CardFields::from(card))?)
+    }
+
+    /// Deletes a card. A card already sent to `AnkiDroid` has its note suspended.
+    ///
+    /// # Errors
+    /// Returns `Missing` if the card does not exist.
+    pub fn delete_card(&self, card_id: i64) -> Result<(), AllreadsError> {
+        Ok(self.db()?.delete_card(card_id)?)
     }
 
     /// The saved term for a word, for the word sheet, or `None` if it is new.
@@ -1286,14 +1328,14 @@ impl App {
     /// Returns `Missing` if the term no longer exists.
     pub fn record_anki_push(
         &self,
-        term_id: i64,
+        card_id: i64,
         queue_id: i64,
         note_id: i64,
         deck_id: i64,
     ) -> Result<(), AllreadsError> {
         Ok(self
             .db()?
-            .record_anki_push(term_id, queue_id, note_id, deck_id)?)
+            .record_anki_push(card_id, queue_id, note_id, deck_id)?)
     }
 
     /// Note ids of forgotten words whose cards should now be suspended in
@@ -1321,12 +1363,12 @@ impl App {
         Ok(saturate_u32(self.db()?.anki_queue()?.len()))
     }
 
-    /// Records a failed push; the note stays queued for the next try.
+    /// Records a failed push of a card; the card stays queued for the next try.
     ///
     /// # Errors
     /// Returns `Database` if the database cannot be written.
-    pub fn record_anki_failure(&self, term_id: i64) -> Result<(), AllreadsError> {
-        Ok(self.db()?.record_anki_attempt(term_id)?)
+    pub fn record_anki_failure(&self, card_id: i64) -> Result<(), AllreadsError> {
+        Ok(self.db()?.record_anki_attempt(card_id)?)
     }
 
     /// The `AnkiDroid` deck chosen in Settings, if any.
@@ -1752,9 +1794,8 @@ mod tests {
                 lemma: None,
                 status,
                 translation: String::new(),
-                notes: String::new(),
                 parent_id: None,
-                context: None,
+                first_card: None,
             })
             .unwrap();
     }
@@ -1873,13 +1914,163 @@ mod tests {
             text: text.into(),
             status,
             translation: "man".into(),
-            notes: String::new(),
             lemma: None,
-            sentence: None,
-            sentence_translation: None,
-            source_book: None,
-            source_chapter: None,
+            first_card: None,
         }
+    }
+
+    #[test]
+    fn cards_are_added_listed_edited_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let word = app
+            .save_term(input("lit", WordStatus::Learning { level: 2 }))
+            .unwrap();
+        let first = app
+            .add_card(
+                word.id,
+                CardInput {
+                    meaning: "bed".into(),
+                    sentence: "Il dort dans son lit.".into(),
+                    ..CardInput::default()
+                },
+            )
+            .unwrap();
+        let second = app
+            .add_card(
+                word.id,
+                CardInput {
+                    meaning: "reads".into(),
+                    sentence: "Il lit un livre.".into(),
+                    ..CardInput::default()
+                },
+            )
+            .unwrap();
+        // Listed in the order they were added.
+        let cards = app.cards_for_term(word.id).unwrap();
+        assert_eq!(
+            cards.iter().map(|c| c.id).collect::<Vec<_>>(),
+            [first, second]
+        );
+        assert_eq!(cards[1].meaning, "reads");
+
+        app.update_card(
+            second,
+            CardInput {
+                meaning: "reads".into(),
+                sentence: "Il lit un livre.".into(),
+                notes: "a verb".into(),
+                ..CardInput::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(app.cards_for_term(word.id).unwrap()[1].notes, "a verb");
+
+        app.delete_card(first).unwrap();
+        assert_eq!(app.cards_for_term(word.id).unwrap().len(), 1);
+        // Both were queued for AnkiDroid when added; the one left is still waiting.
+        assert_eq!(app.pending_anki_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_first_card_is_made_from_the_sentence_when_the_word_is_learned() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let saved = app
+            .save_term(TermInput {
+                first_card: Some(CardInput {
+                    meaning: "man".into(),
+                    sentence: "L’homme s’arrêta.".into(),
+                    sentence_translation: "The man stopped.".into(),
+                    source_book: "Le Livre".into(),
+                    source_chapter: "Un".into(),
+                    notes: String::new(),
+                }),
+                ..input("homme", WordStatus::Learning { level: 1 })
+            })
+            .unwrap();
+        let cards = app.cards_for_term(saved.id).unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].sentence, "L’homme s’arrêta.");
+        // Saving again with another sentence adds nothing: that is add_card's job.
+        app.save_term(TermInput {
+            first_card: Some(CardInput {
+                meaning: "man".into(),
+                sentence: "Un homme dort.".into(),
+                ..CardInput::default()
+            }),
+            ..input("homme", WordStatus::Learning { level: 2 })
+        })
+        .unwrap();
+        assert_eq!(app.cards_for_term(saved.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_words_list_shows_each_words_card_count_and_meanings() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let word = app
+            .save_term(input("lit", WordStatus::Learning { level: 2 }))
+            .unwrap();
+        for meaning in ["bed", "reads", "bed"] {
+            app.add_card(
+                word.id,
+                CardInput {
+                    meaning: meaning.into(),
+                    sentence: format!("Une phrase : {meaning}."),
+                    ..CardInput::default()
+                },
+            )
+            .unwrap();
+        }
+        let listed = app.list_terms("fr".into()).unwrap();
+        let row = listed.iter().find(|t| t.term_key == "lit").unwrap();
+        assert_eq!(row.card_count, 3);
+        // Distinct meanings, in the order the cards were made.
+        assert_eq!(row.card_meanings, ["bed", "reads"]);
+    }
+
+    #[test]
+    fn an_edited_or_deleted_card_reaches_the_anki_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let word = app
+            .save_term(input("lit", WordStatus::Learning { level: 2 }))
+            .unwrap();
+        let card = app
+            .add_card(
+                word.id,
+                CardInput {
+                    meaning: "bed".into(),
+                    sentence: "Il dort dans son lit.".into(),
+                    ..CardInput::default()
+                },
+            )
+            .unwrap();
+        let queued = app.pending_anki_notes().unwrap();
+        app.record_anki_push(card, queued[0].queue_id, 900, 1)
+            .unwrap();
+        assert!(app.pending_anki_notes().unwrap().is_empty());
+
+        // Edited in the Words editor: its note is updated.
+        app.update_card(
+            card,
+            CardInput {
+                meaning: "bunk".into(),
+                sentence: "Il dort dans son lit.".into(),
+                ..CardInput::default()
+            },
+        )
+        .unwrap();
+        let notes = app.pending_anki_notes().unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].note_id, Some(900));
+        assert_eq!(notes[0].fields[2], "bunk");
+
+        // Deleted: its note is suspended after the Undo window.
+        app.delete_card(card).unwrap();
+        assert!(app.cards_for_term(word.id).unwrap().is_empty());
+        assert_eq!(app.pending_anki_suspends(0).unwrap(), [900]);
     }
 
     #[test]
@@ -1888,10 +2079,14 @@ mod tests {
         let app = new_app(&dir);
         let saved = app
             .save_term(TermInput {
-                sentence: Some("L’homme s’arrêta.".into()),
-                sentence_translation: Some("The man stopped.".into()),
-                source_book: Some("Le Livre".into()),
-                source_chapter: Some("Un".into()),
+                first_card: Some(CardInput {
+                    meaning: "man".into(),
+                    sentence: "L’homme s’arrêta.".into(),
+                    sentence_translation: "The man stopped.".into(),
+                    source_book: "Le Livre".into(),
+                    source_chapter: "Un".into(),
+                    notes: String::new(),
+                }),
                 ..input("homme", WordStatus::Learning { level: 1 })
             })
             .unwrap();
@@ -1903,16 +2098,24 @@ mod tests {
         assert_eq!(notes[0].fields[3], "L’<b>homme</b> s’arrêta.");
         assert_eq!(notes[0].fields[5], "Le Livre — Un");
 
-        app.record_anki_push(saved.id, notes[0].queue_id, 55, 1)
+        app.record_anki_push(notes[0].card_id, notes[0].queue_id, 55, 1)
             .unwrap();
         assert!(app.pending_anki_notes().unwrap().is_empty());
-        // Re-saving from the Words screen keeps the sentence and updates note 55.
+        // Re-saving from the Words screen keeps the sentence and leaves the card alone.
         app.save_term(input("homme", WordStatus::Learning { level: 2 }))
             .unwrap();
+        assert!(app.pending_anki_notes().unwrap().is_empty());
+        // Editing the card sends its note again, as an update of note 55.
+        let db = app.db().unwrap();
+        let card = db.cards_for_term(saved.id).unwrap()[0].id;
+        let mut fields = db.card(card).unwrap().unwrap().fields;
+        fields.notes = "edited".into();
+        db.update_card(card, &fields).unwrap();
+        drop(db);
         let notes = app.pending_anki_notes().unwrap();
         assert_eq!(notes[0].note_id, Some(55));
         assert_eq!(notes[0].fields[4], "The man stopped.");
-        app.record_anki_failure(saved.id).unwrap();
+        app.record_anki_failure(notes[0].card_id).unwrap();
     }
 
     /// A gzipped tiny French dictionary and its checksum, as the release would have.

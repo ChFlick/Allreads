@@ -291,19 +291,16 @@ class WordsViewModel(
                 if (status == WordStatus.New) {
                     repository.forgetTerm(term.languageCode, term.displayText)
                 } else {
-                    repository.saveTerm(
+                    repository.saveTermWithNotes(
                         TermInput(
                             languageCode = term.languageCode,
                             text = term.displayText,
                             status = status,
                             translation = translation.trim(),
-                            notes = notes.trim(),
                             lemma = lemma,
-                            sentence = null,
-                            sentenceTranslation = null,
-                            sourceBook = null,
-                            sourceChapter = null,
+                            firstCard = null,
                         ),
+                        notes,
                     )
                 }
             }

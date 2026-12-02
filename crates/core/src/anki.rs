@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use crate::db::card::{Card, CardFields};
 use crate::db::term::Term;
 use crate::db::{Database, DbError};
 use crate::presets::LanguagePreset;
@@ -99,6 +100,8 @@ text-align: center; color: #1b1b1b; background: #fdfcf9; }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnkiNote {
     pub term_id: i64,
+    /// The card the note is made from.
+    pub card_id: i64,
     /// Pass back to `record_anki_push`.
     pub queue_id: i64,
     pub language_code: String,
@@ -108,42 +111,45 @@ pub struct AnkiNote {
     pub tags: Vec<String>,
 }
 
-/// Builds a term's note. The word is found in its sentence by tokenizing and
-/// matching term keys, so case and apostrophe style do not matter. A word
-/// saved without a sentence uses the word itself, so the card still exists.
+/// Builds a note for a term from one of its cards. The word is found in the
+/// card's sentence by tokenizing and matching term keys, so case and apostrophe
+/// style do not matter. A card without a sentence uses the word itself, so the
+/// note still exists.
 #[must_use]
 pub fn build_note(
     term: &Term,
+    card: &Card,
     rules: &LanguageRules,
     queue_id: i64,
     note_id: Option<i64>,
 ) -> AnkiNote {
-    let context = &term.context;
-    let sentence = if context.sentence.trim().is_empty() {
+    let fields: &CardFields = &card.fields;
+    let sentence = if fields.sentence.trim().is_empty() {
         format!("<b>{}</b>", escape_html(&term.display_text))
     } else {
-        bold_word(&context.sentence, &term.text, rules)
+        bold_word(&fields.sentence, &term.text, rules)
     };
-    let source = match (context.source_book.trim(), context.source_chapter.trim()) {
+    let source = match (fields.source_book.trim(), fields.source_chapter.trim()) {
         ("", _) => String::new(),
         (book, "") => book.to_string(),
         (book, chapter) => format!("{book} — {chapter}"),
     };
     let mut tags = vec!["allreads".to_string(), term.language_code.clone()];
-    if let Some(tag) = book_tag(&context.source_book) {
+    if let Some(tag) = book_tag(&fields.source_book) {
         tags.push(tag);
     }
     AnkiNote {
         term_id: term.id,
+        card_id: card.id,
         queue_id,
         language_code: term.language_code.clone(),
         note_id,
         fields: vec![
             escape_html(&term.display_text),
             escape_html(term.lemma.as_deref().unwrap_or("")),
-            escape_html(&term.translation),
+            escape_html(&fields.meaning),
             sentence,
-            escape_html(&context.sentence_translation),
+            escape_html(&fields.sentence_translation),
             escape_html(&source),
         ],
         tags,
@@ -215,7 +221,7 @@ fn escape_html(text: &str) -> String {
     escaped
 }
 
-/// The notes for every term waiting in the Anki queue, oldest first. Terms
+/// The notes for every card waiting in the Anki queue, oldest first. Cards
 /// whose language cannot be loaded are left queued and skipped, so one bad
 /// language never blocks the rest.
 ///
@@ -226,8 +232,11 @@ pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
     let mut rules: HashMap<String, Option<LanguageRules>> = HashMap::new();
     let mut notes = Vec::new();
     for queued in db.anki_queue()? {
-        let Some(term) = db.term(queued.term_id)? else {
-            // Deleting a term also clears its queue entry, so this is only a safeguard.
+        let Some(card) = db.card(queued.card_id)? else {
+            // Deleting a card also clears its queue entry, so this is only a safeguard.
+            continue;
+        };
+        let Some(term) = db.term(card.term_id)? else {
             continue;
         };
         if !rules.contains_key(&term.language_code) {
@@ -239,8 +248,14 @@ pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
         let Some(term_rules) = &rules[&term.language_code] else {
             continue;
         };
-        let note_id = db.anki_link(term.id)?.map(|link| link.note_id);
-        notes.push(build_note(&term, term_rules, queued.queue_id, note_id));
+        let note_id = db.anki_link(card.id)?.map(|link| link.note_id);
+        notes.push(build_note(
+            &term,
+            &card,
+            term_rules,
+            queued.queue_id,
+            note_id,
+        ));
     }
     Ok(notes)
 }
@@ -248,7 +263,7 @@ pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::term::{NewTerm, Status, TermContext};
+    use crate::db::term::{NewTerm, Status};
     use crate::db::tests_support::french_db;
     use crate::text::test_rules::builtin;
 
@@ -274,13 +289,14 @@ mod tests {
             lemma: None,
             status,
             translation: "man".into(),
-            notes: String::new(),
             parent_id: None,
-            context: Some(TermContext {
+            first_card: Some(CardFields {
+                meaning: "man".into(),
                 sentence: sentence.into(),
                 sentence_translation: "The man stopped.".into(),
                 source_book: "Le Comte de Monte-Cristo".into(),
                 source_chapter: "Chapitre I".into(),
+                notes: String::new(),
             }),
         })
         .unwrap()
@@ -345,15 +361,20 @@ mod tests {
             lemma: Some("<chat>".into()),
             status: Status::Learning(1),
             translation: "cat & \"kitty\"".into(),
-            notes: String::new(),
             parent_id: None,
-            context: TermContext {
-                sentence: "Le chat <i>dort</i>.".into(),
-                ..TermContext::default()
-            },
             imported_from: String::new(),
         };
-        let note = build_note(&term, &builtin("fr"), 1, Some(9));
+        let fields = CardFields {
+            meaning: "cat & \"kitty\"".into(),
+            sentence: "Le chat <i>dort</i>.".into(),
+            ..CardFields::default()
+        };
+        let card = Card {
+            id: 9,
+            term_id: 1,
+            fields,
+        };
+        let note = build_note(&term, &card, &builtin("fr"), 1, Some(9));
         assert_eq!(note.fields[1], "&lt;chat&gt;");
         assert_eq!(note.fields[2], "cat &amp; &quot;kitty&quot;");
         assert_eq!(note.fields[3], "Le <b>chat</b> &lt;i&gt;dort&lt;/i&gt;.");
@@ -370,12 +391,15 @@ mod tests {
             lemma: None,
             status: Status::Learning(1),
             translation: "cat".into(),
-            notes: String::new(),
             parent_id: None,
-            context: TermContext::default(),
             imported_from: String::new(),
         };
-        let note = build_note(&term, &builtin("fr"), 1, None);
+        let card = Card {
+            id: 1,
+            term_id: 1,
+            fields: CardFields::default(),
+        };
+        let note = build_note(&term, &card, &builtin("fr"), 1, None);
         assert_eq!(note.fields[3], "<b>Chat</b>");
         assert_eq!(note.fields[5], "");
         assert_eq!(note.tags, ["allreads", "fr"]);
@@ -386,10 +410,13 @@ mod tests {
         let db = db();
         let id = save(&db, "homme", Status::Learning(2), "Un homme.");
         let queue_id = pending_notes(&db).unwrap()[0].queue_id;
-        db.record_anki_push(id, queue_id, 1001, 7).unwrap();
+        let card = db.cards_for_term(id).unwrap()[0].id;
+        db.record_anki_push(card, queue_id, 1001, 7).unwrap();
         assert!(pending_notes(&db).unwrap().is_empty());
-        // Editing it queues it again, now as an update of note 1001.
-        save(&db, "homme", Status::Learning(3), "Un homme.");
+        // Editing the card queues it again, now as an update of note 1001.
+        let mut fields = db.card(card).unwrap().unwrap().fields;
+        fields.notes = "edited".into();
+        db.update_card(card, &fields).unwrap();
         assert_eq!(pending_notes(&db).unwrap()[0].note_id, Some(1001));
     }
 

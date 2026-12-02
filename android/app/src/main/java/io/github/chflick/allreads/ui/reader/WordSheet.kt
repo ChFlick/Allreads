@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import io.github.chflick.allreads.ui.theme.StatusChip
 import io.github.chflick.allreads.ui.theme.longLabel
 import io.github.chflick.allreads.ui.theme.wordStatusChoices
+import uniffi.allreads_ffi.SavedCard
 import uniffi.allreads_ffi.WordStatus
 
 /** What the drawer would save: the status and the three text fields. */
@@ -90,14 +91,21 @@ data class WordFields(val status: WordStatus, val translation: String, val notes
  * The drawer's editable state. A status chip saves at once; text typed after
  * that is saved when the drawer closes, so nothing typed is lost.
  */
+/** The notes of the card the drawer shows: the sentence's card, else the word's first card. */
+private fun notesShown(word: SelectedWord): String {
+    val sentence = word.sentence.trim()
+    val card = word.cards.firstOrNull { sentence.isNotEmpty() && it.sentence.trim() == sentence } ?: word.cards.firstOrNull()
+    return card?.notes.orEmpty()
+}
+
 class WordDraft(word: SelectedWord) {
     // A first tap on a new word suggests level 1, the usual choice.
     var status by mutableStateOf(if (word.status == WordStatus.New) WordStatus.Learning(1u) else word.status)
     var translation by mutableStateOf(word.saved?.translation ?: "")
-    var notes by mutableStateOf(word.saved?.notes ?: "")
+    var notes by mutableStateOf(notesShown(word))
     var lemma by mutableStateOf(word.saved?.lemma ?: "")
     /** What was last saved, or null while the word is unsaved. */
-    var lastSaved: WordFields? = word.saved?.let { WordFields(word.status, it.translation, it.notes, it.lemma ?: "") }
+    var lastSaved: WordFields? = word.saved?.let { WordFields(word.status, it.translation, notesShown(word), it.lemma ?: "") }
     /** True once the user has typed in a field (not when DeepL or the dictionary filled it). */
     var typed by mutableStateOf(false)
 
@@ -136,6 +144,11 @@ fun WordSheet(
     onPhraseHintSeen: () -> Unit = {},
     explainAvailable: Boolean = false,
     onExplain: (fresh: Boolean) -> Unit = {},
+    onAddCard: (meaning: String) -> Unit = {},
+    onSaveCard: (card: SavedCard, meaning: String) -> Unit = { _, _ -> },
+    editCards: Boolean = false,
+    onUpdateCard: (card: SavedCard, meaning: String, notes: String) -> Unit = { _, _, _ -> },
+    onDeleteCard: (card: SavedCard) -> Unit = {},
 ) {
     val draft = remember(word.text) { WordDraft(word) }
     val close = { draft.toSaveOnClose()?.let { onSave(it, true) } ?: onDismiss() }
@@ -155,6 +168,11 @@ fun WordSheet(
             onPhraseHintSeen = onPhraseHintSeen,
             explainAvailable = explainAvailable,
             onExplain = onExplain,
+            onAddCard = onAddCard,
+            onSaveCard = onSaveCard,
+            editCards = editCards,
+            onUpdateCard = onUpdateCard,
+            onDeleteCard = onDeleteCard,
         )
     }
 }
@@ -177,6 +195,11 @@ fun WordSheetContent(
     onPhraseHintSeen: () -> Unit = {},
     explainAvailable: Boolean = false,
     onExplain: (fresh: Boolean) -> Unit = {},
+    onAddCard: (meaning: String) -> Unit = {},
+    onSaveCard: (card: SavedCard, meaning: String) -> Unit = { _, _ -> },
+    editCards: Boolean = false,
+    onUpdateCard: (card: SavedCard, meaning: String, notes: String) -> Unit = { _, _, _ -> },
+    onDeleteCard: (card: SavedCard) -> Unit = {},
 ) {
     // With "meanings in the book's language" on, translations wait for a tap on Reveal.
     var revealed by rememberSaveable(word.text) { mutableStateOf(!hideTranslations) }
@@ -384,10 +407,17 @@ fun WordSheetContent(
                 )
             }
         }
+        if (editCards) {
+            CardsEditor(word.cards, onUpdate = onUpdateCard, onDelete = onDeleteCard)
+        } else if (word.saved != null) {
+            CardsBlock(word, suggested = word.machineTranslation ?: translation, onAddCard = onAddCard, onSaveCard = onSaveCard)
+        }
         Column {
-            EditableRow(AppText.get(R.string.notes), draft.notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false) {
-                draft.notes = it
-                draft.typed = true
+            if (!editCards) {
+                EditableRow(AppText.get(R.string.notes), draft.notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false) {
+                    draft.notes = it
+                    draft.typed = true
+                }
             }
             EditableRow(AppText.get(R.string.dictionary_form), draft.lemma, placeholder = AppText.get(R.string.add_one)) {
                 draft.lemma = it
@@ -430,6 +460,123 @@ fun WordSheetContent(
                 },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
             ) { Text(stringResource(R.string.look_up_in_the_web)) }
+        }
+    }
+}
+
+/**
+ * The word's cards. A sentence that has its card shows that card's meaning
+ * (changed with the pencil). Otherwise the word's cards from other sentences
+ * are listed, and "+ Card for this sentence" adds one, with DeepL's meaning
+ * in context as the suggestion.
+ */
+@Composable
+private fun CardsBlock(
+    word: SelectedWord,
+    suggested: String,
+    onAddCard: (String) -> Unit,
+    onSaveCard: (SavedCard, String) -> Unit,
+) {
+    val sentence = word.sentence.trim()
+    val sentenceCard = word.cards.firstOrNull { sentence.isNotEmpty() && it.sentence.trim() == sentence }
+    if (sentenceCard != null) {
+        MeaningRow(stringResource(R.string.card_meaning), sentenceCard.meaning) { onSaveCard(sentenceCard, it) }
+        return
+    }
+    if (word.cards.isNotEmpty()) {
+        Text(stringResource(R.string.cards_for_this_word, word.cards.size), style = MaterialTheme.typography.labelLarge)
+        word.cards.forEach { card ->
+            Text(
+                "« ${card.sentence} », ${card.meaning}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (sentence.isNotEmpty()) {
+        var meaning by remember(suggested) { mutableStateOf(suggested) }
+        MeaningRow(stringResource(R.string.card_meaning), meaning) { meaning = it }
+        FilledTonalButton(
+            onClick = { onAddCard(meaning.trim()) },
+            enabled = meaning.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.add_card_for_this_sentence)) }
+    }
+}
+
+/**
+ * Every card of a word, for the Words editor: the sentence, its meaning and
+ * notes (each with a pencil), and a button to delete the card.
+ */
+@Composable
+private fun CardsEditor(
+    cards: List<SavedCard>,
+    onUpdate: (SavedCard, meaning: String, notes: String) -> Unit,
+    onDelete: (SavedCard) -> Unit,
+) {
+    Text(stringResource(R.string.cards_for_this_word, cards.size), style = MaterialTheme.typography.labelLarge)
+    if (cards.isEmpty()) {
+        Text(stringResource(R.string.no_cards_yet), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    cards.forEach { card ->
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                if (card.sentence.isNotBlank()) {
+                    Text(
+                        "« ${card.sentence} »",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Literata),
+                    )
+                }
+                if (card.sourceBook.isNotBlank()) {
+                    Text(
+                        listOf(card.sourceBook, card.sourceChapter).filter { it.isNotBlank() }.joinToString(" — "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MeaningRow(stringResource(R.string.card_meaning), card.meaning) { onUpdate(card, it, card.notes) }
+                MeaningRow(AppText.get(R.string.notes), card.notes, allowBlank = true) { onUpdate(card, card.meaning, it) }
+                TextButton(onClick = { onDelete(card) }, modifier = Modifier.align(Alignment.End)) {
+                    Text(stringResource(R.string.delete_card))
+                }
+            }
+        }
+    }
+}
+
+/** A card's meaning: shown with a pencil; typing and Done changes it. Blank is ignored unless `allowBlank`. */
+@Composable
+private fun MeaningRow(label: String, value: String, allowBlank: Boolean = false, onSave: (String) -> Unit) {
+    var editing by remember(value) { mutableStateOf(false) }
+    var text by remember(value) { mutableStateOf(value) }
+    if (editing) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text(label) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                editing = false
+                if ((text.isNotBlank() || allowBlank) && text.trim() != value) onSave(text.trim())
+            }),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    value.ifBlank { "—" },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (value.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            IconButton(onClick = { editing = true }) {
+                Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_the_meaning), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

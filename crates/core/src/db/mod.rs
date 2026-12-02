@@ -6,6 +6,7 @@
 
 pub mod anki;
 pub mod book;
+pub mod card;
 pub mod chapter_cache;
 pub mod explanation_cache;
 pub mod import;
@@ -18,6 +19,9 @@ pub mod term;
 pub mod translation_cache;
 pub mod vocab_check;
 pub mod word_forms;
+
+#[cfg(test)]
+pub(crate) mod migration_tests;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -46,7 +50,7 @@ pub enum DbError {
 }
 
 /// The schema version after all migrations. Bump it with each new migration.
-pub const SCHEMA_VERSION: i64 = 20;
+pub const SCHEMA_VERSION: i64 = 22;
 
 /// An open `SQLite` database with the schema applied.
 pub struct Database {
@@ -167,9 +171,8 @@ pub(crate) mod tests_support {
             lemma: None,
             status,
             translation: String::new(),
-            notes: String::new(),
             parent_id: None,
-            context: None,
+            first_card: None,
         }
     }
 

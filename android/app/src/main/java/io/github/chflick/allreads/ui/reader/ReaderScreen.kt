@@ -255,6 +255,8 @@ fun ReaderScreen(
             onPhraseHintSeen = viewModel::phraseHintSeen,
             explainAvailable = explainAvailable,
             onExplain = viewModel::explainSelected,
+            onAddCard = viewModel::addSentenceCard,
+            onSaveCard = viewModel::saveCardMeaning,
         )
     }
 }
