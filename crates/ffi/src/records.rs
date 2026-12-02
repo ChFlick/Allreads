@@ -442,6 +442,8 @@ pub struct AppPreferences {
     pub cloud_voices: std::collections::HashMap<String, String>,
     /// The model chosen per service; empty for its usual one.
     pub speech_models: std::collections::HashMap<String, String>,
+    /// The model for single words per service; empty for its usual one.
+    pub speech_word_models: std::collections::HashMap<String, String>,
     /// The address of a local speech server.
     #[uniffi(default = "")]
     pub local_speech_url: String,
@@ -480,6 +482,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),
             speech_models: p.speech_models.into_iter().collect(),
+            speech_word_models: p.speech_word_models.into_iter().collect(),
             local_speech_url: p.local_speech_url,
         }
     }
@@ -519,6 +522,7 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),
             speech_models: p.speech_models.into_iter().collect(),
+            speech_word_models: p.speech_word_models.into_iter().collect(),
             local_speech_url: p.local_speech_url,
         }
     }

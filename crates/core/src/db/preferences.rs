@@ -81,6 +81,9 @@ pub struct Preferences {
     pub cloud_voices: BTreeMap<String, String>,
     /// The model chosen per service, keyed by its name; empty for its usual one.
     pub speech_models: BTreeMap<String, String>,
+    /// The model for single words and short phrases per service (one that can
+    /// be told the language); empty for its usual one.
+    pub speech_word_models: BTreeMap<String, String>,
     /// The address of a local speech server, e.g. `http://192.168.1.20:8880/v1`.
     pub local_speech_url: String,
 }
@@ -119,6 +122,7 @@ impl Default for Preferences {
             phone_engine: String::new(),
             cloud_voices: BTreeMap::new(),
             speech_models: BTreeMap::new(),
+            speech_word_models: BTreeMap::new(),
             local_speech_url: String::new(),
         }
     }

@@ -101,6 +101,20 @@ private fun ModelChoice(services: Services, engine: SpeechEngine) {
             modifier = Modifier.fillMaxWidth(),
         )
     }
+    // A second model for single words, where the service has one that suits them better.
+    engine.defaultWordModel?.let { usualWord ->
+        val chosenWord = settings.speechWordModels[engine.name].orEmpty()
+        val usualLabel = AppText.get(R.string.voice_model_usual, models.firstOrNull { it.id == usualWord }?.name ?: usualWord)
+        if (models.isNotEmpty()) {
+            SettingsDropdown(
+                label = stringResource(R.string.voice_word_model),
+                selected = models.firstOrNull { it.id == chosenWord }?.name ?: chosenWord.ifBlank { usualLabel },
+                options = listOf(usualLabel to "") + models.map { it.name.ifBlank { it.id } to it.id },
+                onSelect = { id -> services.settings.update { it.copy(speechWordModels = it.speechWordModels + (engine.name to id)) } },
+            )
+        }
+        Text(stringResource(R.string.voice_word_model_hint), style = MaterialTheme.typography.bodySmall)
+    }
     modelsHint(engine)?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
 }
 

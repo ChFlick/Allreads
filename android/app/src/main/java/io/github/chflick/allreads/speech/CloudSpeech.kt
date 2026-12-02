@@ -73,7 +73,11 @@ class CloudSpeech(
         val voice = settings.cloudVoices["${engine.name}:$language"]
             ?: voices(engine, settings, localeTag).firstOrNull()?.name
             ?: throw VoiceNotReady("Choose a ${engine.label} voice in Settings → Read aloud.")
-        val model = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }
+        // A single word or short phrase (it comes with its sentence) may use its own
+        // model: ElevenLabs' Multilingual v2 cannot be told the language, Flash v2.5 can.
+        val sentenceModel = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }
+        val wordModel = settings.speechWordModels[engine.name].orEmpty().ifBlank { engine.defaultWordModel ?: sentenceModel }
+        val model = if (context.isNotBlank()) wordModel else sentenceModel
         val path = repository.speakToFile(service, key, SpeechInput(text, context, voice, model, language))
         withContext(Dispatchers.Main) { play(path, rate, id) }
     }

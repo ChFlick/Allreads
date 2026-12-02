@@ -56,9 +56,15 @@ enum class SpeechEngine(
     val keyUrl: String?,
     val defaultModel: String,
     @StringRes val helpId: Int? = null,
+    /**
+     * The usual model for single words, when it differs from [defaultModel]:
+     * one that can be told the book's language, so a lone word is not read as
+     * English. Null where the sentence model does as well.
+     */
+    val defaultWordModel: String? = null,
 ) {
     Phone("Phone voices", "phone", null, ""),
-    ElevenLabs("ElevenLabs", "elevenlabs", "https://elevenlabs.io/app/settings/api-keys", "eleven_multilingual_v2", R.string.elevenlabs_permissions),
+    ElevenLabs("ElevenLabs", "elevenlabs", "https://elevenlabs.io/app/settings/api-keys", "eleven_multilingual_v2", R.string.elevenlabs_permissions, "eleven_flash_v2_5"),
     Gradium("Gradium", "gradium", "https://gradium.ai", "default", R.string.gradium_key_help),
     MiniMax("MiniMax", "minimax", "https://www.minimax.io/platform", "speech-2.8-hd", R.string.minimax_key_help),
     Local("Local speech server", "local", null, "", R.string.local_key_help),
@@ -143,6 +149,8 @@ data class AppSettings(
     val cloudVoices: Map<String, String> = emptyMap(),
     /** The model chosen per service, keyed by its name; empty for its usual one. */
     val speechModels: Map<String, String> = emptyMap(),
+    /** The model for single words per service, keyed by its name; empty for its usual one. */
+    val speechWordModels: Map<String, String> = emptyMap(),
     /** A local speech server's address, e.g. `http://192.168.1.20:8880/v1`. */
     val localSpeechUrl: String = "",
 ) {
@@ -280,6 +288,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     phoneEngine = phoneEngine,
     cloudVoices = cloudVoices,
     speechModels = speechModels,
+    speechWordModels = speechWordModels,
     localSpeechUrl = localSpeechUrl,
 )
 
@@ -321,6 +330,7 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         phoneEngine = phoneEngine,
         cloudVoices = cloudVoices,
         speechModels = speechModels,
+        speechWordModels = speechWordModels,
         localSpeechUrl = localSpeechUrl,
     )
 }
