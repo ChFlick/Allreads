@@ -363,8 +363,8 @@
     <string name="imported_count">Imported %1$d</string>
     <string name="mine_count">Mine %1$d</string>
     <plurals name="and_forms">
-        <item quantity="one">and %1$d form, marked with it</item>
-        <item quantity="other">and %1$d forms, marked with it</item>
+        <item quantity="one">and %1$d form</item>
+        <item quantity="other">and %1$d forms</item>
     </plurals>
     <string name="not_in_ankidroid_yet">Not in AnkiDroid yet</string>
     <string name="lexique_credit" translatable="false">Lexique 3 (New, Pallier et al.)</string>
