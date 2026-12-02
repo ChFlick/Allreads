@@ -96,6 +96,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Tab
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -152,8 +155,9 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         onSearch = viewModel::search,
         onFilter = viewModel::filter,
         onSort = viewModel::sort,
-        onToggleWaiting = viewModel::toggleWaiting,
+        onWaiting = viewModel::showWaiting,
         onSource = viewModel::chooseSource,
+        onClearFilters = viewModel::clearFilters,
         onEdit = viewModel::edit,
         onRaise = viewModel::raise,
         onForget = viewModel::forget,
@@ -530,8 +534,9 @@ fun WordsContent(
     onFilter: (WordFilter) -> Unit,
     onEdit: (SavedTerm) -> Unit,
     onSort: (WordSort) -> Unit = {},
-    onToggleWaiting: () -> Unit = {},
+    onWaiting: (Boolean) -> Unit = {},
     onSource: (WordSource) -> Unit = {},
+    onClearFilters: () -> Unit = {},
     onImport: (() -> Unit)? = null,
     onRemoveImported: () -> Unit = {},
     onToggleCheckingForms: () -> Unit = {},
@@ -542,6 +547,17 @@ fun WordsContent(
     // A swipe to the right only asks; forgetting happens after "Forget", so a
     // stray swipe while scrolling loses nothing.
     var toForget by remember { mutableStateOf<SavedTerm?>(null) }
+    var filtersOpen by remember { mutableStateOf(false) }
+    if (filtersOpen) {
+        FiltersSheet(
+            state = state,
+            onLanguage = onLanguage,
+            onSource = onSource,
+            onWaiting = onWaiting,
+            onClear = onClearFilters,
+            onDismiss = { filtersOpen = false },
+        )
+    }
     toForget?.let { term ->
         AlertDialog(
             onDismissRequest = { toForget = null },
@@ -569,21 +585,25 @@ fun WordsContent(
                     SearchPill(state.query, AppText.get(R.string.search_words_or_translations), onQuery = onSearch, modifier = Modifier.weight(1f))
                     onImport?.let { WordsMenu(it, onRemoveImported) }
                 }
+                // Status as tabs: the filter people switch most.
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = WordFilter.entries.indexOf(state.filter),
+                    edgePadding = 8.dp,
+                    containerColor = Color.Transparent,
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    WordFilter.entries.forEach { filter ->
+                        Tab(
+                            selected = filter == state.filter,
+                            onClick = { onFilter(filter) },
+                            text = { Text(stringResource(R.string.text_6, filter.label, state.count(filter))) },
+                        )
+                    }
+                }
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // Only worth a choice with books in several languages.
-                    if (state.languages.size > 1) {
-                        state.languages.forEach { code ->
-                            FilterChip(
-                                selected = code == state.language,
-                                onClick = { onLanguage(code) },
-                                label = { Text(languageName(code)) },
-                            )
-                        }
-                        VerticalDivider(Modifier.height(32.dp).align(Alignment.CenterVertically))
-                    }
                     SortChip(
                         state.sort,
                         WordSort.entries,
@@ -591,40 +611,18 @@ fun WordsContent(
                         description = AppText.get(R.string.sort_words_now_by, state.sort.label.lowercase()),
                         onSort = onSort,
                     )
-                    WordFilter.entries.forEach { filter ->
+                    // Everything else in one sheet, so every chip here does one thing.
+                    val set = state.sheetFilters
+                    FilterChip(
+                        selected = set > 0,
+                        onClick = { filtersOpen = true },
+                        label = { Text(if (set > 0) stringResource(R.string.filters_count, set) else stringResource(R.string.filters)) },
+                    )
+                    if (state.languages.size > 1) {
                         FilterChip(
-                            selected = filter == state.filter,
-                            onClick = { onFilter(filter) },
-                            label = { Text(stringResource(R.string.text_6, filter.label, state.count(filter))) },
-                        )
-                    }
-                    // On and off, next to the levels; only shown when they would find something.
-                    if (state.waitingCount > 0 || state.waitingOnly) {
-                        FilterChip(
-                            selected = state.waitingOnly,
-                            onClick = onToggleWaiting,
-                            label = { Text(stringResource(R.string.waiting_count, state.waitingCount)) },
-                        )
-                    }
-                    // Mine or Imported (Anki, files, the vocabulary check); a second tap shows both again.
-                    if (state.importedCount > 0 || state.source != WordSource.All) {
-                        FilterChip(
-                            selected = state.source == WordSource.Mine,
-                            onClick = { onSource(WordSource.Mine) },
-                            label = { Text(stringResource(R.string.mine_count, state.mineCount)) },
-                        )
-                        FilterChip(
-                            selected = state.source == WordSource.Imported,
-                            onClick = { onSource(WordSource.Imported) },
-                            label = { Text(stringResource(R.string.imported_count, state.importedCount)) },
-                        )
-                    }
-                    // Saved words whose dictionary form the dictionary disagrees with.
-                    if (state.formChecks.isNotEmpty() || state.checkingForms) {
-                        FilterChip(
-                            selected = state.checkingForms,
-                            onClick = onToggleCheckingForms,
-                            label = { Text(stringResource(R.string.check_forms_count, state.formChecks.size)) },
+                            selected = false,
+                            onClick = { filtersOpen = true },
+                            label = { Text(state.language?.let { languageName(it) }.orEmpty()) },
                         )
                     }
                 }
@@ -634,7 +632,9 @@ fun WordsContent(
     ) { padding ->
         val visible = state.visible
         // The chart sits on top of the full list, not of search results.
-        val showProgress = !state.narrowed && state.progress.days.isNotEmpty()
+        // The status tabs are not a narrowing: each tab keeps the chart.
+        val showProgress = state.query.isBlank() && !state.waitingOnly && state.source == WordSource.All &&
+            !state.checkingForms && state.progress.days.isNotEmpty()
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text(
@@ -645,6 +645,12 @@ fun WordsContent(
             }
         } else {
             LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+                // Checking dictionary forms is a task, not a filter: a note above the list.
+                if (state.formChecks.isNotEmpty() || state.checkingForms) {
+                    item(key = "check-forms") {
+                        CheckFormsNote(state.formChecks.size, state.checkingForms, onToggleCheckingForms)
+                    }
+                }
                 if (showProgress) {
                     item(key = "progress") {
                         ProgressStrip(state.progress, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -668,6 +674,73 @@ fun WordsContent(
                         onForget = { toForget = term },
                     )
                 }
+            }
+        }
+    }
+}
+
+/** The note about words whose dictionary form may be wrong, which opens and closes "Check forms". */
+@Composable
+private fun CheckFormsNote(count: Int, checking: Boolean, onToggle: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp)) {
+            Text(
+                if (checking) stringResource(R.string.checking_forms_note)
+                else pluralStringResource(R.plurals.check_forms_note, count, count),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onToggle) { Text(stringResource(if (checking) R.string.done else R.string.check)) }
+        }
+    }
+}
+
+/**
+ * The Filters sheet: where words come from, AnkiDroid, and the language, each
+ * a group of chips where one is chosen. Every change shows at once.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FiltersSheet(
+    state: WordsState,
+    onLanguage: (String) -> Unit,
+    onSource: (WordSource) -> Unit,
+    onWaiting: (Boolean) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            @Composable
+            fun group(title: String, chips: @Composable () -> Unit) {
+                Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
+            }
+            if (state.languages.size > 1) {
+                group(stringResource(R.string.filter_language)) {
+                    state.languages.forEach { code ->
+                        FilterChip(selected = code == state.language, onClick = { onLanguage(code) }, label = { Text(languageName(code)) })
+                    }
+                }
+            }
+            group(stringResource(R.string.filter_source)) {
+                FilterChip(selected = state.source == WordSource.All, onClick = { onSource(WordSource.All) }, label = { Text(stringResource(R.string.all)) })
+                FilterChip(selected = state.source == WordSource.Mine, onClick = { onSource(WordSource.Mine) }, label = { Text(stringResource(R.string.mine_count, state.mineCount)) })
+                FilterChip(selected = state.source == WordSource.Imported, onClick = { onSource(WordSource.Imported) }, label = { Text(stringResource(R.string.imported_count, state.importedCount)) })
+            }
+            group(stringResource(R.string.ankidroid)) {
+                FilterChip(selected = !state.waitingOnly, onClick = { onWaiting(false) }, label = { Text(stringResource(R.string.all)) })
+                FilterChip(selected = state.waitingOnly, onClick = { onWaiting(true) }, label = { Text(stringResource(R.string.waiting_count, state.waitingCount)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+                TextButton(onClick = onClear, enabled = state.sheetFilters > 0) { Text(stringResource(R.string.clear_filters)) }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = onDismiss) { Text(pluralStringResource(R.plurals.show_words, state.visible.size, state.visible.size)) }
             }
         }
     }

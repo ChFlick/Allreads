@@ -45,6 +45,7 @@ data class WordsState(
     val language: String? = null,
     val terms: List<SavedTerm> = emptyList(),
     val query: String = "",
+    /** The status tab; the screen opens on Learning (see `WordsViewModel`). */
     val filter: WordFilter = WordFilter.All,
     val sort: WordSort = WordSort.Recent,
     /** Only words still waiting to go to AnkiDroid. */
@@ -116,6 +117,9 @@ data class WordsState(
     /** True when something narrows the list beyond the language. */
     val narrowed: Boolean get() = query.isNotBlank() || filter != WordFilter.All || waitingOnly || source != WordSource.All || checkingForms
 
+    /** How many filters from the Filters sheet are set (the status tab and the search not counted). */
+    val sheetFilters: Int get() = listOf(waitingOnly, source != WordSource.All).count { it }
+
     /** The terms matching the filters and search (by key or translation), in the chosen order. */
     val visible: List<SavedTerm> by lazy {
         val byId = terms.associateBy { it.id }
@@ -134,7 +138,10 @@ class WordsViewModel(
     /** Remembers the chosen order; null in previews. */
     private val settings: SettingsStore? = null,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(WordsState(sort = settings?.settings?.value?.wordSort ?: WordSort.Recent))
+    // Opens on Learning: the words being worked on.
+    private val _state = MutableStateFlow(
+        WordsState(sort = settings?.settings?.value?.wordSort ?: WordSort.Recent, filter = WordFilter.Learning),
+    )
     val state: StateFlow<WordsState> = _state.asStateFlow()
 
     init {
@@ -267,9 +274,14 @@ class WordsViewModel(
     /** Switches the "Waiting for AnkiDroid" filter on or off. */
     fun toggleWaiting() = changeView { it.copy(waitingOnly = !it.waitingOnly) }
 
-    /** Chooses Mine or Imported; choosing the chosen one again shows both. */
-    fun chooseSource(source: WordSource) =
-        changeView { it.copy(source = if (it.source == source) WordSource.All else source) }
+    /** Shows only words saved in Allreads, only imported ones, or both. */
+    fun chooseSource(source: WordSource) = changeView { it.copy(source = source) }
+
+    /** Shows only words waiting for AnkiDroid, or all. */
+    fun showWaiting(only: Boolean) = changeView { it.copy(waitingOnly = only) }
+
+    /** Clears the Filters sheet's choices; the status tab and the search stay. */
+    fun clearFilters() = changeView { it.copy(waitingOnly = false, source = WordSource.All) }
 
     fun edit(term: SavedTerm?) = _state.update { it.copy(editing = term) }
 

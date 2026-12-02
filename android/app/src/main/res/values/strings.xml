@@ -555,4 +555,19 @@
     <string name="delete_card_message">A card already in AnkiDroid is suspended there.</string>
     <string name="card_options">Card options</string>
     <string name="card_from">From</string>
+    <string name="filters">Filters</string>
+    <string name="filters_count">Filters · %1$d</string>
+    <string name="filter_source">Saved in Allreads or imported</string>
+    <string name="filter_language">Language</string>
+    <string name="clear_filters">Clear filters</string>
+    <plurals name="show_words">
+        <item quantity="one">Show %1$d word</item>
+        <item quantity="other">Show %1$d words</item>
+    </plurals>
+    <plurals name="check_forms_note">
+        <item quantity="one">%1$d word may have the wrong dictionary form</item>
+        <item quantity="other">%1$d words may have the wrong dictionary form</item>
+    </plurals>
+    <string name="checking_forms_note">Checking dictionary forms: use the dictionary\'s or keep yours</string>
+    <string name="check">Check</string>
 </resources>
