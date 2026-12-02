@@ -78,8 +78,21 @@ class CloudSpeech(
         val sentenceModel = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }
         val wordModel = settings.speechWordModels[engine.name].orEmpty().ifBlank { engine.defaultWordModel ?: sentenceModel }
         val model = if (context.isNotBlank()) wordModel else sentenceModel
-        val path = repository.speakToFile(service, key, SpeechInput(text, context, voice, model, language))
-        withContext(Dispatchers.Main) { play(path, rate, id) }
+        val input = SpeechInput(text, context, voice, model, language)
+        val path = repository.speakToFile(service, key, input)
+        try {
+            withContext(Dispatchers.Main) { play(path, rate, id) }
+        } catch (unplayable: java.io.IOException) {
+            // The file cannot be played (one cached by an older version, say): drop it and fetch it again, once.
+            runCatching { java.io.File(path).delete() }
+            val again = repository.speakToFile(service, key, input)
+            try {
+                withContext(Dispatchers.Main) { play(again, rate, id) }
+            } catch (error: java.io.IOException) {
+                runCatching { java.io.File(again).delete() }
+                throw VoiceNotReady("the phone could not play the audio it sent (${error.message ?: unplayable.message ?: "unknown format"})")
+            }
+        }
     }
 
     private fun play(path: String, rate: Float, id: String) {

@@ -198,6 +198,42 @@ fn error_message(body: &[u8]) -> String {
         .unwrap_or_else(|| text.chars().take(200).collect())
 }
 
+/// A WAV file with its length fields set from the data it holds. Services
+/// that stream WAV write placeholders there (`0xFFFFFFFF` or 0), as they do
+/// not know the length when they start, and Android's player refuses such a
+/// file. Anything that is not a RIFF/WAVE file is returned as it is.
+#[must_use]
+pub fn fix_wav_lengths(mut bytes: Vec<u8>) -> Vec<u8> {
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return bytes;
+    }
+    let total = u32::try_from(bytes.len() - 8).unwrap_or(u32::MAX);
+    bytes[4..8].copy_from_slice(&total.to_le_bytes());
+    // Walk the chunks to the "data" chunk and set its size to what follows it.
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let id = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
+        if &id == b"data" {
+            let size = u32::try_from(bytes.len() - (at + 8)).unwrap_or(u32::MAX);
+            bytes[at + 4..at + 8].copy_from_slice(&size.to_le_bytes());
+            break;
+        }
+        let size = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]);
+        // A chunk's size, padded to an even number of bytes.
+        let Some(next) = usize::try_from(size)
+            .ok()
+            .and_then(|size| at.checked_add(8 + size + size % 2))
+        else {
+            break;
+        };
+        if next <= at {
+            break;
+        }
+        at = next;
+    }
+    bytes
+}
+
 /// The language part of a code: `fr` for `fr-FR` or `fr_fr`.
 pub(crate) fn language_part(code: &str) -> String {
     code.split(['-', '_']).next().unwrap_or("").to_lowercase()
@@ -416,6 +452,24 @@ mod tests {
         assert_eq!(body["language_boost"], "French");
         assert_eq!(body["voice_setting"]["voice_id"], "v1");
         assert!(raw[3].starts_with("POST /get_voice"));
+    }
+
+    #[test]
+    fn streamed_wav_lengths_are_set_from_the_data() {
+        // RIFF header with placeholder sizes, a 16-byte "fmt " chunk, then "data".
+        let mut wav = b"RIFF\xff\xff\xff\xffWAVEfmt ".to_vec();
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&[0; 16]);
+        wav.extend_from_slice(b"data\xff\xff\xff\xff");
+        wav.extend_from_slice(&[1, 2, 3, 4]);
+        let fixed = fix_wav_lengths(wav.clone());
+        assert_eq!(
+            u32::from_le_bytes(fixed[4..8].try_into().unwrap()),
+            u32::try_from(wav.len() - 8).unwrap()
+        );
+        assert_eq!(u32::from_le_bytes(fixed[40..44].try_into().unwrap()), 4);
+        // Not a WAV file: left as it is.
+        assert_eq!(fix_wav_lengths(b"ID3abc".to_vec()), b"ID3abc");
     }
 
     /// Counts how often it is asked.

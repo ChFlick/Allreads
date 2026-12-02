@@ -62,8 +62,14 @@ impl VoiceProvider for Gradium {
         if bytes.is_empty() {
             return Err(SpeechError::BadResponse("no audio in the answer".into()));
         }
+        // An error can come back as JSON with a success status.
+        if bytes.first() == Some(&b'{') {
+            return Err(SpeechError::BadResponse(
+                String::from_utf8_lossy(&bytes).chars().take(200).collect(),
+            ));
+        }
         Ok(Audio {
-            bytes,
+            bytes: super::fix_wav_lengths(bytes),
             extension: "wav",
         })
     }
