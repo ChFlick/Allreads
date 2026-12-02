@@ -5,6 +5,7 @@ import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.res.stringResource
 import io.github.chflick.allreads.R
 import androidx.compose.foundation.BorderStroke
+import io.github.chflick.allreads.data.CardLayout
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -155,6 +156,7 @@ fun WordSheet(
     editCards: Boolean = false,
     onUpdateCard: (card: SavedCard, meaning: String, notes: String) -> Unit = { _, _, _ -> },
     onDeleteCard: (card: SavedCard) -> Unit = {},
+    cardLayout: CardLayout = CardLayout.Regular,
 ) {
     val draft = remember(word.text) { WordDraft(word) }
     val close = { draft.toSaveOnClose()?.let { onSave(it, true) } ?: onDismiss() }
@@ -179,6 +181,7 @@ fun WordSheet(
             editCards = editCards,
             onUpdateCard = onUpdateCard,
             onDeleteCard = onDeleteCard,
+            cardLayout = cardLayout,
         )
     }
 }
@@ -206,6 +209,7 @@ fun WordSheetContent(
     editCards: Boolean = false,
     onUpdateCard: (card: SavedCard, meaning: String, notes: String) -> Unit = { _, _, _ -> },
     onDeleteCard: (card: SavedCard) -> Unit = {},
+    cardLayout: CardLayout = CardLayout.Regular,
 ) {
     // With "meanings in the book's language" on, translations wait for a tap on Reveal.
     var revealed by rememberSaveable(word.text) { mutableStateOf(!hideTranslations) }
@@ -403,7 +407,8 @@ fun WordSheetContent(
         val dark = LocalDarkTheme.current
         val mark = (draft.status.takeIf { draft.lastSaved != null } ?: WordStatus.New).highlight(dark)
             ?: MaterialTheme.colorScheme.surfaceContainerHighest
-        val sentenceText = word.sentence.takeIf { it.isNotBlank() }?.let { sentenceWithWord(it, word.text, mark) }
+        // In Words the cards below are the sentences, so the sentence is not shown on its own.
+        val sentenceText = word.sentence.takeIf { it.isNotBlank() && !editCards }?.let { sentenceWithWord(it, word.text, mark) }
         // A saved word met in a sentence: the sentence is its card (or the card it could have).
         val asCard = !editCards && word.saved != null && sentenceText != null
         if (sentenceText != null) {
@@ -432,7 +437,7 @@ fun WordSheetContent(
             }
         }
         if (editCards) {
-            CardsEditor(word.cards, onUpdate = onUpdateCard, onDelete = onDeleteCard)
+            CardsEditor(word.cards, word.text, mark, cardLayout, onUpdate = onUpdateCard, onDelete = onDeleteCard)
         }
         Column {
             // Notes belong to a card: inside the card above for a saved word, here while the
@@ -663,42 +668,155 @@ private fun SentenceCard(
 }
 
 /**
- * Every card of a word, for the Words editor: the sentence, its meaning and
- * notes (each with a pencil), and a button to delete the card.
+ * Every card of a word, for the Words editor, as tiles (Regular) or rows
+ * (Dense). A tile or row opens in place to change its meaning and notes or
+ * delete it; deleting asks first.
  */
 @Composable
 private fun CardsEditor(
     cards: List<SavedCard>,
+    word: String,
+    mark: Color,
+    layout: CardLayout,
     onUpdate: (SavedCard, meaning: String, notes: String) -> Unit,
     onDelete: (SavedCard) -> Unit,
 ) {
     Text(stringResource(R.string.cards_for_this_word, cards.size), style = MaterialTheme.typography.labelLarge)
     if (cards.isEmpty()) {
         Text(stringResource(R.string.no_cards_yet), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
     }
-    cards.forEach { card ->
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp)) {
-                if (card.sentence.isNotBlank()) {
-                    Text(
-                        "« ${card.sentence} »",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Literata),
-                    )
-                }
-                if (card.sourceBook.isNotBlank()) {
-                    Text(
-                        listOf(card.sourceBook, card.sourceChapter).filter { it.isNotBlank() }.joinToString(" — "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                MeaningRow(stringResource(R.string.card_meaning), card.meaning) { onUpdate(card, it, card.notes) }
-                MeaningRow(AppText.get(R.string.notes), card.notes, allowBlank = true) { onUpdate(card, card.meaning, it) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AnkiState(card.anki, Modifier.weight(1f))
-                    TextButton(onClick = { onDelete(card) }) { Text(stringResource(R.string.delete_card)) }
+    var open by remember { mutableStateOf<Long?>(null) }
+    var deleting by remember { mutableStateOf<SavedCard?>(null) }
+    val toggle = { card: SavedCard -> open = if (open == card.id) null else card.id }
+    when (layout) {
+        CardLayout.Regular -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            cards.forEach { card ->
+                CardTile(card, word, mark, isOpen = open == card.id, onToggle = { toggle(card) }, onUpdate = onUpdate, onDelete = { deleting = card })
+            }
+        }
+        CardLayout.Dense -> Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = MaterialTheme.shapes.large,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column {
+                cards.forEachIndexed { index, card ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    CardRow(card, word, mark, isOpen = open == card.id, onToggle = { toggle(card) }, onUpdate = onUpdate, onDelete = { deleting = card })
                 }
             }
+        }
+    }
+    deleting?.let { card ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(stringResource(R.string.delete_card_title)) },
+            text = { Text(stringResource(R.string.delete_card_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    onDelete(card)
+                }) { Text(stringResource(R.string.delete_card)) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+/** Regular: a tile with the sentence, the meaning and one small line (chapter, AnkiDroid). */
+@Composable
+private fun CardTile(
+    card: SavedCard,
+    word: String,
+    mark: Color,
+    isOpen: Boolean,
+    onToggle: () -> Unit,
+    onUpdate: (SavedCard, String, String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        onClick = onToggle,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(if (isOpen) 2.dp else 1.dp, if (isOpen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            if (card.sentence.isNotBlank()) {
+                Text(sentenceWithWord(card.sentence, word, mark), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 22.sp))
+            }
+            if (isOpen) {
+                CardEditFields(card, onUpdate, onDelete)
+            } else {
+                Text(card.meaning.ifBlank { "—" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    card.sourceChapter.takeIf { it.isNotBlank() }?.let {
+                        Text("$it ·", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    }
+                    AnkiState(card.anki)
+                }
+            }
+        }
+    }
+}
+
+/** Dense: one row with the meaning, the sentence and a mark for AnkiDroid; tapping opens it. */
+@Composable
+private fun CardRow(
+    card: SavedCard,
+    word: String,
+    mark: Color,
+    isOpen: Boolean,
+    onToggle: () -> Unit,
+    onUpdate: (SavedCard, String, String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(card.meaning.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), modifier = Modifier.width(92.dp))
+            Text(
+                sentenceWithWord(card.sentence.ifBlank { "—" }, word, mark),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Literata),
+                maxLines = if (isOpen) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            val (symbol, colour) = when (card.anki) {
+                CardAnkiState.SENT -> "✓" to MaterialTheme.colorScheme.primary
+                CardAnkiState.WAITING -> "…" to MaterialTheme.colorScheme.onSurfaceVariant
+                CardAnkiState.NOT_SENT -> "–" to MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Text(symbol, color = colour, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (isOpen) CardEditFields(card, onUpdate, onDelete)
+    }
+}
+
+/** An open card's fields: meaning and notes with pencils, where it came from, its AnkiDroid state, and delete. */
+@Composable
+private fun CardEditFields(card: SavedCard, onUpdate: (SavedCard, String, String) -> Unit, onDelete: () -> Unit) {
+    Column(Modifier.padding(top = 6.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        MeaningRow(stringResource(R.string.card_meaning), card.meaning) { onUpdate(card, it, card.notes) }
+        MeaningRow(AppText.get(R.string.notes), card.notes, allowBlank = true) { onUpdate(card, card.meaning, it) }
+        val source = listOf(card.sourceBook, card.sourceChapter).filter { it.isNotBlank() }.joinToString(" — ")
+        if (source.isNotBlank()) {
+            Text(
+                stringResource(R.string.card_from) + " " + source,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AnkiState(card.anki, Modifier.weight(1f))
+            TextButton(onClick = onDelete) { Text(stringResource(R.string.delete_card), color = MaterialTheme.colorScheme.error) }
         }
     }
 }

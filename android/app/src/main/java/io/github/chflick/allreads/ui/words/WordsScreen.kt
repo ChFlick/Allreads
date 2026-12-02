@@ -118,6 +118,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chflick.allreads.ui.theme.label
 import io.github.chflick.allreads.ui.theme.wordStatusChoices
 import uniffi.allreads_ffi.SavedTerm
+import io.github.chflick.allreads.data.CardLayout
 import uniffi.allreads_ffi.SavedCard
 import uniffi.allreads_ffi.WordStatus
 
@@ -227,6 +228,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
             ),
             explainAvailable = explainAvailable,
             editCards = true,
+            cardLayout = services?.settings?.settings?.collectAsStateWithLifecycle()?.value?.cardLayout ?: CardLayout.Regular,
             onUpdateCard = { card, meaning, notes ->
                 val services = services ?: return@WordSheet
                 scope.launch {

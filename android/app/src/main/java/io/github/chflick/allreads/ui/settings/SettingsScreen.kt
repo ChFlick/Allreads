@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chflick.allreads.BuildConfig
 import io.github.chflick.allreads.data.AppSettings
 import io.github.chflick.allreads.data.Services
+import io.github.chflick.allreads.data.CardLayout
 import io.github.chflick.allreads.data.ThemeMode
 import io.github.chflick.allreads.ui.NO_DEEPL_KEY
 import io.github.chflick.allreads.ui.describe
@@ -394,6 +395,13 @@ private fun AppearanceSettings(services: Services) {
         selected = settings.theme,
         label = { it.label },
         onSelect = { mode -> services.settings.update { it.copy(theme = mode) } },
+    )
+    Text(AppText.get(R.string.card_layout), style = MaterialTheme.typography.bodyMedium)
+    ChoiceChips(
+        choices = CardLayout.entries,
+        selected = settings.cardLayout,
+        label = { it.label },
+        onSelect = { layout -> services.settings.update { it.copy(cardLayout = layout) } },
     )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         SwitchSetting(

@@ -404,6 +404,9 @@ pub struct AppPreferences {
     /// "Explain" shows the answer while it is written (experimental).
     #[uniffi(default = false)]
     pub stream_explain: bool,
+    /// How a word's cards are listed in the Words editor: `Regular` or `Dense`.
+    #[uniffi(default = "Regular")]
+    pub card_layout: String,
 }
 
 impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
@@ -434,6 +437,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             ai_fallbacks: p.ai_fallbacks.into_iter().collect(),
             explain_in_book_language: p.explain_in_book_language,
             stream_explain: p.stream_explain,
+            card_layout: p.card_layout,
         }
     }
 }
@@ -467,6 +471,7 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             ai_model: String::new(),
             explain_in_book_language: p.explain_in_book_language,
             stream_explain: p.stream_explain,
+            card_layout: p.card_layout,
         }
     }
 }

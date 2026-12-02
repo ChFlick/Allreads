@@ -548,4 +548,11 @@
     <string name="card_in_anki">✓ In AnkiDroid</string>
     <string name="card_waiting_for_anki">Waiting for AnkiDroid</string>
     <string name="card_not_sent">Not sent to AnkiDroid</string>
+    <string name="card_layout">A word\'s cards in Words</string>
+    <string name="card_layout_regular">Regular</string>
+    <string name="card_layout_dense">Dense</string>
+    <string name="delete_card_title">Delete this card?</string>
+    <string name="delete_card_message">A card already in AnkiDroid is suspended there.</string>
+    <string name="card_options">Card options</string>
+    <string name="card_from">From</string>
 </resources>

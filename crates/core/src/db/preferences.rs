@@ -69,6 +69,8 @@ pub struct Preferences {
     pub explain_in_book_language: bool,
     /// "Explain" shows the answer while it is written (experimental).
     pub stream_explain: bool,
+    /// How a word's cards are listed in the Words editor: `Regular` (tiles) or `Dense` (rows).
+    pub card_layout: String,
 }
 
 impl Default for Preferences {
@@ -100,6 +102,7 @@ impl Default for Preferences {
             ai_model: String::new(),
             explain_in_book_language: false,
             stream_explain: false,
+            card_layout: "Regular".into(),
         }
     }
 }

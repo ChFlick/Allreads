@@ -2,6 +2,7 @@ package io.github.chflick.allreads.screenshots
 
 import io.github.chflick.allreads.ui.reader.ExplainState
 import uniffi.allreads_ffi.Explanation
+import io.github.chflick.allreads.data.CardLayout
 import uniffi.allreads_ffi.CardAnkiState
 import uniffi.allreads_ffi.SavedCard
 import io.github.chflick.allreads.ui.AppText
@@ -340,6 +341,34 @@ class Screenshots(private val dark: Boolean) {
                 onChoosePhrase = {},
                 onSave = {},
                 editCards = true,
+            )
+        }
+    }
+
+    @Test
+    fun wordsEditorCardsDense() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lit",
+                    sentence = "Il lit un livre.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = SavedTerm(40, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false, cardCount = 2u, cardMeanings = listOf("bed", "reads")),
+                    cards = listOf(
+                        SavedCard(1, 40, "bed", "Il dort dans son lit.", "He sleeps in his bed.", "Le Livre", "I", "a sleeping place", CardAnkiState.SENT),
+                        SavedCard(2, 40, "reads", "Il lit un livre.", "He reads a book.", "Le Livre", "II", "", CardAnkiState.WAITING),
+                    ),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+                editCards = true,
+                cardLayout = CardLayout.Dense,
             )
         }
     }

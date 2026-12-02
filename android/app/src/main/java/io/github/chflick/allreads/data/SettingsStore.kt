@@ -46,6 +46,13 @@ enum class AiProviderChoice(val label: String, val storageId: String, val keyUrl
     Google("Google Gemini", "google", "https://aistudio.google.com/apikey"),
 }
 
+/** How a word's cards are listed in the Words editor: tiles that open to edit, or one dense row each. */
+enum class CardLayout(@StringRes private val labelId: Int) {
+    Regular(R.string.card_layout_regular), Dense(R.string.card_layout_dense);
+
+    val label: String get() = AppText.get(labelId)
+}
+
 /** How the Words list is ordered (a setting, so the choice is remembered). */
 enum class WordSort(@StringRes private val labelId: Int) {
     /** The words saved last first. */
@@ -110,6 +117,7 @@ data class AppSettings(
     val explainInBookLanguage: Boolean = false,
     /** "Explain" shows the answer while it is written (experimental). */
     val streamExplain: Boolean = false,
+    val cardLayout: CardLayout = CardLayout.Regular,
 ) {
     /** The model "Explain" uses with the chosen provider; empty until one is picked. */
     val aiModel: String get() = aiModels[aiProvider].orEmpty()
@@ -240,6 +248,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     aiFallbacks = aiFallbacks.mapKeys { it.key.name },
     explainInBookLanguage = explainInBookLanguage,
     streamExplain = streamExplain,
+    cardLayout = cardLayout.name,
 )
 
 /** These settings from the core's record; an unknown name gets the default. */
@@ -275,6 +284,7 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         }.toMap(),
         explainInBookLanguage = explainInBookLanguage,
         streamExplain = streamExplain,
+        cardLayout = enumByName(cardLayout, defaults.cardLayout),
     )
 }
 
