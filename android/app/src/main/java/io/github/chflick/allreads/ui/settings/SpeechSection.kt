@@ -6,6 +6,7 @@ import io.github.chflick.allreads.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chflick.allreads.data.AppSettings
 import io.github.chflick.allreads.data.Services
+import io.github.chflick.allreads.data.SpeechEngine
 import io.github.chflick.allreads.speech.SpeakResult
 import io.github.chflick.allreads.speech.SpeechVoice
 import io.github.chflick.allreads.speech.pickVoice
@@ -40,8 +42,11 @@ private data class LanguageVoices(val code: String, val name: String, val locale
 @Composable
 fun SpeechSection(services: Services) {
     val settings by services.settings.settings.collectAsStateWithLifecycle()
+    val voiceKeys by services.apiKeys.voiceKeyHints.collectAsStateWithLifecycle()
     var languages by remember { mutableStateOf<List<LanguageVoices>?>(null) }
-    LaunchedEffect(Unit) {
+    VoiceEngineSettings(services)
+    // The voices change with the engine, its key, the phone engine or the server.
+    LaunchedEffect(settings.speechEngine, settings.phoneEngine, settings.localSpeechUrl, voiceKeys) {
         languages = runCatching {
             services.repository.library().map { it.languageCode }.distinct().sorted().map { code ->
                 val info = services.repository.languageInfo(code)
@@ -75,18 +80,46 @@ private fun VoiceChoice(services: Services, language: LanguageVoices, settings: 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var problem by remember { mutableStateOf<String?>(null) }
+    if (language.voices.isEmpty() && settings.speechEngine != SpeechEngine.Phone) {
+        // A service without a voice list (a local server, or no key yet): the voice is typed.
+        val cloudKey = "${settings.speechEngine.name}:${language.code}"
+        var typed by remember(cloudKey) { mutableStateOf(settings.cloudVoices[cloudKey].orEmpty()) }
+        androidx.compose.material3.OutlinedTextField(
+            value = typed,
+            onValueChange = { text ->
+                typed = text
+                services.settings.update {
+                    if (text.isBlank()) it.copy(cloudVoices = it.cloudVoices - cloudKey)
+                    else it.copy(cloudVoices = it.cloudVoices + (cloudKey to text.trim()))
+                }
+            },
+            label = { Text("${language.name} voice") },
+            placeholder = { Text(stringResource(R.string.voice_name_placeholder)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
     if (language.voices.isEmpty()) {
         Text(stringResource(R.string.no_voice_on_this_phone, language.name), style = MaterialTheme.typography.bodyMedium)
         OutlinedButton(onClick = { openTtsSettings(context) }) { Text(stringResource(R.string.get_a_voice, language.name)) }
         return
     }
-    val chosen = settings.voices[language.code]
-    val current = pickVoice(language.voices, language.localeTag, chosen)
+    // The phone's voices are chosen per language; an online service's per service and language.
+    val engine = settings.speechEngine
+    val cloudKey = "${engine.name}:${language.code}"
+    val phone = engine == SpeechEngine.Phone
+    val chosen = if (phone) settings.voices[language.code] else settings.cloudVoices[cloudKey]
+    val current = if (phone) pickVoice(language.voices, language.localeTag, chosen) else language.voices.firstOrNull { it.name == chosen } ?: language.voices.firstOrNull()
     SettingsDropdown(
         label = "${language.name} voice",
-        selected = current?.let { voiceLabel(it) } ?: AppText.get(R.string.default_label),
-        options = language.voices.map { voiceLabel(it) to it.name },
-        onSelect = { name -> services.settings.update { it.copy(voices = it.voices + (language.code to name)) } },
+        selected = current?.let { voiceLabel(it, phone) } ?: chosen ?: AppText.get(R.string.default_label),
+        options = language.voices.map { voiceLabel(it, phone) to it.name },
+        onSelect = { name ->
+            services.settings.update {
+                if (phone) it.copy(voices = it.voices + (language.code to name)) else it.copy(cloudVoices = it.cloudVoices + (cloudKey to name))
+            }
+        },
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = {
@@ -94,20 +127,22 @@ private fun VoiceChoice(services: Services, language: LanguageVoices, settings: 
                 val result = services.speech.speak(
                     sampleSentence(language.localeTag), language.localeTag, chosen, settings.speechRate, "test",
                 )
-                problem = if (result == SpeakResult.Started) null else AppText.get(R.string.the_voice_could_not_speak)
+                problem = services.speech.takeNotice()
+                    ?: if (result == SpeakResult.Started) null else AppText.get(R.string.the_voice_could_not_speak)
             }
         }) { Text(stringResource(R.string.test)) }
         if (chosen != null) {
             OutlinedButton(onClick = {
-                services.settings.update { it.copy(voices = it.voices - language.code) }
+                services.settings.update { if (phone) it.copy(voices = it.voices - language.code) else it.copy(cloudVoices = it.cloudVoices - cloudKey) }
             }) { Text(stringResource(R.string.use_default)) }
         }
     }
     problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 }
 
-/** E.g. "French (Canada) · fr-ca-x-cad-local · offline". */
-private fun voiceLabel(voice: SpeechVoice): String {
+/** E.g. "French (Canada) · fr-ca-x-cad-local · offline"; an online voice by its name. */
+private fun voiceLabel(voice: SpeechVoice, phone: Boolean): String {
+    if (!phone) return voice.label
     val where = Locale.forLanguageTag(voice.localeTag).displayName
     return AppText.get(R.string.voice_label, where, voice.name, AppText.get(if (voice.offline) R.string.voice_offline else R.string.voice_needs_network))
 }

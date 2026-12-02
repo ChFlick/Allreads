@@ -755,12 +755,13 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     /** Says the word in the drawer. */
     fun speakWord() {
         val word = _state.value.selected ?: return
-        speak(word.saved?.displayText ?: word.text, WORD_UTTERANCE)
+        // The sentence goes along, so an online voice says the word as it sounds there.
+        speak(word.saved?.displayText ?: word.text, WORD_UTTERANCE, context = word.sentence)
     }
 
     fun stopSpeaking() = services.speech.stop()
 
-    private fun speak(text: String, id: String) {
+    private fun speak(text: String, id: String, context: String = "") {
         val book = _state.value.book ?: return
         val settings = services.settings.settings.value
         viewModelScope.launch {
@@ -770,7 +771,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 voiceName = settings.voices[book.languageCode],
                 rate = settings.speechRate,
                 id = id,
+                context = context,
             )
+            // An online voice that could not speak fell back to the phone's: say why, once.
+            services.speech.takeNotice()?.let { notice -> _state.update { it.copy(message = notice) } }
             when (result) {
                 SpeakResult.Started -> Unit
                 SpeakResult.NoVoice -> _state.update { it.copy(noVoice = true) }

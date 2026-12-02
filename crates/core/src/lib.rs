@@ -15,6 +15,7 @@ pub mod import;
 pub mod library;
 pub mod presets;
 pub mod reader;
+pub mod speech;
 pub mod text;
 pub mod translate;
 pub mod txt;

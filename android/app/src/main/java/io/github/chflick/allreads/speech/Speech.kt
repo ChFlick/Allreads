@@ -10,7 +10,12 @@ data class SpeechVoice(
     val localeTag: String,
     /** Works without network. */
     val offline: Boolean,
+    /** What to show for it; an online service's voices have names apart from their ids. */
+    val label: String = name,
 )
+
+/** A text-to-speech engine installed on the phone, e.g. Google's or Maise. */
+data class PhoneEngine(val packageName: String, val label: String)
 
 /** What happened when asked to speak. */
 enum class SpeakResult {
@@ -37,9 +42,20 @@ interface Speech {
     /**
      * Speaks `text`, replacing anything being spoken. `voiceName` is the voice
      * chosen in Settings, or `null` for the best installed one; `rate` is 1.0
-     * for normal speed. `id` comes back through [speaking].
+     * for normal speed. `id` comes back through [speaking]. `context` is the
+     * sentence a single word was met in, so an online voice says it as it
+     * sounds there; empty for a whole sentence.
      */
-    suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult
+    suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String, context: String = ""): SpeakResult
 
     fun stop()
+
+    /**
+     * Why the last [speak] did not use the chosen online voice (it fell back
+     * to the phone's), once; null when all went as chosen.
+     */
+    fun takeNotice(): String? = null
+
+    /** The phone's installed text-to-speech engines, for Settings. */
+    suspend fun phoneEngines(): List<PhoneEngine> = emptyList()
 }

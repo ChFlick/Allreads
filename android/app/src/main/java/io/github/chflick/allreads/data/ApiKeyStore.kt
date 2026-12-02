@@ -57,6 +57,31 @@ class ApiKeyStore(context: Context) {
         _deeplKeyHint.value = null
     }
 
+    /** The keys of the voice services for read-aloud, stored the same way; here the hints of those saved. */
+    private val _voiceKeyHints = MutableStateFlow(
+        SpeechEngine.entries.mapNotNull { engine ->
+            prefs.getString(voiceHint(engine), null)?.takeIf { prefs.contains(voice(engine)) }?.let { engine to it }
+        }.toMap(),
+    )
+    val voiceKeyHints: StateFlow<Map<SpeechEngine, String>> = _voiceKeyHints.asStateFlow()
+
+    /** [engine]'s key, as [deeplKey]. Call off the main thread. */
+    fun voiceKey(engine: SpeechEngine): String? =
+        read(voice(engine)) ?: null.also { if (prefs.contains(voice(engine))) clearVoiceKey(engine) }
+
+    fun saveVoiceKey(engine: SpeechEngine, key: String) {
+        val hint = write(voice(engine), voiceHint(engine), key)
+        _voiceKeyHints.value = _voiceKeyHints.value + (engine to hint)
+    }
+
+    fun clearVoiceKey(engine: SpeechEngine) {
+        prefs.edit().remove(voice(engine)).remove(voiceHint(engine)).apply()
+        _voiceKeyHints.value = _voiceKeyHints.value - engine
+    }
+
+    private fun voice(engine: SpeechEngine) = "voice_${engine.storageId}"
+    private fun voiceHint(engine: SpeechEngine) = "voice_${engine.storageId}_hint"
+
     /** [provider]'s AI key, as [deeplKey]. Call off the main thread. */
     fun aiKey(provider: AiProviderChoice): String? =
         read(ai(provider)) ?: null.also { if (prefs.contains(ai(provider))) clearAiKey(provider) }
