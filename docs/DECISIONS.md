@@ -200,3 +200,7 @@ These settle the questions the plan left open, as the owner decided them.
 - **Notes belong to the card.** The Words editor edits notes per card. Explain's "Save to notes" writes to the card of the sentence the drawer shows, else to the word's first card, else to a new card for that sentence.
 - **Changing a word's level never changes its cards**, and saving a word again queues nothing. Editing a card queues it, so its note is updated.
 - **The old context and notes columns stay on `term` and `forgotten_term`** (unused), so backups from before sentence cards still restore. Why: the owner decided the old columns stay, so older backups restore.
+
+## 2026-12-02: streamed Explain answers by default
+
+After the phone test, streaming stays and becomes the default. The preference was renamed to `explain_whole` (off by default) instead of flipping `stream_explain`'s default, because a stored `false` could not be told apart from a choice: everyone gets streaming, and turning it off waits for the whole answer.

@@ -270,6 +270,9 @@ pub struct SavedTerm {
     pub card_count: u32,
     #[uniffi(default = [])]
     pub card_meanings: Vec<String>,
+    /// In `AnkiDroid` with nothing waiting (filled by `list_terms` only).
+    #[uniffi(default = false)]
+    pub in_anki: bool,
 }
 
 impl From<Term> for SavedTerm {
@@ -284,6 +287,7 @@ impl From<Term> for SavedTerm {
             lemma: term.lemma,
             imported_from: term.imported_from,
             waiting_for_anki: false,
+            in_anki: false,
             card_count: 0,
             card_meanings: Vec::new(),
         }
@@ -401,9 +405,9 @@ pub struct AppPreferences {
     pub ai_fallbacks: std::collections::HashMap<String, Vec<String>>,
     #[uniffi(default = false)]
     pub explain_in_book_language: bool,
-    /// "Explain" shows the answer while it is written (experimental).
+    /// "Explain" waits for the whole answer instead of streaming it.
     #[uniffi(default = false)]
-    pub stream_explain: bool,
+    pub explain_whole: bool,
     /// How a word's cards are listed in the Words editor: `Regular` or `Dense`.
     #[uniffi(default = "Regular")]
     pub card_layout: String,
@@ -436,7 +440,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             ai_models: p.ai_models.into_iter().collect(),
             ai_fallbacks: p.ai_fallbacks.into_iter().collect(),
             explain_in_book_language: p.explain_in_book_language,
-            stream_explain: p.stream_explain,
+            explain_whole: p.explain_whole,
             card_layout: p.card_layout,
         }
     }
@@ -470,7 +474,7 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             ai_fallbacks: p.ai_fallbacks.into_iter().collect(),
             ai_model: String::new(),
             explain_in_book_language: p.explain_in_book_language,
-            stream_explain: p.stream_explain,
+            explain_whole: p.explain_whole,
             card_layout: p.card_layout,
         }
     }

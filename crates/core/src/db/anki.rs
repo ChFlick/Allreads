@@ -87,6 +87,22 @@ impl Database {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The ids of a language's words with a card in `AnkiDroid` and none
+    /// waiting, for the Words screen's "In AnkiDroid" filter.
+    ///
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn words_in_anki(&self, language_code: &str) -> Result<HashSet<i64>, DbError> {
+        let mut statement = self.conn().prepare(
+            "SELECT DISTINCT c.term_id FROM anki_note n
+             JOIN card c ON c.id = n.card_id JOIN term t ON t.id = c.term_id
+             WHERE t.language_code = ?1
+               AND c.term_id NOT IN (SELECT c2.term_id FROM anki_outbox o JOIN card c2 ON c2.id = o.card_id)",
+        )?;
+        let rows = statement.query_map([language_code], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Queues a card for pushing. A card already waiting keeps one entry, but
     /// gets a new queue id and moves to the back, so a push that read the
     /// older version leaves it queued.
@@ -235,6 +251,19 @@ mod tests {
         for queued in db.anki_queue().unwrap() {
             db.complete_anki_push(queued.card_id).unwrap();
         }
+    }
+
+    #[test]
+    fn a_word_is_in_anki_once_sent_and_not_while_waiting() {
+        let db = french_db();
+        let (word, card) = word_with_card(&db, "chat");
+        assert!(db.words_in_anki("fr").unwrap().is_empty());
+        let queue_id = db.anki_queue().unwrap()[0].queue_id;
+        db.record_anki_push(card, queue_id, 501, 7).unwrap();
+        assert!(db.words_in_anki("fr").unwrap().contains(&word));
+        // Edited: waiting again, so not counted as in AnkiDroid until sent.
+        db.queue_for_anki(card).unwrap();
+        assert!(db.words_in_anki("fr").unwrap().is_empty());
     }
 
     #[test]

@@ -19,6 +19,10 @@ pub struct ListedWord {
     pub imported_from: String,
     /// Still waiting to go to `AnkiDroid`.
     pub waiting_for_anki: bool,
+    /// Has a card in `AnkiDroid` that is up to date (sent, nothing waiting).
+    pub in_anki: bool,
+    /// The meanings on its sentence cards, which the search also looks in.
+    pub card_meanings: Vec<String>,
 }
 
 impl ListedWord {
@@ -77,6 +81,8 @@ pub struct WordView {
     pub sort: WordSort,
     /// Only words still waiting to go to `AnkiDroid`.
     pub waiting_only: bool,
+    /// Only words in `AnkiDroid` with nothing waiting.
+    pub in_anki_only: bool,
     /// "Check forms": only these term keys; `None` shows every word.
     pub only_keys: Option<HashSet<String>>,
 }
@@ -90,6 +96,7 @@ pub struct WordCounts {
     pub known: u32,
     pub ignored: u32,
     pub waiting: u32,
+    pub in_anki: u32,
     pub imported: u32,
     pub mine: u32,
 }
@@ -130,6 +137,9 @@ pub fn arrange_words(words: &[ListedWord], view: &WordView) -> WordArrangement {
             Status::WellKnown => counts.known += 1,
             Status::Ignored => counts.ignored += 1,
         }
+        if word.in_anki {
+            counts.in_anki += 1;
+        }
         if word.waiting_for_anki {
             counts.waiting += 1;
         }
@@ -158,13 +168,15 @@ pub fn arrange_words(words: &[ListedWord], view: &WordView) -> WordArrangement {
                     WordSource::Imported => word.is_imported(),
                 }
                 && (!view.waiting_only || word.waiting_for_anki)
+                && (!view.in_anki_only || word.in_anki)
                 && view
                     .only_keys
                     .as_ref()
                     .is_none_or(|only| only.contains(&word.term_key))
                 && (query.is_empty()
                     || fold(&word.term_key).contains(&query)
-                    || fold(&word.translation).contains(&query))
+                    || fold(&word.translation).contains(&query)
+                    || word.card_meanings.iter().any(|m| fold(m).contains(&query)))
         })
         .collect();
 
@@ -207,6 +219,8 @@ mod tests {
             lemma: None,
             imported_from: String::new(),
             waiting_for_anki: false,
+            in_anki: false,
+            card_meanings: Vec::new(),
         }
     }
 
@@ -248,12 +262,10 @@ mod tests {
         waiting.waiting_for_anki = true;
         let mut imported = word(4, "chien", Status::Ignored);
         imported.imported_from = "Anki · French".into();
-        let words = vec![
-            word(1, "été", Status::WellKnown),
-            word(2, "eau", Status::Learning(1)),
-            waiting,
-            imported,
-        ];
+        let mut sent = word(2, "eau", Status::Learning(1));
+        sent.in_anki = true;
+        sent.card_meanings = vec!["water".into()];
+        let words = vec![word(1, "été", Status::WellKnown), sent, waiting, imported];
 
         let learning = arrange_words(
             &words,
@@ -271,6 +283,7 @@ mod tests {
                 known: 1,
                 ignored: 1,
                 waiting: 1,
+                in_anki: 1,
                 imported: 1,
                 mine: 3
             }
@@ -282,6 +295,9 @@ mod tests {
             arrange_words(&words, &view).ids
         };
         assert_eq!(view(|v| v.waiting_only = true), vec![3]);
+        assert_eq!(view(|v| v.in_anki_only = true), vec![2]);
+        // A meaning on one of its cards finds a word too.
+        assert_eq!(view(|v| v.query = "WATER".into()), vec![2]);
         assert_eq!(view(|v| v.source = WordSource::Imported), vec![4]);
         assert_eq!(view(|v| v.source = WordSource::Mine), vec![3, 2, 1]);
         assert_eq!(

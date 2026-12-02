@@ -241,6 +241,9 @@ pub struct WordView {
     pub sort: WordSort,
     /// Only words still waiting to go to `AnkiDroid`.
     pub waiting_only: bool,
+    /// Only words in `AnkiDroid` with nothing waiting.
+    #[uniffi(default = false)]
+    pub in_anki_only: bool,
     /// "Check forms": only these term keys; `None` shows every word.
     pub only_keys: Option<Vec<String>>,
 }
@@ -253,6 +256,7 @@ pub struct WordCounts {
     pub known: u32,
     pub ignored: u32,
     pub waiting: u32,
+    pub in_anki: u32,
     pub imported: u32,
     pub mine: u32,
 }
@@ -307,6 +311,8 @@ pub fn arrange_saved_words(terms: Vec<SavedTerm>, view: WordView) -> WordArrange
                 lemma: term.lemma,
                 imported_from: term.imported_from,
                 waiting_for_anki: term.waiting_for_anki,
+                in_anki: term.in_anki,
+                card_meanings: term.card_meanings,
             })
         })
         .collect();
@@ -333,6 +339,7 @@ fn arrange(words: &[core::ListedWord], view: WordView) -> WordArrangement {
             WordSort::Level => core::WordSort::Level,
         },
         waiting_only: view.waiting_only,
+        in_anki_only: view.in_anki_only,
         only_keys: view.only_keys.map(|keys| keys.into_iter().collect()),
     };
     let arranged = core::arrange_words(words, &core_view);
@@ -345,6 +352,7 @@ fn arrange(words: &[core::ListedWord], view: WordView) -> WordArrangement {
             known: counts.known,
             ignored: counts.ignored,
             waiting: counts.waiting,
+            in_anki: counts.in_anki,
             imported: counts.imported,
             mine: counts.mine,
         },

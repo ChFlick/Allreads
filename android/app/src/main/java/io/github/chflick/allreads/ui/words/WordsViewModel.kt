@@ -50,6 +50,8 @@ data class WordsState(
     val sort: WordSort = WordSort.Recent,
     /** Only words still waiting to go to AnkiDroid. */
     val waitingOnly: Boolean = false,
+    /** Only words in AnkiDroid with nothing waiting. */
+    val inAnkiOnly: Boolean = false,
     /** Words saved by the reader, imported ones (Anki, a file, the vocabulary check), or both. */
     val source: WordSource = WordSource.All,
     val editing: SavedTerm? = null,
@@ -79,6 +81,7 @@ data class WordsState(
             source = CoreWordSource.valueOf(coreName(source)),
             sort = CoreWordSort.valueOf(coreName(sort)),
             waitingOnly = waitingOnly,
+            inAnkiOnly = inAnkiOnly,
             onlyKeys = if (checkingForms) formChecks.keys.toList() else null,
         )
 
@@ -107,6 +110,7 @@ data class WordsState(
 
     /** Words still waiting to go to AnkiDroid. */
     val waitingCount: Int get() = arrangement.counts.waiting.toInt()
+    val inAnkiCount: Int get() = arrangement.counts.inAnki.toInt()
 
     /** Words imported from Anki, a file or the vocabulary check. */
     val importedCount: Int get() = arrangement.counts.imported.toInt()
@@ -115,10 +119,10 @@ data class WordsState(
     val mineCount: Int get() = arrangement.counts.mine.toInt()
 
     /** True when something narrows the list beyond the language. */
-    val narrowed: Boolean get() = query.isNotBlank() || filter != WordFilter.All || waitingOnly || source != WordSource.All || checkingForms
+    val narrowed: Boolean get() = query.isNotBlank() || filter != WordFilter.All || waitingOnly || inAnkiOnly || source != WordSource.All || checkingForms
 
     /** How many filters from the Filters sheet are set (the status tab and the search not counted). */
-    val sheetFilters: Int get() = listOf(waitingOnly, source != WordSource.All).count { it }
+    val sheetFilters: Int get() = listOf(waitingOnly || inAnkiOnly, source != WordSource.All).count { it }
 
     /** The terms matching the filters and search (by key or translation), in the chosen order. */
     val visible: List<SavedTerm> by lazy {
@@ -129,6 +133,9 @@ data class WordsState(
 
 /** The Mine and Imported chips: one, the other, or (neither chosen) both. */
 enum class WordSource { All, Mine, Imported }
+
+/** The Filters sheet's AnkiDroid choice. */
+enum class AnkiFilter { All, Waiting, InAnki }
 
 /** PRD F17: the word list, with search and a filter by status and language. */
 class WordsViewModel(
@@ -166,11 +173,14 @@ class WordsViewModel(
                 .map { terms -> if (ankiInUse) terms else terms.map { it.copy(waitingForAnki = false) } }
                 .onSuccess { terms ->
                     // Arranged before they're shown, so the list never sorts thousands of words itself.
-                    val view = _state.value.copy(waitingOnly = _state.value.waitingOnly && ankiInUse).view
+                    val view = _state.value.copy(
+                        waitingOnly = _state.value.waitingOnly && ankiInUse,
+                        inAnkiOnly = _state.value.inAnkiOnly && ankiInUse,
+                    ).view
                     val arranged = runCatching { repository.arrangeWords(language, view) }.getOrNull()
                     _state.update {
                         if (it.language != language) return@update it
-                        val next = it.copy(terms = terms, waitingOnly = it.waitingOnly && ankiInUse)
+                        val next = it.copy(terms = terms, waitingOnly = it.waitingOnly && ankiInUse, inAnkiOnly = it.inAnkiOnly && ankiInUse)
                         // The view may have changed meanwhile (typing): an arrangement for
                         // another view would show the wrong words, so the next one is awaited.
                         next.copy(arranged = arranged?.takeIf { next.view == view })
@@ -277,11 +287,12 @@ class WordsViewModel(
     /** Shows only words saved in Allreads, only imported ones, or both. */
     fun chooseSource(source: WordSource) = changeView { it.copy(source = source) }
 
-    /** Shows only words waiting for AnkiDroid, or all. */
-    fun showWaiting(only: Boolean) = changeView { it.copy(waitingOnly = only) }
+    /** Shows every word, only those waiting for AnkiDroid, or only those in it. */
+    fun showAnki(filter: AnkiFilter) =
+        changeView { it.copy(waitingOnly = filter == AnkiFilter.Waiting, inAnkiOnly = filter == AnkiFilter.InAnki) }
 
     /** Clears the Filters sheet's choices; the status tab and the search stay. */
-    fun clearFilters() = changeView { it.copy(waitingOnly = false, source = WordSource.All) }
+    fun clearFilters() = changeView { it.copy(waitingOnly = false, inAnkiOnly = false, source = WordSource.All) }
 
     fun edit(term: SavedTerm?) = _state.update { it.copy(editing = term) }
 

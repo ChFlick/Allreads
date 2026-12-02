@@ -408,6 +408,11 @@ impl App {
         } else {
             Default::default()
         };
+        let in_anki = if anki_in_use {
+            db.words_in_anki(&language_code)?
+        } else {
+            Default::default()
+        };
         let terms = db.terms(&language_code)?;
         let summaries = db.card_summaries(&language_code)?;
         let listed = terms
@@ -420,6 +425,11 @@ impl App {
                 lemma: term.lemma.clone(),
                 imported_from: term.imported_from.clone(),
                 waiting_for_anki: waiting.contains(&term.id),
+                in_anki: in_anki.contains(&term.id),
+                card_meanings: summaries
+                    .get(&term.id)
+                    .map(|summary| summary.meanings.clone())
+                    .unwrap_or_default(),
             })
             .collect();
         self.listed_words
@@ -433,6 +443,7 @@ impl App {
                 let summary = summaries.get(&term.id).cloned().unwrap_or_default();
                 SavedTerm {
                     waiting_for_anki: queued,
+                    in_anki: in_anki.contains(&term.id),
                     card_count: u32::try_from(summary.count).unwrap_or(u32::MAX),
                     card_meanings: summary.meanings,
                     ..SavedTerm::from(term)
@@ -2891,6 +2902,7 @@ mod tests {
             source: WordSource::All,
             sort: WordSort::Alphabetical,
             waiting_only: false,
+            in_anki_only: false,
             only_keys: None,
         };
         let arranged = app.arrange_words("fr".into(), view.clone()).unwrap();

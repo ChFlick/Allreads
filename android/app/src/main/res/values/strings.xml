@@ -515,8 +515,8 @@
     <string name="ai_show_paid_description">They need credits on your account.</string>
     <string name="ai_answer_in_book_language">Answer in the book\'s language</string>
     <string name="ai_answer_in_book_language_description">Explanations in the language you are learning, instead of yours.</string>
-    <string name="ai_stream">Show answers as they are written (experimental)</string>
-    <string name="ai_stream_description">The first part appears after a moment instead of waiting for the whole answer.</string>
+    <string name="ai_stream">Show answers as they are written</string>
+    <string name="ai_stream_description">The first part appears after a moment. Turn off to wait for the whole answer.</string>
     <string name="ai_needs_a_key">Add a key in Settings → Explain with AI.</string>
     <string name="ai_needs_a_model">Choose a model in Settings → Explain with AI.</string>
     <string name="explain">Explain</string>
@@ -570,4 +570,5 @@
     </plurals>
     <string name="checking_forms_note">Checking dictionary forms: use the dictionary\'s or keep yours</string>
     <string name="check">Check</string>
+    <string name="in_anki_count">In AnkiDroid %1$d</string>
 </resources>

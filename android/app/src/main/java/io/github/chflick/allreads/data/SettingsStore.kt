@@ -115,8 +115,8 @@ data class AppSettings(
     val aiFallbacks: Map<AiProviderChoice, List<String>> = emptyMap(),
     /** "Explain" answers in the book's language instead of [nativeLanguage]. */
     val explainInBookLanguage: Boolean = false,
-    /** "Explain" shows the answer while it is written (experimental). */
-    val streamExplain: Boolean = false,
+    /** "Explain" shows the answer while it is written; off waits for the whole answer. */
+    val streamExplain: Boolean = true,
     val cardLayout: CardLayout = CardLayout.Regular,
 ) {
     /** The model "Explain" uses with the chosen provider; empty until one is picked. */
@@ -247,7 +247,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     aiModels = aiModels.mapKeys { it.key.name },
     aiFallbacks = aiFallbacks.mapKeys { it.key.name },
     explainInBookLanguage = explainInBookLanguage,
-    streamExplain = streamExplain,
+    explainWhole = !streamExplain,
     cardLayout = cardLayout.name,
 )
 
@@ -283,7 +283,7 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
             AiProviderChoice.entries.firstOrNull { it.name == name }?.let { it to ids }
         }.toMap(),
         explainInBookLanguage = explainInBookLanguage,
-        streamExplain = streamExplain,
+        streamExplain = !explainWhole,
         cardLayout = enumByName(cardLayout, defaults.cardLayout),
     )
 }

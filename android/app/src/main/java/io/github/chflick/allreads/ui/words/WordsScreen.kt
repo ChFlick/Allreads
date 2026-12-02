@@ -155,7 +155,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         onSearch = viewModel::search,
         onFilter = viewModel::filter,
         onSort = viewModel::sort,
-        onWaiting = viewModel::showWaiting,
+        onAnki = viewModel::showAnki,
         onSource = viewModel::chooseSource,
         onClearFilters = viewModel::clearFilters,
         onEdit = viewModel::edit,
@@ -534,7 +534,7 @@ fun WordsContent(
     onFilter: (WordFilter) -> Unit,
     onEdit: (SavedTerm) -> Unit,
     onSort: (WordSort) -> Unit = {},
-    onWaiting: (Boolean) -> Unit = {},
+    onAnki: (AnkiFilter) -> Unit = {},
     onSource: (WordSource) -> Unit = {},
     onClearFilters: () -> Unit = {},
     onImport: (() -> Unit)? = null,
@@ -553,7 +553,7 @@ fun WordsContent(
             state = state,
             onLanguage = onLanguage,
             onSource = onSource,
-            onWaiting = onWaiting,
+            onAnki = onAnki,
             onClear = onClearFilters,
             onDismiss = { filtersOpen = false },
         )
@@ -633,7 +633,7 @@ fun WordsContent(
         val visible = state.visible
         // The chart sits on top of the full list, not of search results.
         // The status tabs are not a narrowing: each tab keeps the chart.
-        val showProgress = state.query.isBlank() && !state.waitingOnly && state.source == WordSource.All &&
+        val showProgress = state.query.isBlank() && !state.waitingOnly && !state.inAnkiOnly && state.source == WordSource.All &&
             !state.checkingForms && state.progress.days.isNotEmpty()
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -710,7 +710,7 @@ private fun FiltersSheet(
     state: WordsState,
     onLanguage: (String) -> Unit,
     onSource: (WordSource) -> Unit,
-    onWaiting: (Boolean) -> Unit,
+    onAnki: (AnkiFilter) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -734,8 +734,9 @@ private fun FiltersSheet(
                 FilterChip(selected = state.source == WordSource.Imported, onClick = { onSource(WordSource.Imported) }, label = { Text(stringResource(R.string.imported_count, state.importedCount)) })
             }
             group(stringResource(R.string.ankidroid)) {
-                FilterChip(selected = !state.waitingOnly, onClick = { onWaiting(false) }, label = { Text(stringResource(R.string.all)) })
-                FilterChip(selected = state.waitingOnly, onClick = { onWaiting(true) }, label = { Text(stringResource(R.string.waiting_count, state.waitingCount)) })
+                FilterChip(selected = !state.waitingOnly && !state.inAnkiOnly, onClick = { onAnki(AnkiFilter.All) }, label = { Text(stringResource(R.string.all)) })
+                FilterChip(selected = state.waitingOnly, onClick = { onAnki(AnkiFilter.Waiting) }, label = { Text(stringResource(R.string.waiting_count, state.waitingCount)) })
+                FilterChip(selected = state.inAnkiOnly, onClick = { onAnki(AnkiFilter.InAnki) }, label = { Text(stringResource(R.string.in_anki_count, state.inAnkiCount)) })
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
                 TextButton(onClick = onClear, enabled = state.sheetFilters > 0) { Text(stringResource(R.string.clear_filters)) }

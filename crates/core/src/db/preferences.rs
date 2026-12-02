@@ -67,8 +67,10 @@ pub struct Preferences {
     pub ai_model: String,
     /// "Explain" answers in the book's language instead of the native one.
     pub explain_in_book_language: bool,
-    /// "Explain" shows the answer while it is written (experimental).
-    pub stream_explain: bool,
+    /// "Explain" waits for the whole answer instead of showing it while it is
+    /// written (streaming is the default; the old `stream_explain`, off for
+    /// everyone who had it, is no longer read).
+    pub explain_whole: bool,
     /// How a word's cards are listed in the Words editor: `Regular` (tiles) or `Dense` (rows).
     pub card_layout: String,
 }
@@ -101,7 +103,7 @@ impl Default for Preferences {
             ai_fallbacks: BTreeMap::new(),
             ai_model: String::new(),
             explain_in_book_language: false,
-            stream_explain: false,
+            explain_whole: false,
             card_layout: "Regular".into(),
         }
     }
