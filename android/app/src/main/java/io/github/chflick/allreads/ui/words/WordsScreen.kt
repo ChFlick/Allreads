@@ -209,7 +209,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         WordSheet(
             word = SelectedWord(
                 text = term.displayText,
-                sentence = term.sentence,
+                sentence = "",
                 rowKey = "",
                 status = term.status,
                 saved = term,
@@ -225,7 +225,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                 explainJob = scope.launch {
                     val kind = if (term.termKey.contains(' ')) ExplainKind.PHRASE else ExplainKind.WORD
                     explanation = services.explainer
-                        .explain(kind, term.displayText, term.sentence, term.sentence, term.languageCode, fresh) { partial ->
+                        .explain(kind, term.displayText, "", "", term.languageCode, fresh) { partial ->
                             explanation = ExplainState.Streaming(partial)
                         }
                         .fold({ ExplainState.Shown(it) }, { ExplainState.Failed(describe(it)) })

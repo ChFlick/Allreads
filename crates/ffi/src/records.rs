@@ -1,6 +1,6 @@
 //! The plain records and enums that cross into Kotlin.
 
-use allreads_core::db::card::CardFields;
+use allreads_core::db::card::{Card, CardFields};
 use allreads_core::db::term::{Status, Term};
 
 use crate::error::AllreadsError;
@@ -169,36 +169,63 @@ pub struct TermInput {
     pub status: WordStatus,
     pub translation: String,
     pub lemma: Option<String>,
-    /// The sentence the word was met in, for the Anki card. The four context
-    /// fields are replaced together: give any of them and the ones left `None`
-    /// become empty. Give none (as the Words screen does) to keep what is stored.
-    pub sentence: Option<String>,
-    /// That sentence's translation, if the reader already showed one.
-    pub sentence_translation: Option<String>,
-    pub source_book: Option<String>,
-    pub source_chapter: Option<String>,
+    /// The sentence the word was met in. It becomes the word's first card, but
+    /// only when the word has no card yet and is being learned (levels 1 to
+    /// 4). Later sentences are added with `add_card`. Give `None` from the
+    /// Words screen, where cards are edited one by one.
+    pub first_card: Option<CardInput>,
 }
 
-impl TermInput {
-    /// The card made from the sentence, if the word has none yet: its meaning
-    /// is the word's translation. `None` if no part of the sentence was given.
-    pub(crate) fn first_card(&self) -> Option<CardFields> {
-        if self.sentence.is_none()
-            && self.sentence_translation.is_none()
-            && self.source_book.is_none()
-            && self.source_chapter.is_none()
-        {
-            return None;
+/// What a card says: the word's meaning in its sentence, the sentence and its
+/// translation, the source and the notes. Every field may be empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct CardInput {
+    pub meaning: String,
+    pub sentence: String,
+    pub sentence_translation: String,
+    pub source_book: String,
+    pub source_chapter: String,
+    pub notes: String,
+}
+
+impl From<CardInput> for CardFields {
+    fn from(card: CardInput) -> Self {
+        CardFields {
+            meaning: card.meaning,
+            sentence: card.sentence,
+            sentence_translation: card.sentence_translation,
+            source_book: card.source_book,
+            source_chapter: card.source_chapter,
+            notes: card.notes,
         }
-        let text = |value: &Option<String>| value.clone().unwrap_or_default();
-        Some(CardFields {
-            meaning: self.translation.clone(),
-            sentence: text(&self.sentence),
-            sentence_translation: text(&self.sentence_translation),
-            source_book: text(&self.source_book),
-            source_chapter: text(&self.source_chapter),
-            notes: String::new(),
-        })
+    }
+}
+
+/// A saved card, as the word sheet and the Words editor show it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SavedCard {
+    pub id: i64,
+    pub term_id: i64,
+    pub meaning: String,
+    pub sentence: String,
+    pub sentence_translation: String,
+    pub source_book: String,
+    pub source_chapter: String,
+    pub notes: String,
+}
+
+impl From<Card> for SavedCard {
+    fn from(card: Card) -> Self {
+        SavedCard {
+            id: card.id,
+            term_id: card.term_id,
+            meaning: card.fields.meaning,
+            sentence: card.fields.sentence,
+            sentence_translation: card.fields.sentence_translation,
+            source_book: card.fields.source_book,
+            source_chapter: card.fields.source_chapter,
+            notes: card.fields.notes,
+        }
     }
 }
 

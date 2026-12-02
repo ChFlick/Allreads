@@ -94,10 +94,10 @@ class WordDraft(word: SelectedWord) {
     // A first tap on a new word suggests level 1, the usual choice.
     var status by mutableStateOf(if (word.status == WordStatus.New) WordStatus.Learning(1u) else word.status)
     var translation by mutableStateOf(word.saved?.translation ?: "")
-    var notes by mutableStateOf(word.saved?.notes ?: "")
+    var notes by mutableStateOf(word.card?.notes ?: "")
     var lemma by mutableStateOf(word.saved?.lemma ?: "")
     /** What was last saved, or null while the word is unsaved. */
-    var lastSaved: WordFields? = word.saved?.let { WordFields(word.status, it.translation, it.notes, it.lemma ?: "") }
+    var lastSaved: WordFields? = word.saved?.let { WordFields(word.status, it.translation, word.card?.notes.orEmpty(), it.lemma ?: "") }
     /** True once the user has typed in a field (not when DeepL or the dictionary filled it). */
     var typed by mutableStateOf(false)
 

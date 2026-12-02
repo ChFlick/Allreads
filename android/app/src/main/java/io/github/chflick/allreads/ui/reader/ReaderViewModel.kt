@@ -2,7 +2,9 @@ package io.github.chflick.allreads.ui.reader
 
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
+import uniffi.allreads_ffi.CardInput
 import uniffi.allreads_ffi.MarkedKnown
+import uniffi.allreads_ffi.SavedCard
 import uniffi.allreads_ffi.PhraseSuggestion
 import io.github.chflick.allreads.data.DownloadState
 import uniffi.allreads_ffi.DictionaryLookup
@@ -64,6 +66,8 @@ data class SelectedWord(
     val lookingForDictionary: Boolean = false,
     /** True for a phrase of several words. */
     val isPhrase: Boolean = false,
+    /** The word's first card, when it has one: its notes are shown and saved. */
+    val card: SavedCard? = null,
     /** Dictionary phrases around a tapped word, e.g. "pierre précieuse", to save instead. */
     val phraseSuggestions: List<PhraseChoice> = emptyList(),
     /** "Explain" for this word or phrase, once asked. */
@@ -331,6 +335,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         selectJob?.cancel()
         selectJob = viewModelScope.launch {
             val saved = runCatching { repository.findTerm(language, text) }.getOrNull()
+            val card = saved?.let { runCatching { repository.cardsForTerm(it.id).firstOrNull() }.getOrNull() }
             val selected = SelectedWord(
                 text = text,
                 sentence = row.sentence,
@@ -341,6 +346,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 dictionaryUrl = dictionaryLink(dictionaryTemplate, text),
                 isPhrase = isPhrase,
                 follows = follows.takeIf { saved == null },
+                card = card,
             )
             _state.update { it.copy(selected = selected) }
             if (services.settings.settings.value.speakOnTap) speakWord()
@@ -481,20 +487,25 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 if (status == WordStatus.New) {
                     repository.forgetTerm(language, selected.text)
                 } else {
-                    repository.saveTerm(
+                    repository.saveTermWithNotes(
                         TermInput(
                             languageCode = language,
                             // The core saves "Coq" at a sentence start as "coq" when the dictionary knows the common word.
                             text = selected.text,
                             status = status,
                             translation = translation.trim(),
-                            notes = notes.trim(),
                             lemma = lemma.trim().ifEmpty { null },
-                            sentence = selected.sentence,
-                            sentenceTranslation = sentenceTranslation,
-                            sourceBook = book.title,
-                            sourceChapter = state.chapterTitle,
+                            // Only used when the word has no card yet: the sentence it was met in.
+                            firstCard = CardInput(
+                                meaning = translation.trim(),
+                                sentence = selected.sentence,
+                                sentenceTranslation = sentenceTranslation.orEmpty(),
+                                sourceBook = book.title,
+                                sourceChapter = state.chapterTitle.orEmpty(),
+                                notes = "",
+                            ),
                         ),
+                        notes,
                     )
                 }
             }

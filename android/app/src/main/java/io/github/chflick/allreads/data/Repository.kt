@@ -18,6 +18,8 @@ import uniffi.allreads_ffi.WordProgress
 import uniffi.allreads_ffi.PreparedText
 import uniffi.allreads_ffi.WordStatus
 import uniffi.allreads_ffi.AnkiNote
+import uniffi.allreads_ffi.CardInput
+import uniffi.allreads_ffi.SavedCard
 import uniffi.allreads_ffi.AvailableCatalog
 import uniffi.allreads_ffi.AvailableDictionary
 import uniffi.allreads_ffi.CatalogBook
@@ -152,6 +154,43 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
 
     suspend fun saveTerm(input: TermInput): SavedTerm = io { app.saveTerm(input) }
 
+    /**
+     * Saves a word and its notes. The notes live on the word's first card: a
+     * card is made for them when the word has none and the notes are not blank
+     * (a word at a level that makes no card of its own, for example). A card
+     * whose notes differ is updated.
+     */
+    suspend fun saveTermWithNotes(input: TermInput, notes: String): SavedTerm {
+        val saved = saveTerm(input)
+        val wanted = notes.trim()
+        val first = cardsForTerm(saved.id).firstOrNull()
+        if (first == null) {
+            if (wanted.isNotEmpty()) addCard(saved.id, CardInput(meaning = input.translation, sentence = "", sentenceTranslation = "", sourceBook = "", sourceChapter = "", notes = wanted))
+        } else if (first.notes != wanted) {
+            updateCard(
+                first.id,
+                CardInput(
+                    meaning = first.meaning,
+                    sentence = first.sentence,
+                    sentenceTranslation = first.sentenceTranslation,
+                    sourceBook = first.sourceBook,
+                    sourceChapter = first.sourceChapter,
+                    notes = wanted,
+                ),
+            )
+        }
+        return saved
+    }
+
+    /** The cards of a saved word, oldest first. */
+    suspend fun cardsForTerm(termId: Long): List<SavedCard> = io { app.cardsForTerm(termId) }
+
+    suspend fun addCard(termId: Long, card: CardInput): Long = io { app.addCard(termId, card) }
+
+    suspend fun updateCard(cardId: Long, card: CardInput) = io { app.updateCard(cardId, card) }
+
+    suspend fun deleteCard(cardId: Long) = io { app.deleteCard(cardId) }
+
     suspend fun forgetTerm(languageCode: String, text: String): Boolean =
         io { app.forgetTerm(languageCode, text) }
 
@@ -194,9 +233,9 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     override suspend fun waitingCount(): Int = io { app.pendingAnkiCount().toInt() }
 
     override suspend fun recordPush(note: AnkiNote, noteId: Long, deckId: Long) =
-        io { app.recordAnkiPush(note.termId, note.queueId, noteId, deckId) }
+        io { app.recordAnkiPush(note.cardId, note.queueId, noteId, deckId) }
 
-    override suspend fun recordFailure(note: AnkiNote) = io { app.recordAnkiFailure(note.termId) }
+    override suspend fun recordFailure(note: AnkiNote) = io { app.recordAnkiFailure(note.cardId) }
 
     override suspend fun pendingSuspends(minAgeSeconds: Int): List<Long> = io { app.pendingAnkiSuspends(minAgeSeconds.toUInt()) }
 

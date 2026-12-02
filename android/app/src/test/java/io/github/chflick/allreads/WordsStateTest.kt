@@ -18,7 +18,7 @@ class WordsStateTest {
         importedFrom: String = "",
         waiting: Boolean = false,
         lemma: String? = null,
-    ) = SavedTerm(id, "fr", key, key, status, translation, "", lemma, importedFrom, waiting)
+    ) = SavedTerm(id, "fr", key, key, status, translation, lemma, importedFrom, waiting)
 
     private val terms = listOf(
         term(1, "chat", WordStatus.Learning(2u), "cat"),

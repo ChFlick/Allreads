@@ -19,7 +19,7 @@ class FakeQueue : SyncStore {
     val failures = mutableMapOf<Long, Int>()
 
     fun save(termId: Long, word: String, translation: String) {
-        queue[termId] = AnkiNote(termId, queueId = termId, languageCode = "fr", noteId = links[termId],
+        queue[termId] = AnkiNote(termId, cardId = termId, queueId = termId, languageCode = "fr", noteId = links[termId],
             fields = listOf(word, "", translation, "<b>$word</b>", "", ""), tags = listOf("allreads", "fr"))
     }
 

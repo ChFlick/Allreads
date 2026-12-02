@@ -110,10 +110,7 @@ mod tests {
             status: WordStatus::Learning { level: 1 },
             translation: String::new(),
             lemma: None,
-            sentence: None,
-            sentence_translation: None,
-            source_book: None,
-            source_chapter: None,
+            first_card: None,
         }
     }
 

@@ -253,9 +253,9 @@ class Screenshots(private val dark: Boolean) {
     fun wordsCheckForms() = shot {
         val check = "Vocabulary check"
         val marked = listOf(
-            SavedTerm(20, "fr", "lire", "lire", WordStatus.WellKnown, "", "", null, check, false),
-            SavedTerm(21, "fr", "lisait", "lisait", WordStatus.WellKnown, "", "", "lire", check, false),
-            SavedTerm(22, "fr", "lu", "lu", WordStatus.WellKnown, "", "", "lire", check, false),
+            SavedTerm(20, "fr", "lire", "lire", WordStatus.WellKnown, "", null, check, false),
+            SavedTerm(21, "fr", "lisait", "lisait", WordStatus.WellKnown, "", "lire", check, false),
+            SavedTerm(22, "fr", "lu", "lu", WordStatus.WellKnown, "", "lire", check, false),
         )
         WordsContent(
             state = WordsState(languages = listOf("fr"), language = "fr", terms = Samples.terms + marked, filter = WordFilter.Known),
@@ -270,8 +270,8 @@ class Screenshots(private val dark: Boolean) {
     @Test
     fun wordsCheckingForms() = shot {
         val saved = listOf(
-            SavedTerm(30, "fr", "il", "il", WordStatus.WellKnown, "he", "", "ils", "", false),
-            SavedTerm(31, "fr", "est", "est", WordStatus.WellKnown, "is", "", "estre", "", false),
+            SavedTerm(30, "fr", "il", "il", WordStatus.WellKnown, "he", "ils", "", false),
+            SavedTerm(31, "fr", "est", "est", WordStatus.WellKnown, "is", "estre", "", false),
         )
         WordsContent(
             state = WordsState(
@@ -468,7 +468,7 @@ private object Samples {
         sentence = rows[1].sentence,
         rowKey = rows[1].key,
         status = WordStatus.Learning(3u),
-        saved = SavedTerm(1, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", "", null, "", false),
+        saved = SavedTerm(1, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", null, "", false),
         machineTranslation = "pearl",
         dictionary = DictionaryLookup(
             entries = listOf(
@@ -508,13 +508,13 @@ private object Samples {
     )
 
     val terms = listOf(
-        SavedTerm(1, "fr", "coq", "coq", WordStatus.Learning(2u), "rooster", "", null, "", false),
-        SavedTerm(2, "fr", "crois", "crois", WordStatus.Learning(4u), "believe", "", "croire", "", false),
-        SavedTerm(3, "fr", "lapidaire", "lapidaire", WordStatus.Learning(1u), "jeweller, gem cutter", "", null, "", false),
-        SavedTerm(4, "fr", "moindre", "moindre", WordStatus.Learning(5u), "least, smallest", "", null, "Anki · Vocabulaire", false),
-        SavedTerm(5, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", "", null, "", false),
-        SavedTerm(6, "fr", "pierre précieuse", "pierre précieuse", WordStatus.Learning(2u), "gemstone", "", null, "", false),
-        SavedTerm(7, "fr", "trouva", "trouva", WordStatus.Learning(1u), "found", "", "trouver", "", true),
-        SavedTerm(8, "fr", "un", "un", WordStatus.WellKnown, "a, one", "", null, "Anki · Vocabulaire", false),
+        SavedTerm(1, "fr", "coq", "coq", WordStatus.Learning(2u), "rooster", null, "", false),
+        SavedTerm(2, "fr", "crois", "crois", WordStatus.Learning(4u), "believe", "croire", "", false),
+        SavedTerm(3, "fr", "lapidaire", "lapidaire", WordStatus.Learning(1u), "jeweller, gem cutter", null, "", false),
+        SavedTerm(4, "fr", "moindre", "moindre", WordStatus.Learning(5u), "least, smallest", null, "Anki · Vocabulaire", false),
+        SavedTerm(5, "fr", "perle", "perle", WordStatus.Learning(3u), "pearl", null, "", false),
+        SavedTerm(6, "fr", "pierre précieuse", "pierre précieuse", WordStatus.Learning(2u), "gemstone", null, "", false),
+        SavedTerm(7, "fr", "trouva", "trouva", WordStatus.Learning(1u), "found", "trouver", "", true),
+        SavedTerm(8, "fr", "un", "un", WordStatus.WellKnown, "a, one", null, "Anki · Vocabulaire", false),
     )
 }
