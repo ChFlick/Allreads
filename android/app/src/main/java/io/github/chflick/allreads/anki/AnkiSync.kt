@@ -113,11 +113,14 @@ class AnkiSync(
             } else if (bridge.updateNote(linked, note.fields, tags)) return linked
         }
         val noteTypeId = noteTypes.ensure(note.languageCode, deckId, includeWordCard()) ?: return null
+        val word = note.fields.getOrNull(WORD_FIELD) ?: return null
         val sentence = note.fields.getOrNull(SENTENCE_FIELD) ?: return null
-        bridge.findNote(noteTypeId, sentence)?.let { existing ->
-            if (isForgotten(existing)) {
-                if (bridge.deleteNotes(listOf(existing)) < 1) return null
-            } else if (bridge.updateNote(existing, note.fields, tags)) return existing
+        // A card without a sentence matches nothing: an empty Sentence field is no way to tell notes apart.
+        val existing = if (sentence.isBlank()) null else bridge.findNote(noteTypeId, word, sentence)
+        existing?.let { found ->
+            if (isForgotten(found)) {
+                if (bridge.deleteNotes(listOf(found)) < 1) return null
+            } else if (bridge.updateNote(found, note.fields, tags)) return found
         }
         return bridge.addNote(noteTypeId, deckId, note.fields, tags)
     }

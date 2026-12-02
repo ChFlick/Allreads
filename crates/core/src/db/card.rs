@@ -56,29 +56,57 @@ impl Database {
                 what: format!("term {term_id}"),
             });
         }
+        // The card and its queue entry are saved together or not at all.
+        let transaction = self.conn().unchecked_transaction()?;
         let card_id = insert_card(self.conn(), term_id, fields)?;
         self.queue_for_anki(card_id)?;
+        transaction.commit()?;
         Ok(card_id)
     }
 
     /// Makes a word's first card from the sentence it was met in, when the word
-    /// has no card yet and is being learned (levels 1 to 4). The card is queued
-    /// for AnkiDroid, unless the word has a card in Anki already. Returns the
-    /// new card's id, or `None` when no card was made.
+    /// has no card yet, at any level, so the sentence is kept. It is queued for
+    /// AnkiDroid only while the word is being learned (levels 1 to 4) and has
+    /// no card in Anki already. Returns the new card's id, or `None` when the
+    /// word already had a card.
     pub(crate) fn make_first_card(
         &self,
         term_id: i64,
         status: Status,
         fields: &CardFields,
     ) -> Result<Option<i64>, DbError> {
-        if !status.makes_anki_card() || count_cards(self.conn(), term_id)? > 0 {
+        if count_cards(self.conn(), term_id)? > 0 {
             return Ok(None);
         }
         let card_id = insert_card(self.conn(), term_id, fields)?;
-        if !self.word_card_elsewhere(term_id)? {
+        if status.makes_anki_card() && !self.word_card_elsewhere(term_id)? {
             self.queue_for_anki(card_id)?;
         }
         Ok(Some(card_id))
+    }
+
+    /// Queues a word's cards that were never sent and are not waiting, once
+    /// the word is at a level that makes cards (1 to 4): a word saved as known
+    /// and later lowered to a learning level gets its notes then. Words with a
+    /// card in Anki already are left alone.
+    pub(crate) fn queue_unsent_cards(&self, term_id: i64, status: Status) -> Result<(), DbError> {
+        if !status.makes_anki_card() || self.word_card_elsewhere(term_id)? {
+            return Ok(());
+        }
+        let mut statement = self.conn().prepare(
+            "SELECT c.id FROM card c
+             WHERE c.term_id = ?1
+               AND c.id NOT IN (SELECT card_id FROM anki_note)
+               AND c.id NOT IN (SELECT card_id FROM anki_outbox)
+             ORDER BY c.id",
+        )?;
+        let cards: Vec<i64> = statement
+            .query_map([term_id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for card_id in cards {
+            self.queue_for_anki(card_id)?;
+        }
+        Ok(())
     }
 
     /// Replaces the fields of a card. The word and its other cards are untouched.
@@ -101,15 +129,21 @@ impl Database {
             ],
         )?;
         require_one_changed(changed, || format!("card {card_id}"))?;
-        // An edited card is pushed again, so its note is updated. A card of a
-        // word imported with a card in Anki, never pushed, stays unsent.
+        // An edited card is pushed again if it was sent or waiting, so its note
+        // is updated. Otherwise only while its word is being learned: a known
+        // word's card, or one of a word with a card in Anki, stays unsent.
         let linked = self.anki_link(card_id)?.is_some();
-        let term_id: i64 =
-            self.conn()
-                .query_row("SELECT term_id FROM card WHERE id = ?1", [card_id], |row| {
-                    row.get(0)
-                })?;
-        if linked || !self.word_card_elsewhere(term_id)? {
+        let (term_id, waiting): (i64, bool) = self.conn().query_row(
+            "SELECT term_id, EXISTS (SELECT 1 FROM anki_outbox WHERE card_id = ?1)
+             FROM card WHERE id = ?1",
+            [card_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let learning = match self.term(term_id)? {
+            Some(term) => term.status.makes_anki_card() && !self.word_card_elsewhere(term_id)?,
+            None => false,
+        };
+        if linked || waiting || learning {
             self.queue_for_anki(card_id)?;
         }
         Ok(())
@@ -338,16 +372,23 @@ mod tests {
     }
 
     #[test]
-    fn the_first_card_is_made_only_when_the_word_has_none_and_is_being_learned() {
+    fn a_known_word_keeps_its_sentence_and_is_sent_once_it_is_learned() {
         let db = french_db();
         let mut known = new_term("chat", Status::WellKnown);
         known.first_card = Some(fields("cat", "Le chat dort."));
         let id = db.save_term(&known).unwrap();
-        assert!(db.cards_for_term(id).unwrap().is_empty());
-        let mut learning = new_term("chat", Status::Learning(1));
-        learning.first_card = Some(fields("cat", "Le chat dort."));
-        db.save_term(&learning).unwrap();
-        assert_eq!(db.cards_for_term(id).unwrap().len(), 1);
+        // The sentence is kept at any level, but a known word goes to no deck.
+        let cards = db.cards_for_term(id).unwrap();
+        assert_eq!(cards.len(), 1);
+        assert!(db.anki_queue().unwrap().is_empty());
+        // Editing that card does not send it either.
+        db.update_card(cards[0].id, &fields("cat", "Le chat dort bien."))
+            .unwrap();
+        assert!(db.anki_queue().unwrap().is_empty());
+        // Lowered to a learning level, its card is sent.
+        db.set_term_status("fr", "chat", Status::Learning(2))
+            .unwrap();
+        assert_eq!(queued(&db), [cards[0].id]);
     }
 
     #[test]

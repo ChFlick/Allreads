@@ -195,7 +195,7 @@ Streaming is tried next to the whole-answer way, behind an experimental setting,
 These settle the questions the plan left open, as the owner decided them.
 
 - **A card added by hand is always queued for AnkiDroid**, at any level, including for a word imported with a card in Anki. Why: the owner decided a hand-added card is a deliberate choice.
-- **The automatic first card is queued only at levels 1 to 4**, and never for a word imported with a card in Anki (no duplicate card). Why: the owner decided the automatic card follows today's levels rule.
+- **The automatic first card is made at any level but queued only at levels 1 to 4**, and never for a word imported with a card in Anki (no duplicate card). Why: the owner decided the automatic card follows today's levels rule, and a known word still keeps the sentence it was saved from (review fix, 2026-12-02). A word that later moves to levels 1 to 4 has its never-sent cards queued, as a word did before cards.
 - **Deleting a card already sent to AnkiDroid suspends its note**, as forgetting a word does. The suspension's term key is empty, so saving the word again does not cancel it. Why: the same rule the owner chose for forgetting a word.
 - **Notes belong to the card.** The Words editor edits notes per card. Explain's "Save to notes" writes to the card of the sentence the drawer shows, else to the word's first card, else to a new card for that sentence.
 - **Changing a word's level never changes its cards**, and saving a word again queues nothing. Editing a card queues it, so its note is updated.

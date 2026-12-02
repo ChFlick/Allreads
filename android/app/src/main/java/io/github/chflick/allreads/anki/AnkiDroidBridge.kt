@@ -56,12 +56,16 @@ class AnkiDroidBridge(context: Context) : AnkiBridge {
             runCatching { api.updateNoteTags(noteId, tags) }.getOrDefault(false)
     }
 
-    override fun findNote(noteTypeId: Long, sentence: String): Long? {
+    override fun findNote(noteTypeId: Long, word: String, sentence: String): Long? {
         // AnkiDroid's duplicate check looks at the first field only, so search the
-        // Sentence field instead, then check the note type and the exact text.
+        // Sentence field instead, then check the note type, the word and the exact text.
         val search = "\"Sentence:${ankiSearchEscape(sentence)}\""
         return query(search, withFields = true)
-            .firstOrNull { it.noteTypeId == noteTypeId && it.fields.getOrNull(SENTENCE_FIELD) == sentence }
+            .firstOrNull {
+                it.noteTypeId == noteTypeId &&
+                    it.fields.getOrNull(WORD_FIELD) == word &&
+                    it.fields.getOrNull(SENTENCE_FIELD) == sentence
+            }
             ?.id
     }
 

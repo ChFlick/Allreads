@@ -94,6 +94,17 @@ class AnkiSyncTest {
     }
 
     @Test
+    fun twoWordsFromOneSentenceOrWithoutOneGetTheirOwnNotes() = runBlocking {
+        queue.save(1, "dort", "sleeps", sentence = "Il dort dans son lit.")
+        queue.save(2, "lit", "bed", sentence = "Il dort dans son lit.")
+        queue.save(3, "chat", "cat", sentence = "")
+        queue.save(4, "chien", "dog", sentence = "")
+        sync.drain()
+        assertEquals(4, anki.notes.size)
+        assertEquals(4, queue.links.values.toSet().size)
+    }
+
+    @Test
     fun nothingIsTriedWithoutAccessOrADeck() = runBlocking {
         queue.save(1, "homme", "man")
         anki.access = AnkiAccess.NeedsPermission

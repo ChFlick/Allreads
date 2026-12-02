@@ -65,8 +65,9 @@ pub struct NewTerm {
     /// The lemma this form links to. `None` keeps an existing link, so
     /// re-saving a word from the reader never unlinks it.
     pub parent_id: Option<i64>,
-    /// The sentence the word was met in. It becomes the word's first card, but
-    /// only when the word has no card yet and is being learned (levels 1 to 4).
+    /// The sentence the word was met in. It becomes the word's first card when
+    /// the word has no card yet, at any level; it goes to AnkiDroid only at
+    /// levels 1 to 4.
     /// Later sentences are added with `add_card`, so saving a word never
     /// changes its cards.
     pub first_card: Option<CardFields>,
@@ -154,6 +155,7 @@ impl Database {
         if let Some(fields) = &term.first_card {
             self.make_first_card(id, term.status, fields)?;
         }
+        self.queue_unsent_cards(id, term.status)?;
         // Saved again (e.g. Undo after forgetting): its card is not suspended after all.
         self.conn().execute(
             "DELETE FROM anki_suspend WHERE language_code = ?1 AND term_key = ?2",
@@ -333,6 +335,7 @@ impl Database {
             "UPDATE term SET status = ?2 WHERE id = ?1",
             params![term.id, status.code()],
         )?;
+        self.queue_unsent_cards(term.id, status)?;
         self.record_word_counts(Some(language_code))?;
         transaction.commit()?;
         Ok(Some(term.status))
