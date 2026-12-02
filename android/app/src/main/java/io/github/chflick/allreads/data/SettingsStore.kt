@@ -46,6 +46,14 @@ enum class AiProviderChoice(val label: String, val storageId: String, val keyUrl
     Google("Google Gemini", "google", "https://aistudio.google.com/apikey"),
 }
 
+/** Who reads aloud: the phone's own voices, an online service, or a speech server on the reader's network. */
+enum class SpeechEngine(val label: String, val storageId: String, val keyUrl: String?, val defaultModel: String) {
+    Phone("Phone voices", "phone", null, ""),
+    ElevenLabs("ElevenLabs", "elevenlabs", "https://elevenlabs.io/app/settings/api-keys", "eleven_multilingual_v2"),
+    Gradium("Gradium", "gradium", "https://gradium.ai", ""),
+    Local("Local speech server", "local", null, ""),
+}
+
 /** How a word's cards are listed in the Words editor: tiles that open to edit, or one dense row each. */
 enum class CardLayout(@StringRes private val labelId: Int) {
     Regular(R.string.card_layout_regular), Dense(R.string.card_layout_dense);
@@ -118,6 +126,15 @@ data class AppSettings(
     /** "Explain" shows the answer while it is written; off waits for the whole answer. */
     val streamExplain: Boolean = true,
     val cardLayout: CardLayout = CardLayout.Regular,
+    val speechEngine: SpeechEngine = SpeechEngine.Phone,
+    /** The phone's text-to-speech engine (its package, e.g. Maise); empty for the phone's default. */
+    val phoneEngine: String = "",
+    /** The voice chosen per service and language, keyed `ElevenLabs:fr`. */
+    val cloudVoices: Map<String, String> = emptyMap(),
+    /** The model chosen per service, keyed by its name; empty for its usual one. */
+    val speechModels: Map<String, String> = emptyMap(),
+    /** A local speech server's address, e.g. `http://192.168.1.20:8880/v1`. */
+    val localSpeechUrl: String = "",
 ) {
     /** The model "Explain" uses with the chosen provider; empty until one is picked. */
     val aiModel: String get() = aiModels[aiProvider].orEmpty()
@@ -249,6 +266,11 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     explainInBookLanguage = explainInBookLanguage,
     explainWhole = !streamExplain,
     cardLayout = cardLayout.name,
+    speechEngine = speechEngine.name,
+    phoneEngine = phoneEngine,
+    cloudVoices = cloudVoices,
+    speechModels = speechModels,
+    localSpeechUrl = localSpeechUrl,
 )
 
 /** These settings from the core's record; an unknown name gets the default. */
@@ -285,6 +307,11 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         explainInBookLanguage = explainInBookLanguage,
         streamExplain = !explainWhole,
         cardLayout = enumByName(cardLayout, defaults.cardLayout),
+        speechEngine = enumByName(speechEngine, defaults.speechEngine),
+        phoneEngine = phoneEngine,
+        cloudVoices = cloudVoices,
+        speechModels = speechModels,
+        localSpeechUrl = localSpeechUrl,
     )
 }
 

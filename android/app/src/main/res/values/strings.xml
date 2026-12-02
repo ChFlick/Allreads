@@ -574,4 +574,24 @@
     <string name="form_of">Form of</string>
     <string name="level_of_family">Level of %1$s and its forms</string>
     <string name="only_this_form">Only this form</string>
+    <string name="voice_fell_back">%1$s could not read this (%2$s). The phone\'s voice read it instead.</string>
+    <string name="voice_key_rejected">The voice service rejected the key. Check it in Settings → Read aloud.</string>
+    <string name="voice_no_credits">The voice service has no characters or credits left this month.</string>
+    <string name="voice_busy">The voice service is busy. Try again in a moment.</string>
+    <string name="voice_unavailable">The voice service cannot be reached.</string>
+    <string name="voices_from">Voices from</string>
+    <string name="phone_engine">Phone engine</string>
+    <string name="phone_default_engine">Phone default</string>
+    <string name="phone_engine_hint">Any text-to-speech app on the phone can read for Allreads, e.g. Maise or Sherpa-onnx TTS for natural on-device voices.</string>
+    <string name="local_server_address">Server address</string>
+    <string name="local_server_hint">A speech server with an OpenAI-style /audio/speech (Kokoro-FastAPI, LocalAI, openedai-speech…) on this phone or your network. Include the API\'s root, usually ending in /v1.</string>
+    <string name="voice_model">Model</string>
+    <string name="voice_model_default">The service\'s usual model</string>
+    <string name="voice_privacy">The sentence being read is sent to this service. Spoken sentences are kept on the phone, so each is fetched once and plays offline later.</string>
+    <string name="voice_key_optional">No key (most local servers need none)</string>
+    <string name="voice_get_a_key">Get your %1$s key</string>
+    <string name="voice_checking">Checking…</string>
+    <string name="voice_check_ok">It works.</string>
+    <string name="voice_check">Check the server</string>
+    <string name="voice_name_placeholder">The voice\'s name on the server, e.g. ff_siwis</string>
 </resources>

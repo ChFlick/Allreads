@@ -771,6 +771,8 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 rate = settings.speechRate,
                 id = id,
             )
+            // An online voice that could not speak fell back to the phone's: say why, once.
+            services.speech.takeNotice()?.let { notice -> _state.update { it.copy(message = notice) } }
             when (result) {
                 SpeakResult.Started -> Unit
                 SpeakResult.NoVoice -> _state.update { it.copy(noVoice = true) }

@@ -224,7 +224,8 @@ private fun SettingsOverview(services: Services, onOpen: (SettingsPage) -> Unit)
                 summary = "${settings.readingFont.label} · ${(settings.fontScale * 100).toInt()} % · ${settings.readerPage.label}",
                 serif = true)
             OverviewRow("▶", AppText.get(R.string.read_aloud), onClick = { onOpen(SettingsPage.ReadAloud) },
-                summary = AppText.get(if (settings.speakOnTap) R.string.speech_summary_on else R.string.speech_summary_off, settings.speechRate))
+                summary = settings.speechEngine.label + " · " +
+                    AppText.get(if (settings.speakOnTap) R.string.speech_summary_on else R.string.speech_summary_off, settings.speechRate))
             OverviewRow("◐", AppText.get(R.string.appearance), onClick = { onOpen(SettingsPage.Appearance) },
                 summary = AppText.get(R.string.theme, settings.theme.label, AppText.get(if (settings.wallpaperColors) R.string.wallpaper_colours else R.string.app_colours)))
             OverviewRow("⇅", AppText.get(R.string.backup), onClick = { onOpen(SettingsPage.Backup) },

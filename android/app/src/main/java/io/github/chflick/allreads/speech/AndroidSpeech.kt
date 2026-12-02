@@ -11,43 +11,67 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * [Speech] with the phone's text-to-speech engine. The engine starts on first
- * use and stays for the life of the app process.
+ * [Speech] with the phone's text-to-speech engines. [engine] names the one
+ * chosen in Settings (a package such as Maise's), or is empty for the phone's
+ * default. The engine starts on first use and is started again when the
+ * choice changes.
  */
-class AndroidSpeech(context: Context) : Speech {
+class AndroidSpeech(
+    context: Context,
+    private val engine: () -> String = { "" },
+    private val _speaking: MutableStateFlow<String?> = MutableStateFlow(null),
+) : Speech {
     private val context = context.applicationContext
-    private val ready = CompletableDeferred<Boolean>()
-    private val _speaking = MutableStateFlow<String?>(null)
     override val speaking: StateFlow<String?> = _speaking.asStateFlow()
 
-    private val tts: TextToSpeech by lazy {
-        TextToSpeech(this.context) { status -> ready.complete(status == TextToSpeech.SUCCESS) }.apply {
-            setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String) {
-                    _speaking.value = utteranceId
-                }
+    private var tts: TextToSpeech? = null
+    private var ready = CompletableDeferred<Boolean>()
+    private var engineInUse: String? = null
 
-                override fun onDone(utteranceId: String) = finished(utteranceId)
+    /** The engine chosen now, started if it is not yet. */
+    private fun current(): TextToSpeech {
+        val wanted = engine()
+        val running = tts
+        if (running != null && wanted == engineInUse) return running
+        running?.shutdown()
+        val started = CompletableDeferred<Boolean>()
+        ready = started
+        engineInUse = wanted
+        val listener = TextToSpeech.OnInitListener { status -> started.complete(status == TextToSpeech.SUCCESS) }
+        val created = if (wanted.isBlank()) TextToSpeech(context, listener) else TextToSpeech(context, listener, wanted)
+        created.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String) {
+                _speaking.value = utteranceId
+            }
 
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String) = finished(utteranceId)
+            override fun onDone(utteranceId: String) = finished(utteranceId)
 
-                override fun onError(utteranceId: String, errorCode: Int) = finished(utteranceId)
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String) = finished(utteranceId)
 
-                override fun onStop(utteranceId: String, interrupted: Boolean) = finished(utteranceId)
-            })
-        }
+            override fun onError(utteranceId: String, errorCode: Int) = finished(utteranceId)
+
+            override fun onStop(utteranceId: String, interrupted: Boolean) = finished(utteranceId)
+        })
+        tts = created
+        return created
     }
 
     private fun finished(id: String) = _speaking.update { if (it == id) null else it }
 
-    private suspend fun started(): Boolean {
-        tts // starts the engine
-        return ready.await()
+    /** The chosen engine, once it has started; null if it failed to. */
+    private suspend fun started(): TextToSpeech? {
+        val engine = current()
+        return engine.takeIf { ready.await() }
+    }
+
+    override suspend fun phoneEngines(): List<PhoneEngine> {
+        val engine = started() ?: current()
+        return runCatching { engine.engines }.getOrDefault(emptyList()).map { PhoneEngine(it.name, it.label) }
     }
 
     override suspend fun voices(localeTag: String): List<SpeechVoice> {
-        if (!started()) return emptyList()
+        val tts = started() ?: return emptyList()
         val language = Locale.forLanguageTag(localeTag).language
         return runCatching { tts.voices.orEmpty() }.getOrDefault(emptySet())
             .filter { it.locale.language == language }
@@ -57,7 +81,7 @@ class AndroidSpeech(context: Context) : Speech {
     }
 
     override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult {
-        if (!started()) return SpeakResult.Unavailable
+        val tts = started() ?: return SpeakResult.Unavailable
         val voice = pickVoice(voices(localeTag), localeTag, voiceName)
         if (voice != null) {
             tts.voices.orEmpty().firstOrNull { it.name == voice.name }?.let { tts.voice = it }
@@ -72,7 +96,7 @@ class AndroidSpeech(context: Context) : Speech {
     }
 
     override fun stop() {
-        if (ready.isCompleted) tts.stop()
+        if (ready.isCompleted) tts?.stop()
         _speaking.value = null
     }
 }

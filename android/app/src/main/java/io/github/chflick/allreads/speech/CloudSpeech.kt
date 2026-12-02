@@ -1,0 +1,105 @@
+package io.github.chflick.allreads.speech
+
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import io.github.chflick.allreads.data.ApiKeyStore
+import io.github.chflick.allreads.data.AppSettings
+import io.github.chflick.allreads.data.Repository
+import io.github.chflick.allreads.data.SpeechEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import uniffi.allreads_ffi.VoiceService
+
+/** Why an online voice cannot speak yet: no key, or no voice to use. */
+class VoiceNotReady(message: String) : IllegalStateException(message)
+
+/**
+ * Voices from an online service or a local speech server: the core fetches
+ * (and caches) the audio, and it is played here. The key is read from the
+ * Keystore for each request and passed to the core, never stored elsewhere.
+ */
+class CloudSpeech(
+    private val repository: Repository,
+    private val apiKeys: ApiKeyStore,
+    private val speaking: MutableStateFlow<String?>,
+) {
+    private var player: MediaPlayer? = null
+
+    /** Voice lists already fetched, by service and language, so the voice picker does not ask each time. */
+    private val voiceLists = mutableMapOf<String, List<SpeechVoice>>()
+
+    /** The core's service for an engine; null for the phone's voices. */
+    fun service(engine: SpeechEngine, settings: AppSettings): VoiceService? = serviceFor(engine, settings.localSpeechUrl)
+
+    companion object {
+        /** The core's service for an engine; null for the phone's voices, or a local server without an address. */
+        fun serviceFor(engine: SpeechEngine, localUrl: String): VoiceService? = when (engine) {
+            SpeechEngine.Phone -> null
+            SpeechEngine.ElevenLabs -> VoiceService.ElevenLabs
+            SpeechEngine.Gradium -> VoiceService.Gradium
+            SpeechEngine.Local -> localUrl.trim().takeIf { it.isNotEmpty() }?.let { VoiceService.Local(it) }
+        }
+    }
+
+    /** The key for an engine; a local server may need none. */
+    private suspend fun key(engine: SpeechEngine): String? = withContext(Dispatchers.IO) { apiKeys.voiceKey(engine) }
+
+    /** The service's voices for a language, the most fitting first. */
+    suspend fun voices(engine: SpeechEngine, settings: AppSettings, localeTag: String, fresh: Boolean = false): List<SpeechVoice> {
+        val service = service(engine, settings) ?: return emptyList()
+        val language = localeTag.substringBefore('-').lowercase()
+        val cacheKey = "${engine.name}:${settings.localSpeechUrl}:$language"
+        if (!fresh) voiceLists[cacheKey]?.let { return it }
+        val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else return emptyList()
+        val voices = repository.voiceList(service, key, language).map { voice ->
+            SpeechVoice(voice.id, voice.language ?: localeTag, offline = false, label = voice.name.ifBlank { voice.id })
+        }
+        voiceLists[cacheKey] = voices
+        return voices
+    }
+
+    /**
+     * Speaks [text] with the voice chosen for its language (else the service's
+     * first), at [rate]. Fails with the service's error, or [VoiceNotReady].
+     */
+    suspend fun speak(engine: SpeechEngine, settings: AppSettings, text: String, localeTag: String, rate: Float, id: String) {
+        val service = service(engine, settings) ?: throw VoiceNotReady("Set the speech server's address in Settings → Read aloud.")
+        val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else throw VoiceNotReady("Add a ${engine.label} key in Settings → Read aloud.")
+        val language = localeTag.substringBefore('-').lowercase()
+        val voice = settings.cloudVoices["${engine.name}:$language"]
+            ?: voices(engine, settings, localeTag).firstOrNull()?.name
+            ?: throw VoiceNotReady("Choose a ${engine.label} voice in Settings → Read aloud.")
+        val model = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }
+        val path = repository.speakToFile(service, key, voice, model, language, text)
+        withContext(Dispatchers.Main) { play(path, rate, id) }
+    }
+
+    private fun play(path: String, rate: Float, id: String) {
+        stop()
+        val media = MediaPlayer()
+        media.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+        )
+        media.setDataSource(path)
+        media.prepare()
+        media.playbackParams = media.playbackParams.setSpeed(rate)
+        media.setOnCompletionListener {
+            speaking.update { current -> if (current == id) null else current }
+            it.release()
+            if (player === it) player = null
+        }
+        player = media
+        speaking.value = id
+        media.start()
+    }
+
+    fun stop() {
+        player?.let { runCatching { it.stop() }; it.release() }
+        player = null
+    }
+}

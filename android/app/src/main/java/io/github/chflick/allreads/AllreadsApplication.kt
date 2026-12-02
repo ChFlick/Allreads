@@ -7,6 +7,9 @@ import io.github.chflick.allreads.data.ApiKeyStore
 import io.github.chflick.allreads.data.Repository
 import io.github.chflick.allreads.data.Services
 import io.github.chflick.allreads.speech.AndroidSpeech
+import io.github.chflick.allreads.speech.CloudSpeech
+import io.github.chflick.allreads.speech.SpeechRouter
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.github.chflick.allreads.data.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,13 +27,18 @@ class AllreadsApplication : Application() {
 
     val services: Services by lazy {
         val repository = Repository(filesDir)
+        val settings = SettingsStore(this, repository, appScope)
+        val apiKeys = ApiKeyStore(this)
+        // One "speaking" state for the phone's voices and the online ones.
+        val speaking = MutableStateFlow<String?>(null)
+        val phone = AndroidSpeech(this, engine = { settings.settings.value.phoneEngine }, _speaking = speaking)
         Services(
             repository = repository,
             cacheDir = cacheDir,
-            settings = SettingsStore(this, repository, appScope),
-            apiKeys = ApiKeyStore(this),
+            settings = settings,
+            apiKeys = apiKeys,
             anki = AnkiDroidBridge(this),
-            speech = AndroidSpeech(this),
+            speech = SpeechRouter(phone, CloudSpeech(repository, apiKeys, speaking), settings, speaking),
         )
     }
 }

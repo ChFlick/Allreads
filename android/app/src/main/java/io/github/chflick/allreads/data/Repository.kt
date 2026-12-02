@@ -329,6 +329,24 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
         listener: uniffi.allreads_ffi.ExplainListener,
     ): uniffi.allreads_ffi.Explanation = io { app.explainStreaming(input, provider, models, key, fresh, listener) }
 
+    /** Speaks [text] with a voice service; the audio file's path (from the cache when spoken before). */
+    suspend fun speakToFile(
+        service: uniffi.allreads_ffi.VoiceService,
+        key: String,
+        voice: String,
+        model: String,
+        languageCode: String,
+        text: String,
+    ): String = io { app.speakToFile(service, key, voice, model, languageCode, text) }
+
+    /** A voice service's voices for a language, the most fitting first. */
+    suspend fun voiceList(service: uniffi.allreads_ffi.VoiceService, key: String, languageCode: String): List<uniffi.allreads_ffi.VoiceOption> =
+        io { app.voiceList(service, key, languageCode) }
+
+    /** Checks a voice service's key (for a local server: that it answers), before it is saved. */
+    suspend fun checkVoiceKey(service: uniffi.allreads_ffi.VoiceService, key: String) =
+        io { uniffi.allreads_ffi.checkVoiceKey(service, key) }
+
     /** Checks that the provider accepts [key], before it is saved. */
     suspend fun checkAiKey(provider: uniffi.allreads_ffi.AiProviderKind, key: String) =
         io { app.checkAiKey(provider, key) }
