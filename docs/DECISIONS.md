@@ -204,3 +204,7 @@ These settle the questions the plan left open, as the owner decided them.
 ## 2026-12-02: streamed Explain answers by default
 
 After the phone test, streaming stays and becomes the default. The preference was renamed to `explain_whole` (off by default) instead of flipping `stream_explain`'s default, because a stored `false` could not be told apart from a choice: everyone gets streaming, and turning it off waits for the whole answer.
+
+## 2026-12-02: voices behind a provider trait, phone engines chosen in the app
+
+Read aloud can use natural voices: online (ElevenLabs, Gradium) and local. Like Explain, the services sit behind a `VoiceProvider` trait in the core, which fetches and caches the audio; Kotlin only plays files. On-phone neural voices such as Maise install themselves as Android text-to-speech engines, so rather than a special integration Allreads lets the reader pick any installed engine. A local server is supported through the OpenAI-compatible `/audio/speech`, which most self-hosted voice servers offer. "Before and after a chapter" was dropped from the roadmap at the owner's request.

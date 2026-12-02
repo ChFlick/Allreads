@@ -63,7 +63,6 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
   - **Hide the menu item** until a book list is published or installed, if the empty screen turns out to confuse.
   - **More sources:** Gutenberg (in the same list), StoryWeaver as a beginners' shelf (check its licence and downloads), Open Library covers, and "audiobook available" from LibriVox.
 - **Vocabulary check** (planned 2026-11-27, done and merged 2026-11-29; see the plan below): a short test at setup that marks the common words the reader already knows, so a first book does not show half its words as new.
-- **Before and after a chapter** (2026-11-27): a chapter preview card listing the 10–15 new words the chapter uses most, to look up or save first (the core already counts a chapter's words, and Find a book's "new words you'd meet most" works the same way); and a chapter-end flashback, where the end card's "words saved" opens those words with their sentences for a quick look. No scheduling: reviews stay in Anki.
 - **Listening** (2026-11-27): a listening mode that reads the whole chapter aloud, sentence after sentence, highlighting the current sentence and following it down the page, with pause and speed (read-aloud already speaks single sentences); and audio on Anki cards: a recording of the word and the sentence saved with each card through AnkiDroid's media support.
 - **Motivation** (2026-11-27): a reading log kept only on the phone (minutes and words read per day, a streak, books finished), next to the known-words chart; and milestones that give the count meaning, e.g. "1,000 known words: about 80 % of a typical novel", from book-list coverage.
 - **Read-along with LibriVox** (2026-11-27): LibriVox recordings name their source text, so a book from Find a book could play its audiobook while the reader follows the sentence being read.
@@ -106,7 +105,7 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
 - **AI "Explain"** (step 22): planned in detail on 2026-12-01, see "Explain with AI" below.
 - **More dictionaries:** German and Spanish → English through the same Dictionaries workflow.
 - **Monolingual definitions:** real definitions in the book's language (e.g. French → French from the French Wiktionary, which kaikki.org also extracts). Needs a second reader in dictgen for that edition's format and a second download. Builds on the "meanings in the book's language" setting (2026-11-26), which today shows synonyms from the English Wiktionary.
-- **Cloud voices and audio on cards** (from step 25): a second `Speech` implementation, and audio files saved into Anki cards.
+- **Voices** (done 2026-12-02, see SYSTEMS "Read aloud"): any phone engine, ElevenLabs, Gradium or a local OpenAI-compatible speech server. Still open: audio files saved into Anki cards (the audio cache makes this cheap), word timestamps for Listening, and Gradium's open on-device Phonon model.
 - **Whole-chapter read-aloud** (dropped from step 25 in v1).
 - **CSV export** (step 20 was dropped): only if someone asks.
 - **iOS:** the Rust core with UniFFI's Swift bindings.

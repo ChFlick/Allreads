@@ -114,3 +114,9 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] 3. Android: drawer for a form of a saved word: "Form of lire", levels change the family, "Only this form", cards added to the family with the form (screenshot `wordDrawerFamily`). Phone check open.
 - [x] 4. Core: Words lists forms saved on their own under their saved dictionary form when they have its level (a form with a level of its own stays a row; the AnkiDroid filters and "Check forms" still find grouped forms).
 - [x] More rules in the core (2026-12-02): where a word stands in a sentence (`anki::word_spans`, FFI `mark_word` and each card's `marks`, so the drawer highlights by term key like the Anki card: "a" no longer lights up inside "La"); which card a word's notes go to (`notes_card`, `set_sentence_notes`; `TermInput.notes`, `SavedCard.notes_here`); the next level for a double tap or swipe (`Status::raised`, FFI `raised_status`); the meanings offered for a new card (`meaning_choices`); an Explain answer as notes (`Explanation::as_notes`); and whether a published dictionary or book list is newer (`is_newer_build`).
+
+## Voices (branch `feature/voices`)
+
+- [x] Core `speech`: `VoiceProvider` with ElevenLabs, Gradium and OpenAI-compatible servers; an audio cache (200 MB); tests against a fake server.
+- [x] FFI: `speak_to_file`, `voice_list`, `check_voice_key`; voice settings in the core's preferences (`speech_engine`, `phone_engine`, `cloud_voices`, `speech_models`, `local_speech_url`).
+- [x] Android: phone engine picker, `CloudSpeech` playback with a fallback to the phone's voice, Settings → Read aloud (voices from, keys checked before saving, model, server address, voice per language; screenshot `settingsReadAloud`). Phone check open: a real ElevenLabs and Gradium key, Maise as phone engine, a local Kokoro server.

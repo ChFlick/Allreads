@@ -241,3 +241,14 @@ Downloads: about 1 s per book from Wikisource's export service (200 of 200 worke
 ## Translation
 
 DeepL, with the reader's own API key (free plan: 500,000 characters a month). Translations are cached in the database per text, context and language pair, so the same sentence is never sent twice.
+
+## Read aloud
+
+Settings → Read aloud → "Voices from" chooses who reads:
+
+- **Phone voices:** Android's text-to-speech, with a choice of the phone's installed engines (its default, Google's, or apps such as Maise or Sherpa-onnx TTS that run natural voices on the phone). Allreads uses the chosen engine without changing the phone's default. A voice per language, as before.
+- **ElevenLabs:** `POST /v1/text-to-speech/{voice}` with the `xi-api-key` header, MP3 back; model `eleven_multilingual_v2` unless another is set. Its voices speak every language; voices made in the book's language are listed first.
+- **Gradium:** `POST /api/post/speech/tts` with the `x-api-key` header (`voice_id`, `text`, `output_format: wav`, `only_audio`), WAV back; voices from `/api/voices/`, one language each; the key is checked with `/api/usages/credits`. The routes follow Gradium's Python SDK.
+- **Local speech server:** any server speaking OpenAI's `/audio/speech` (Kokoro-FastAPI, LocalAI, openedai-speech…), at the address given (with its `/v1`); a key is optional, voices are listed if the server has `/audio/voices`, else typed. The core's HTTP client is not bound by Android's cleartext rules, so `http://` on the home network works.
+
+How it works: core `speech` (`VoiceProvider` trait with `synthesize`, `voices`, `check_key`; `ElevenLabs`, `Gradium`, `OpenAiSpeech`). Audio is cached in `speech-cache/` under the data folder by provider, model, voice and text (SHA-256), at most 200 MB, oldest first out, so a sentence is fetched and paid for once and replays offline; the cache is not in backups. FFI `speak_to_file`, `voice_list`, `check_voice_key`. Kotlin: `SpeechRouter` picks the engine; `CloudSpeech` plays the file with `MediaPlayer` at the chosen speed; an online voice that fails (no network, key, credits) falls back to the phone's voice and the reader says why once. Keys per service in the Keystore (`voice_<service>`), checked before they are saved; never in the database, logs or backups. Settings say that the sentence is sent to the service.
