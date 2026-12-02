@@ -540,4 +540,9 @@
     <string name="no_cards_yet">No cards yet. A card is made when the word is saved in a sentence at levels 1 to 4.</string>
     <string name="delete_card">Delete this card</string>
     <string name="cards_count">%1$d cards</string>
+    <string name="here_it_means">Here it means</string>
+    <string name="source_deepl">DeepL</string>
+    <string name="other_meaning">✎ Other</string>
+    <string name="make_card_with">Make a card with “%1$s”</string>
+    <string name="other_cards_of_this_word">Other cards of this word</string>
 </resources>

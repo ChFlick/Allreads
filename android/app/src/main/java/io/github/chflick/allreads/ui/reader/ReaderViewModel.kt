@@ -352,8 +352,11 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             if (services.settings.settings.value.speakOnTap) speakWord()
             lookUpSelected(language, text)
             more(language)
-            // Unsaved (or untranslated) words get DeepL's translation in context.
-            if (saved?.translation.isNullOrBlank()) translateSelected()
+            // Unsaved (or untranslated) words get DeepL's translation in context, and so does a
+            // saved word met in a sentence it has no card for: its saved meaning may not fit here
+            // ("lit" saved as "bed", read in "il lit un livre").
+            val hasCardHere = cards.any { it.sentence.trim() == row.sentence.trim() }
+            if (saved?.translation.isNullOrBlank() || (saved != null && !hasCardHere)) translateSelected()
         }
     }
 

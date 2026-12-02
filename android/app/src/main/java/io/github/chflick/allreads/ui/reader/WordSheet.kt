@@ -5,6 +5,11 @@ import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.res.stringResource
 import io.github.chflick.allreads.R
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -394,14 +399,32 @@ fun WordSheetContent(
 
         // --- Pull the drawer up for more context ---
         // A word saved without a sentence (an import) has none to show.
-        if (word.sentence.isNotBlank()) {
+        val dark = LocalDarkTheme.current
+        val mark = (draft.status.takeIf { draft.lastSaved != null } ?: WordStatus.New).highlight(dark)
+            ?: MaterialTheme.colorScheme.surfaceContainerHighest
+        val sentenceText = word.sentence.takeIf { it.isNotBlank() }?.let { sentenceWithWord(it, word.text, mark) }
+        // A saved word met in a sentence: the sentence is its card (or the card it could have).
+        val asCard = !editCards && word.saved != null && sentenceText != null
+        if (sentenceText != null) {
             Text(stringResource(R.string.in_this_sentence), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
-            val dark = LocalDarkTheme.current
-            val mark = (draft.status.takeIf { draft.lastSaved != null } ?: WordStatus.New).highlight(dark)
-                ?: MaterialTheme.colorScheme.surfaceContainerHighest
+        }
+        if (asCard && sentenceText != null) {
+            SentenceCard(
+                word = word,
+                sentence = sentenceText,
+                notes = draft.notes,
+                onNotes = {
+                    draft.notes = it
+                    draft.typed = true
+                },
+                meanings = meaningChoices(word, translation),
+                onAddCard = onAddCard,
+                onSaveCard = onSaveCard,
+            )
+        } else if (sentenceText != null) {
             Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
                 Text(
-                    sentenceWithWord(word.sentence, word.text, mark),
+                    sentenceText,
                     style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 24.sp),
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                 )
@@ -409,11 +432,11 @@ fun WordSheetContent(
         }
         if (editCards) {
             CardsEditor(word.cards, onUpdate = onUpdateCard, onDelete = onDeleteCard)
-        } else if (word.saved != null) {
-            CardsBlock(word, suggested = word.machineTranslation ?: translation, onAddCard = onAddCard, onSaveCard = onSaveCard)
         }
         Column {
-            if (!editCards) {
+            // Notes belong to a card: inside the card above for a saved word, here while the
+            // word is new (its first save makes the card with them).
+            if (!editCards && !asCard) {
                 EditableRow(AppText.get(R.string.notes), draft.notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false) {
                     draft.notes = it
                     draft.typed = true
@@ -464,43 +487,161 @@ fun WordSheetContent(
     }
 }
 
+/** A meaning to offer for a new card, and where it came from (shown small before it). */
+private data class MeaningChoice(val text: String, val source: String?)
+
 /**
- * The word's cards. A sentence that has its card shows that card's meaning
- * (changed with the pencil). Otherwise the word's cards from other sentences
- * are listed, and "+ Card for this sentence" adds one, with DeepL's meaning
- * in context as the suggestion.
+ * The meanings to offer for this sentence's card, likeliest first: DeepL's in
+ * this sentence, the dictionary form's ("lire": to read), the word's meanings
+ * on its other cards, and its own saved meaning. Duplicates are left out.
+ */
+private fun meaningChoices(word: SelectedWord, translation: String): List<MeaningChoice> {
+    val choices = buildList {
+        word.machineTranslation?.let { add(MeaningChoice(it, AppText.get(R.string.source_deepl))) }
+        word.dictionary?.forms.orEmpty().forEach { form ->
+            form.meaning?.let { add(MeaningChoice(it, form.lemma)) }
+        }
+        word.cards.forEach { add(MeaningChoice(it.meaning, null)) }
+        add(MeaningChoice(translation, null))
+    }
+    return choices
+        .map { it.copy(text = it.text.trim()) }
+        .filter { it.text.isNotEmpty() }
+        .distinctBy { it.text.lowercase() }
+        .take(5)
+}
+
+/**
+ * The sentence as the word's card. With a card for it: a solid card with its
+ * meaning (pencil), notes and Anki state. Without: a dashed card with the
+ * meanings to choose from and "Make a card". The word's cards from other
+ * sentences are listed underneath, small.
  */
 @Composable
-private fun CardsBlock(
+private fun SentenceCard(
     word: SelectedWord,
-    suggested: String,
+    sentence: AnnotatedString,
+    notes: String,
+    onNotes: (String) -> Unit,
+    meanings: List<MeaningChoice>,
     onAddCard: (String) -> Unit,
     onSaveCard: (SavedCard, String) -> Unit,
 ) {
-    val sentence = word.sentence.trim()
-    val sentenceCard = word.cards.firstOrNull { sentence.isNotEmpty() && it.sentence.trim() == sentence }
-    if (sentenceCard != null) {
-        MeaningRow(stringResource(R.string.card_meaning), sentenceCard.meaning) { onSaveCard(sentenceCard, it) }
-        return
-    }
-    if (word.cards.isNotEmpty()) {
-        Text(stringResource(R.string.cards_for_this_word, word.cards.size), style = MaterialTheme.typography.labelLarge)
-        word.cards.forEach { card ->
+    val here = word.sentence.trim()
+    val card = word.cards.firstOrNull { here.isNotEmpty() && it.sentence.trim() == here }
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    val shape = MaterialTheme.shapes.large
+    val sentenceText: @Composable () -> Unit = {
+        Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
             Text(
-                "« ${card.sentence} », ${card.meaning}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                sentence,
+                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 24.sp),
+                modifier = Modifier.padding(12.dp),
             )
         }
     }
-    if (sentence.isNotEmpty()) {
-        var meaning by remember(suggested) { mutableStateOf(suggested) }
-        MeaningRow(stringResource(R.string.card_meaning), meaning) { meaning = it }
-        FilledTonalButton(
-            onClick = { onAddCard(meaning.trim()) },
-            enabled = meaning.isNotBlank(),
+    if (card != null) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = shape,
+            border = BorderStroke(1.dp, outline),
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(R.string.add_card_for_this_sentence)) }
+        ) {
+            Column {
+                sentenceText()
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    MeaningRow(stringResource(R.string.card_meaning), card.meaning) { onSaveCard(card, it) }
+                    EditableRow(AppText.get(R.string.notes), notes, placeholder = AppText.get(R.string.add_a_note), singleLine = false, onChange = onNotes)
+                }
+            }
+        }
+    } else {
+        // Dashed: a card this sentence could have.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val stroke = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f)))
+                    drawRoundRect(color = outline, style = stroke, cornerRadius = CornerRadius(16.dp.toPx()))
+                }
+                .padding(1.dp),
+        ) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = shape, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    sentence,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontFamily = Literata, lineHeight = 24.sp),
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    stringResource(R.string.here_it_means),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                var chosen by remember(meanings.firstOrNull()?.text) { mutableStateOf(meanings.firstOrNull()?.text.orEmpty()) }
+                var typing by remember { mutableStateOf(false) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    meanings.forEach { choice ->
+                        FilterChip(
+                            selected = !typing && choice.text == chosen,
+                            onClick = {
+                                chosen = choice.text
+                                typing = false
+                            },
+                            label = {
+                                Text(buildAnnotatedString {
+                                    choice.source?.let {
+                                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)) { append("$it ") }
+                                    }
+                                    append(choice.text)
+                                })
+                            },
+                        )
+                    }
+                    FilterChip(selected = typing, onClick = { typing = true }, label = { Text(stringResource(R.string.other_meaning)) })
+                }
+                if (typing) {
+                    MeaningRow(stringResource(R.string.card_meaning), "", startEditing = true) { chosen = it; typing = false }
+                }
+                FilledTonalButton(
+                    onClick = { onAddCard(chosen.trim()) },
+                    enabled = chosen.isNotBlank() && !typing,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        if (chosen.isBlank()) stringResource(R.string.add_card_for_this_sentence)
+                        else stringResource(R.string.make_card_with, chosen.trim()),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+    // The word's cards from other sentences, small, so this sentence stays the focus.
+    val others = word.cards.filter { it.id != card?.id }
+    if (others.isNotEmpty()) {
+        Column {
+            Text(
+                stringResource(R.string.other_cards_of_this_word),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            others.forEach { other ->
+                HorizontalDivider(color = outline)
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        other.sentence.ifBlank { "—" },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = Literata),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(other.meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 
@@ -546,8 +687,8 @@ private fun CardsEditor(
 
 /** A card's meaning: shown with a pencil; typing and Done changes it. Blank is ignored unless `allowBlank`. */
 @Composable
-private fun MeaningRow(label: String, value: String, allowBlank: Boolean = false, onSave: (String) -> Unit) {
-    var editing by remember(value) { mutableStateOf(false) }
+private fun MeaningRow(label: String, value: String, allowBlank: Boolean = false, startEditing: Boolean = false, onSave: (String) -> Unit) {
+    var editing by remember(value) { mutableStateOf(startEditing) }
     var text by remember(value) { mutableStateOf(value) }
     if (editing) {
         val focus = remember { FocusRequester() }
