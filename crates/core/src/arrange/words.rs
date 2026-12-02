@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 
 use super::{alphabetical, fold};
 use crate::db::term::Status;
-use crate::db::vocab_check::VOCABULARY_CHECK_SOURCE;
 
 /// What the word list needs to know about a saved word.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,14 +25,13 @@ pub struct ListedWord {
 }
 
 impl ListedWord {
-    /// A form the vocabulary check marked ("lisait"), shown under its
-    /// dictionary form ("lire") when that is saved too.
-    fn is_check_form(&self) -> bool {
-        self.imported_from == VOCABULARY_CHECK_SOURCE
-            && self
-                .lemma
-                .as_deref()
-                .is_some_and(|lemma| !lemma.is_empty() && lemma != self.term_key)
+    /// A form of another word ("lisait" with dictionary form "lire"), shown
+    /// under that word when it is saved too: one row per word family. Forms
+    /// the vocabulary check marked, and forms saved on their own alike.
+    fn is_form(&self) -> bool {
+        self.lemma
+            .as_deref()
+            .is_some_and(|lemma| !lemma.is_empty() && lemma != self.term_key)
     }
 
     fn is_imported(&self) -> bool {
@@ -113,14 +111,14 @@ pub struct WordArrangement {
 
 /// Arranges the saved words of one language for the Words screen.
 ///
-/// A form the vocabulary check marked is listed under its dictionary form,
-/// not on its own (the check marks every form of each word, which would bury
-/// the list), unless a search looks for it.
+/// A form whose dictionary form is saved too is listed under it, not on its
+/// own (one row per word family; the vocabulary check alone marks every form
+/// of each word, which would bury the list), unless a search looks for it.
 #[must_use]
 pub fn arrange_words(words: &[ListedWord], view: &WordView) -> WordArrangement {
     let keys: HashSet<&str> = words.iter().map(|w| w.term_key.as_str()).collect();
     let grouped = |word: &ListedWord| {
-        word.is_check_form() && word.lemma.as_deref().is_some_and(|l| keys.contains(l))
+        word.is_form() && word.lemma.as_deref().is_some_and(|l| keys.contains(l))
     };
 
     let mut counts = WordCounts::default();
@@ -209,6 +207,7 @@ fn level_rank(status: Status) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::vocab_check::VOCABULARY_CHECK_SOURCE;
 
     fn word(id: i64, key: &str, status: Status) -> ListedWord {
         ListedWord {
@@ -254,6 +253,19 @@ mod tests {
             },
         );
         assert_eq!(searched.ids, vec![2]);
+    }
+
+    #[test]
+    fn a_form_saved_on_its_own_sits_under_its_saved_word() {
+        let mut lisait = word(2, "lisait", Status::Learning(3));
+        lisait.lemma = Some("lire".into());
+        let mut lu = word(3, "lu", Status::Learning(1));
+        // Its word is not saved: it stays a row of its own.
+        lu.lemma = Some("lire2".into());
+        let words = vec![word(1, "lire", Status::Learning(2)), lisait, lu];
+        let shown = arrange_words(&words, &WordView::default());
+        assert_eq!(shown.ids, vec![3, 1]);
+        assert_eq!(shown.form_counts.get("lire"), Some(&1));
     }
 
     #[test]

@@ -257,6 +257,8 @@ fun ReaderScreen(
             onExplain = viewModel::explainSelected,
             onAddCard = viewModel::addSentenceCard,
             onSaveCard = viewModel::saveCardMeaning,
+            onSaveFamily = viewModel::saveFamilyLevel,
+            onSaveCardNotes = viewModel::saveCardNotes,
         )
     }
 }

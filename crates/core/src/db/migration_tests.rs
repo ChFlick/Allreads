@@ -90,6 +90,7 @@ fn every_word_with_context_or_notes_gets_its_first_card() {
             source_book: "Monte".into(),
             source_chapter: "I".into(),
             notes: String::new(),
+            form: String::new(),
         }
     );
 

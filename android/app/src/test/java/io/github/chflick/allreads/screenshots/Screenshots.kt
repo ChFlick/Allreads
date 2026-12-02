@@ -161,6 +161,32 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun wordDrawerFamily() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lisait",
+                    sentence = "Elle lisait chaque papier.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = null,
+                    follows = "lire",
+                    machineTranslation = "was reading",
+                    family = SavedTerm(3, "fr", "lire", "lire", WordStatus.Learning(2u), "to read", null, "", false),
+                    cards = listOf(SavedCard(5, 3, "reads", "Il lit un livre.", "", "Le Livre", "I", "", CardAnkiState.SENT)),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+            )
+        }
+    }
+
+    @Test
     fun wordDrawerSentenceCard() = shot {
         Column(Modifier.padding(top = 20.dp)) {
             WordSheetContent(

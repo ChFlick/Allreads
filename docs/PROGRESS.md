@@ -106,3 +106,10 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] Words filters (2026-12-02, from the phone): status as tabs under the search (All, Learning, Known, Ignored, with counts), opening on Learning; next to the sort, one "Filters" chip opens a sheet with where words come from (All, Mine, Imported), AnkiDroid (All, Waiting) and the language, with "Clear filters" and "Show N words"; the chip shows how many are set. "Check forms" moved from the chip row to a note above the list. The progress chart stays on every tab.
 - [x] Phone checks (2026-12-02): sentence cards with AnkiDroid (two notes for one word, the duplicate marker, editing and deleting a card), the migration of real words, backup and restore, readings in the drawer, Find a book's predicted share, and the import from Anki.
 - [x] Words and Explain (2026-12-02): Words search also finds a word by the meanings on its cards; the Filters sheet's AnkiDroid group has "In AnkiDroid" (words with a sent card and nothing waiting; core `words_in_anki`, `WordView::in_anki_only`); streamed Explain answers are the default (the preference is now `explain_whole`, off unless chosen; the old `stream_explain` is not read).
+
+## Word families (branch `feature/word-families`, plan: IMPLEMENTATION_PLAN "Word families")
+
+- [x] 1. Core: the form on a card (V23 `card.form`; the note's Word is the form, the sentence marks it, the Lemma field describes it with the base form behind a tap).
+- [x] 2. FFI: the form's grammar from the offline dictionary for the Lemma field; `CardInput`/`SavedCard` carry `form`.
+- [x] 3. Android: drawer for a form of a saved word: "Form of lire", levels change the family, "Only this form", cards added to the family with the form (screenshot `wordDrawerFamily`). Phone check open.
+- [x] 4. Core: Words lists forms saved on their own under their saved dictionary form.
