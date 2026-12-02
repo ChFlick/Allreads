@@ -3,6 +3,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use super::term::{Status, NOW_MS};
 use super::{require_one_changed, Database, DbError};
 
 /// What a card says about its sentence. Every field may be empty.
@@ -36,13 +37,38 @@ impl Database {
     /// # Errors
     /// Returns `NotFound` if the word does not exist, and a database error if the
     /// statement fails.
+    ///
+    /// A card added by hand is queued for AnkiDroid whatever the word's level,
+    /// and even for a word imported with a card in Anki.
     pub fn add_card(&self, term_id: i64, fields: &CardFields) -> Result<i64, DbError> {
         if self.term(term_id)?.is_none() {
             return Err(DbError::NotFound {
                 what: format!("term {term_id}"),
             });
         }
-        Ok(insert_card(self.conn(), term_id, fields)?)
+        let card_id = insert_card(self.conn(), term_id, fields)?;
+        self.queue_for_anki(card_id)?;
+        Ok(card_id)
+    }
+
+    /// Makes a word's first card from the sentence it was met in, when the word
+    /// has no card yet and is being learned (levels 1 to 4). The card is queued
+    /// for AnkiDroid, unless the word has a card in Anki already. Returns the
+    /// new card's id, or `None` when no card was made.
+    pub(crate) fn make_first_card(
+        &self,
+        term_id: i64,
+        status: Status,
+        fields: &CardFields,
+    ) -> Result<Option<i64>, DbError> {
+        if !status.makes_anki_card() || count_cards(self.conn(), term_id)? > 0 {
+            return Ok(None);
+        }
+        let card_id = insert_card(self.conn(), term_id, fields)?;
+        if !self.word_card_elsewhere(term_id)? {
+            self.queue_for_anki(card_id)?;
+        }
+        Ok(Some(card_id))
     }
 
     /// Replaces the fields of a card. The word and its other cards are untouched.
@@ -64,18 +90,52 @@ impl Database {
                 fields.notes.trim(),
             ],
         )?;
-        require_one_changed(changed, || format!("card {card_id}"))
+        require_one_changed(changed, || format!("card {card_id}"))?;
+        // An edited card is pushed again, so its note is updated. A card of a
+        // word imported with a card in Anki, never pushed, stays unsent.
+        let linked = self.anki_link(card_id)?.is_some();
+        let term_id: i64 =
+            self.conn()
+                .query_row("SELECT term_id FROM card WHERE id = ?1", [card_id], |row| {
+                    row.get(0)
+                })?;
+        if linked || !self.word_card_elsewhere(term_id)? {
+            self.queue_for_anki(card_id)?;
+        }
+        Ok(())
     }
 
-    /// Deletes a card. Its word stays, with its other cards.
+    /// Deletes a card and its place in the queue. A card already pushed to
+    /// `AnkiDroid` has its note queued for suspension, as a forgotten word's
+    /// cards are. The note's term key is empty, so saving the word again does
+    /// not cancel it: only forgetting a word can be undone that way.
     ///
     /// # Errors
     /// Returns `NotFound` if no card has this id, and a database error if the statement fails.
     pub fn delete_card(&self, card_id: i64) -> Result<(), DbError> {
-        let changed = self
-            .conn()
-            .execute("DELETE FROM card WHERE id = ?1", [card_id])?;
-        require_one_changed(changed, || format!("card {card_id}"))
+        let card = self.card(card_id)?.ok_or_else(|| DbError::NotFound {
+            what: format!("card {card_id}"),
+        })?;
+        let language_code: String = self.conn().query_row(
+            "SELECT language_code FROM term WHERE id = ?1",
+            [card.term_id],
+            |row| row.get(0),
+        )?;
+        let transaction = self.conn().unchecked_transaction()?;
+        if let Some(link) = self.anki_link(card_id)? {
+            transaction.execute(
+                &format!(
+                    "INSERT INTO anki_suspend (note_id, language_code, term_key, queued_at)
+                     VALUES (?1, ?2, '', {NOW_MS})
+                     ON CONFLICT (note_id) DO UPDATE SET queued_at = excluded.queued_at"
+                ),
+                params![link.note_id, language_code],
+            )?;
+        }
+        let changed = transaction.execute("DELETE FROM card WHERE id = ?1", [card_id])?;
+        require_one_changed(changed, || format!("card {card_id}"))?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// The card with this id, if it exists.
@@ -258,5 +318,119 @@ mod tests {
         let card = db.add_card(id, &fields("bed", "Il dort.")).unwrap();
         db.delete_term(id).unwrap();
         assert!(db.card(card).unwrap().is_none());
+    }
+
+    /// The cards waiting to be pushed, by card id.
+    fn queued(db: &Database) -> Vec<i64> {
+        db.anki_queue()
+            .unwrap()
+            .into_iter()
+            .map(|q| q.card_id)
+            .collect()
+    }
+
+    /// Saves a word as imported from Anki, with a card there already.
+    fn import_from_anki(db: &Database, text: &str, status: Status) {
+        db.import_words(
+            "fr",
+            "Anki · Vocabulaire",
+            crate::db::import::ImportOptions {
+                card_elsewhere: true,
+                forms_follow: true,
+                replace: false,
+            },
+            &[crate::db::import::ImportedWord {
+                text: text.into(),
+                meaning: Some("meaning".into()),
+                status,
+            }],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_card_added_by_hand_is_queued_at_any_level_and_for_an_imported_word() {
+        let db = french_db();
+        let known = db.save_term(&new_term("connu", Status::WellKnown)).unwrap();
+        let card = db
+            .add_card(known, &fields("known", "Un mot connu."))
+            .unwrap();
+        import_from_anki(&db, "chat", Status::Learning(2));
+        let chat = db.find_term("fr", "chat").unwrap().unwrap().id;
+        let imported = db.add_card(chat, &fields("cat", "Le chat.")).unwrap();
+        assert_eq!(queued(&db), [card, imported]);
+    }
+
+    #[test]
+    fn a_first_card_is_queued_only_at_levels_one_to_four_and_never_for_an_imported_word() {
+        let db = french_db();
+        let mut learning = new_term("lit", Status::Learning(2));
+        learning.first_card = Some(fields("bed", "Il dort dans son lit."));
+        let lit = db.save_term(&learning).unwrap();
+        assert_eq!(queued(&db).len(), 1);
+        assert_eq!(db.cards_for_term(lit).unwrap().len(), 1);
+
+        // An imported word gets its card, but Anki already has one: not sent.
+        import_from_anki(&db, "chat", Status::Learning(2));
+        let mut imported = new_term("chat", Status::Learning(2));
+        imported.first_card = Some(fields("cat", "Le chat dort."));
+        let chat = db.save_term(&imported).unwrap();
+        assert_eq!(db.cards_for_term(chat).unwrap().len(), 1);
+        assert_eq!(queued(&db).len(), 1);
+    }
+
+    #[test]
+    fn editing_a_pushed_card_queues_it_but_not_an_imported_words_unsent_card() {
+        let db = french_db();
+        let card = db
+            .add_card(
+                db.save_term(&new_term("lit", Status::Learning(2))).unwrap(),
+                &fields("bed", "Il dort."),
+            )
+            .unwrap();
+        db.link_anki_note(card, 1001, 1).unwrap();
+        db.complete_anki_push(card).unwrap();
+        db.update_card(card, &fields("bunk", "Il dort dans son lit."))
+            .unwrap();
+        assert_eq!(queued(&db), [card]);
+        db.complete_anki_push(card).unwrap();
+
+        import_from_anki(&db, "chien", Status::Learning(2));
+        let mut dog = new_term("chien", Status::Learning(2));
+        dog.first_card = Some(fields("dog", "Le chien court."));
+        let dog = db.save_term(&dog).unwrap();
+        let dog_card = db.cards_for_term(dog).unwrap()[0].id;
+        db.update_card(dog_card, &fields("hound", "Le chien court."))
+            .unwrap();
+        assert!(queued(&db).is_empty());
+    }
+
+    #[test]
+    fn deleting_a_pushed_card_queues_its_note_for_suspension_and_keeps_the_others() {
+        let db = french_db();
+        let mut word = new_term("lit", Status::Learning(2));
+        word.first_card = Some(fields("bed", "Il dort dans son lit."));
+        let lit = db.save_term(&word).unwrap();
+        let first = db.cards_for_term(lit).unwrap()[0].id;
+        let second = db
+            .add_card(lit, &fields("reads", "Il lit un livre."))
+            .unwrap();
+        db.link_anki_note(first, 1001, 1).unwrap();
+        db.delete_card(first).unwrap();
+        assert_eq!(db.pending_anki_suspends(0).unwrap(), [1001]);
+        assert_eq!(db.cards_for_term(lit).unwrap()[0].id, second);
+        // Saving the word again does not cancel that suspension.
+        db.save_term(&new_term("lit", Status::Learning(3))).unwrap();
+        assert_eq!(db.pending_anki_suspends(0).unwrap(), [1001]);
+    }
+
+    #[test]
+    fn deleting_an_unpushed_card_takes_its_place_in_the_queue() {
+        let db = french_db();
+        let lit = db.save_term(&new_term("lit", Status::Learning(2))).unwrap();
+        let card = db.add_card(lit, &fields("bed", "Il dort.")).unwrap();
+        db.delete_card(card).unwrap();
+        assert!(queued(&db).is_empty());
+        assert!(db.pending_anki_suspends(0).unwrap().is_empty());
     }
 }

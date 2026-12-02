@@ -2,6 +2,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
+use super::card::CardFields;
 use super::term::Status;
 use super::{Database, DbError};
 
@@ -142,7 +143,7 @@ impl Database {
                     }
                     // A word from Anki has a card there: unless Allreads made one
                     // already, it must not make another.
-                    let elsewhere = options.card_elsewhere && self.anki_link(id)?.is_none();
+                    let elsewhere = options.card_elsewhere && !self.word_has_anki_note(id)?;
                     // Replacing: the import's meaning, when it has one; else only an empty one is filled.
                     transaction.execute(
                         "UPDATE term SET status = ?2,
@@ -168,9 +169,20 @@ impl Database {
                 .ok()
                 .and_then(Status::from_code)
                 .unwrap_or(word.status);
-            if self.wants_anki_card(id, status)? {
-                self.queue_for_anki(id)?;
-            }
+            // A word being learned gets its first card, with the imported meaning.
+            let meaning: String = transaction.query_row(
+                "SELECT translation FROM term WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            self.make_first_card(
+                id,
+                status,
+                &CardFields {
+                    meaning,
+                    ..CardFields::default()
+                },
+            )?;
         }
         self.record_word_counts(Some(language_code))?;
         transaction.commit()?;
@@ -213,7 +225,7 @@ impl Database {
         let removed = transaction.execute(
             "DELETE FROM term
              WHERE language_code = ?1 AND imported_from = ?2 AND imported_from <> ''
-               AND id NOT IN (SELECT term_id FROM anki_link)",
+               AND id NOT IN (SELECT c.term_id FROM anki_note n JOIN card c ON c.id = n.card_id)",
             params![language_code, source],
         )?;
         self.record_word_counts(Some(language_code))?;
@@ -422,7 +434,10 @@ mod tests {
             db.anki_queue()
                 .unwrap()
                 .into_iter()
-                .map(|q| db.term(q.term_id).unwrap().unwrap().text)
+                .map(|q| {
+                    let card = db.card(q.card_id).unwrap().unwrap();
+                    db.term(card.term_id).unwrap().unwrap().text
+                })
                 .collect()
         };
         assert_eq!(queued(&db), ["chien"]);

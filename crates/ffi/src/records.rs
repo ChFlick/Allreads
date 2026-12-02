@@ -634,6 +634,8 @@ impl From<allreads_core::anki::NoteType> for AnkiNoteType {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AnkiNote {
     pub term_id: i64,
+    /// The card the note is made from.
+    pub card_id: i64,
     /// Pass back to `record_anki_push`.
     pub queue_id: i64,
     pub language_code: String,
@@ -646,6 +648,7 @@ impl From<allreads_core::anki::AnkiNote> for AnkiNote {
     fn from(note: allreads_core::anki::AnkiNote) -> Self {
         AnkiNote {
             term_id: note.term_id,
+            card_id: note.card_id,
             queue_id: note.queue_id,
             language_code: note.language_code,
             note_id: note.note_id,

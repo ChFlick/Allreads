@@ -145,9 +145,8 @@ impl Database {
             params![term.id, form],
         )?;
         // The card shows the dictionary form: send the change to AnkiDroid.
-        if self.wants_anki_card(term.id, term.status)? {
-            self.queue_for_anki(term.id)?;
-        }
+        // The dictionary form shows on every card: their notes are updated.
+        self.queue_noted_cards(term.id)?;
         transaction.commit()?;
         Ok(true)
     }

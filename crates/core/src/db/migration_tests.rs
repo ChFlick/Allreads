@@ -113,15 +113,18 @@ fn every_word_with_context_or_notes_gets_its_first_card() {
 fn links_and_queue_entries_are_kept_until_they_move_to_cards() {
     let db = Database::from_connection(database_at_previous_schema()).expect("the migration runs");
     let chat = db.find_term("fr", "chat").unwrap().unwrap().id;
-    assert_eq!(db.anki_link(chat).unwrap().unwrap().note_id, 555);
+    let chat_card = db.cards_for_term(chat).unwrap()[0].id;
+    assert_eq!(db.anki_link(chat_card).unwrap().unwrap().note_id, 555);
     let queued: Vec<i64> = db
         .anki_queue()
         .unwrap()
         .into_iter()
-        .map(|q| q.term_id)
+        .map(|q| q.card_id)
         .collect();
-    let chien = db.find_term("fr", "chien").unwrap().unwrap().id;
-    assert_eq!(queued, [chien]);
+    let chien = db
+        .cards_for_term(db.find_term("fr", "chien").unwrap().unwrap().id)
+        .unwrap();
+    assert_eq!(queued, [chien[0].id]);
 }
 
 #[test]
@@ -132,7 +135,8 @@ fn a_forgotten_word_keeps_its_cards_for_undo() {
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].fields.sentence, "Une perle rare.");
     assert_eq!(cards[0].fields.sentence_translation, "A rare pearl.");
-    assert_eq!(db.anki_link(id).unwrap().unwrap().note_id, 900);
+    let card = db.cards_for_term(id).unwrap()[0].id;
+    assert_eq!(db.anki_link(card).unwrap().unwrap().note_id, 900);
 }
 
 #[test]
@@ -163,4 +167,23 @@ fn the_old_context_columns_stay_for_older_backups_and_are_no_longer_used() {
         )
         .unwrap();
     assert_eq!(left, "");
+}
+
+#[test]
+fn a_forgotten_words_link_and_queue_state_move_to_its_card_for_undo() {
+    let db = Database::from_connection(database_at_previous_schema()).expect("the migration runs");
+    let id = db.restore_forgotten_term("fr", "perle").unwrap().unwrap();
+    let card = db.cards_for_term(id).unwrap()[0].id;
+    // The seed's "perle" had note 900 and was waiting to be pushed: both come back.
+    assert_eq!(db.anki_link(card).unwrap().unwrap().note_id, 900);
+    // Queued again at the back, after the card of "chien" that was already waiting.
+    assert_eq!(queued_cards(&db).last(), Some(&card));
+}
+
+fn queued_cards(db: &Database) -> Vec<i64> {
+    db.anki_queue()
+        .unwrap()
+        .into_iter()
+        .map(|q| q.card_id)
+        .collect()
 }

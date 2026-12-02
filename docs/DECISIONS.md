@@ -189,3 +189,14 @@ Google's free tier covers its Gemini chat models, so it is a second way to use E
 ## 2026-12-01: streamed Explain answers through a listener
 
 Streaming is tried next to the whole-answer way, behind an experimental setting, to see whether it is worth keeping. The answer crosses the FFI several times a second through a listener Kotlin implements, against the "few coarse calls" rule; it is throttled to at most one call per 150 ms and only for this feature. The core stays synchronous: the listener is called on the thread Kotlin started the request on (`Dispatchers.IO`), and returns false to stop it. UniFFI's async support was not used, as one callback does the job with less to learn. Streamed answers ask for headed sections instead of JSON, since a half-written JSON object cannot be shown.
+
+## 2026-12-02: sentence cards decided (plan "Sentence cards")
+
+These settle the questions the plan left open, as the owner decided them.
+
+- **A card added by hand is always queued for AnkiDroid**, at any level, including for a word imported with a card in Anki. Why: the owner decided a hand-added card is a deliberate choice.
+- **The automatic first card is queued only at levels 1 to 4**, and never for a word imported with a card in Anki (no duplicate card). Why: the owner decided the automatic card follows today's levels rule.
+- **Deleting a card already sent to AnkiDroid suspends its note**, as forgetting a word does. The suspension's term key is empty, so saving the word again does not cancel it. Why: the same rule the owner chose for forgetting a word.
+- **Notes belong to the card.** The Words editor edits notes per card. Explain's "Save to notes" writes to the card of the sentence the drawer shows, else to the word's first card, else to a new card for that sentence.
+- **Changing a word's level never changes its cards**, and saving a word again queues nothing. Editing a card queues it, so its note is updated.
+- **The old context and notes columns stay on `term` and `forgotten_term`** (unused), so backups from before sentence cards still restore. Why: the owner decided the old columns stay, so older backups restore.

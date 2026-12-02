@@ -227,14 +227,16 @@ Downloads: about 1 s per book from Wikisource's export service (200 of 200 worke
 
 - **Connection:** AnkiDroid's API through its content provider, with its permission. It works only with AnkiDroid installed on the same phone.
 - **Note types and deck:** one note type per language, "Allreads (Language)", found by name or created. Cards go into the chosen deck.
-- **Outbox:** saving a learning word queues it (`anki_outbox`). The queue is sent after saves, when the app resumes, and when a deck is chosen. A failed push stays queued.
-- **Forget:** forgetting a word suspends its card after a minute (the Undo window), via the `anki_suspend` queue, and tags it `allreads-forgotten`. AnkiDroid cannot un-suspend, so a word saved again gets a fresh card and the suspended one is deleted.
+- **Cards:** a word has any number of sentence cards (`card`): the sentence, its meaning in it, the sentence's translation, book, chapter and notes. Each card is its own AnkiDroid note (`anki_note`), with Word, Lemma, Translation (the card's meaning), Sentence, Sentence translation and Source. The first card is made when a word is saved in a sentence at levels 1 to 4 and it has none yet; "+ Card" adds more.
+- **Outbox:** the queue (`anki_outbox`) holds cards. A card is queued when it is made (a hand-added card always, at any level; a first card at levels 1 to 4), when it is edited (unless it is an imported word's card Allreads has never sent), and when the word's dictionary form changes. Changing a word's level does not touch its cards. The queue is sent after saves, when the app resumes, and when a deck is chosen. A failed push stays queued.
+- **Deleting a card:** a card already sent has its note suspended, as a forgotten word's cards are; one never sent just leaves the queue.
+- **Forget:** forgetting a word suspends the notes of all its cards after a minute (the Undo window), via the `anki_suspend` queue, and tags them `allreads-forgotten`. Undo brings the cards back with their notes. AnkiDroid cannot un-suspend, so a word saved again gets a fresh card and the suspended one is deleted.
 - **Import:** words come in from an AnkiDroid deck, an `.apkg` file, or a text/CSV export.
   - **Fields:** the core guesses the word field (not an index or a sentence field; "Word", "Front" and the like first) and the meaning field (by name: "Definition", "Back" …); the reader can change both, and sees the first notes as they will be saved.
   - **Levels:** one chosen level, or Anki's review progress. A word saved before keeps the better known level, unless "Replace levels and meanings" is ticked (for redoing an import).
   - **Forms:** whether the words' forms follow them in the reader is chosen per import.
   - **Taking it back:** right after, "Remove the N words it added"; later, Words → ⋮ → "Remove imported words…", by source. Words saved before the import, and words with a card Allreads made, stay.
-  - Imported words show a badge and never get cards from Allreads.
+  - Imported words show a badge. Allreads makes no card for them automatically, but a card added by hand is sent.
 
 ## Translation
 

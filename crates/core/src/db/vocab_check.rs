@@ -130,7 +130,7 @@ impl Database {
                      FROM term t
                      WHERE t.language_code = ?1 AND t.lemma = ?2 AND t.imported_from = ?3
                        AND t.status = ?4 AND t.translation = '' AND t.id NOT IN (SELECT term_id FROM card)
-                       AND t.id NOT IN (SELECT term_id FROM anki_link)"
+                       AND t.id NOT IN (SELECT c.term_id FROM anki_note n JOIN card c ON c.id = n.card_id)"
                 ),
                 params![
                     language_code,
@@ -144,7 +144,7 @@ impl Database {
             "DELETE FROM term
              WHERE language_code = ?1 AND lemma = ?2 AND imported_from = ?3 AND status = ?4
                AND translation = '' AND id NOT IN (SELECT term_id FROM card)
-               AND id NOT IN (SELECT term_id FROM anki_link)",
+               AND id NOT IN (SELECT c.term_id FROM anki_note n JOIN card c ON c.id = n.card_id)",
             params![
                 language_code,
                 text,
@@ -217,7 +217,7 @@ impl Database {
             "DELETE FROM term
              WHERE language_code = ?1 AND imported_from = ?2 AND status = ?3
                AND translation = '' AND id NOT IN (SELECT term_id FROM card)
-               AND id NOT IN (SELECT term_id FROM anki_link)",
+               AND id NOT IN (SELECT c.term_id FROM anki_note n JOIN card c ON c.id = n.card_id)",
             params![
                 language_code,
                 VOCABULARY_CHECK_SOURCE,
@@ -249,7 +249,7 @@ impl Database {
             "SELECT COUNT(*) FROM term
              WHERE language_code = ?1 AND imported_from = ?2 AND status = ?3
                AND translation = '' AND id NOT IN (SELECT term_id FROM card)
-               AND id NOT IN (SELECT term_id FROM anki_link)",
+               AND id NOT IN (SELECT c.term_id FROM anki_note n JOIN card c ON c.id = n.card_id)",
             params![
                 language_code,
                 VOCABULARY_CHECK_SOURCE,
@@ -446,7 +446,8 @@ mod tests {
         )
         .unwrap();
         let chien = db.find_term("fr", "chien").unwrap().unwrap().id;
-        db.link_anki_note(chien, 1001, 77).unwrap();
+        let chien_card = db.add_card(chien, &CardFields::default()).unwrap();
+        db.link_anki_note(chien_card, 1001, 77).unwrap();
 
         assert_eq!(db.vocabulary_check_count("fr").unwrap(), 1);
         assert_eq!(db.undo_vocabulary_check("fr").unwrap(), 1);

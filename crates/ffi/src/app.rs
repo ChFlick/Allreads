@@ -1285,14 +1285,14 @@ impl App {
     /// Returns `Missing` if the term no longer exists.
     pub fn record_anki_push(
         &self,
-        term_id: i64,
+        card_id: i64,
         queue_id: i64,
         note_id: i64,
         deck_id: i64,
     ) -> Result<(), AllreadsError> {
         Ok(self
             .db()?
-            .record_anki_push(term_id, queue_id, note_id, deck_id)?)
+            .record_anki_push(card_id, queue_id, note_id, deck_id)?)
     }
 
     /// Note ids of forgotten words whose cards should now be suspended in
@@ -1320,12 +1320,12 @@ impl App {
         Ok(saturate_u32(self.db()?.anki_queue()?.len()))
     }
 
-    /// Records a failed push; the note stays queued for the next try.
+    /// Records a failed push of a card; the card stays queued for the next try.
     ///
     /// # Errors
     /// Returns `Database` if the database cannot be written.
-    pub fn record_anki_failure(&self, term_id: i64) -> Result<(), AllreadsError> {
-        Ok(self.db()?.record_anki_attempt(term_id)?)
+    pub fn record_anki_failure(&self, card_id: i64) -> Result<(), AllreadsError> {
+        Ok(self.db()?.record_anki_attempt(card_id)?)
     }
 
     /// The `AnkiDroid` deck chosen in Settings, if any.
@@ -1900,16 +1900,24 @@ mod tests {
         assert_eq!(notes[0].fields[3], "L’<b>homme</b> s’arrêta.");
         assert_eq!(notes[0].fields[5], "Le Livre — Un");
 
-        app.record_anki_push(saved.id, notes[0].queue_id, 55, 1)
+        app.record_anki_push(notes[0].card_id, notes[0].queue_id, 55, 1)
             .unwrap();
         assert!(app.pending_anki_notes().unwrap().is_empty());
-        // Re-saving from the Words screen keeps the sentence and updates note 55.
+        // Re-saving from the Words screen keeps the sentence and leaves the card alone.
         app.save_term(input("homme", WordStatus::Learning { level: 2 }))
             .unwrap();
+        assert!(app.pending_anki_notes().unwrap().is_empty());
+        // Editing the card sends its note again, as an update of note 55.
+        let db = app.db().unwrap();
+        let card = db.cards_for_term(saved.id).unwrap()[0].id;
+        let mut fields = db.card(card).unwrap().unwrap().fields;
+        fields.notes = "edited".into();
+        db.update_card(card, &fields).unwrap();
+        drop(db);
         let notes = app.pending_anki_notes().unwrap();
         assert_eq!(notes[0].note_id, Some(55));
         assert_eq!(notes[0].fields[4], "The man stopped.");
-        app.record_anki_failure(saved.id).unwrap();
+        app.record_anki_failure(notes[0].card_id).unwrap();
     }
 
     /// A gzipped tiny French dictionary and its checksum, as the release would have.
