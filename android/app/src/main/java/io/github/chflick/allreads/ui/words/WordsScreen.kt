@@ -118,6 +118,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chflick.allreads.ui.theme.label
 import io.github.chflick.allreads.ui.theme.wordStatusChoices
 import uniffi.allreads_ffi.SavedTerm
+import uniffi.allreads_ffi.SavedCard
 import uniffi.allreads_ffi.WordStatus
 
 /** The Words tab: every saved word in a language. */
@@ -201,6 +202,12 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         LaunchedEffect(term.id) {
             lookup = services?.let { runCatching { it.repository.lookupWord(term.languageCode, term.termKey) }.getOrNull() }
         }
+        // The word's cards: the drawer shows the first card's sentence and notes.
+        var cards by remember(term.id) { mutableStateOf<List<SavedCard>>(emptyList()) }
+        LaunchedEffect(term.id) {
+            cards = services?.let { runCatching { it.repository.cardsForTerm(term.id) }.getOrNull() }.orEmpty()
+        }
+        val sentence = cards.firstOrNull()?.sentence.orEmpty()
         val scope = rememberCoroutineScope()
         // "Explain" with the sentence the word was saved from.
         var explanation by remember(term.id) { mutableStateOf<ExplainState?>(null) }
@@ -209,8 +216,9 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         WordSheet(
             word = SelectedWord(
                 text = term.displayText,
-                sentence = "",
+                sentence = sentence,
                 rowKey = "",
+                cards = cards,
                 status = term.status,
                 saved = term,
                 dictionary = lookup,
@@ -225,7 +233,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                 explainJob = scope.launch {
                     val kind = if (term.termKey.contains(' ')) ExplainKind.PHRASE else ExplainKind.WORD
                     explanation = services.explainer
-                        .explain(kind, term.displayText, "", "", term.languageCode, fresh) { partial ->
+                        .explain(kind, term.displayText, sentence, sentence, term.languageCode, fresh) { partial ->
                             explanation = ExplainState.Streaming(partial)
                         }
                         .fold({ ExplainState.Shown(it) }, { ExplainState.Failed(describe(it)) })

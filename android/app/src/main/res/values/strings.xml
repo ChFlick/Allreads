@@ -533,4 +533,8 @@
     <string name="ai_busy">The model is busy (free models allow few requests). Try again in a minute.</string>
     <string name="ai_unavailable">Explain needs a network connection.</string>
     <string name="restart_needed">Allreads needs to restart to open its data again.</string>
+    <string name="card_meaning">Meaning in this sentence</string>
+    <string name="edit_the_meaning">Edit the meaning</string>
+    <string name="cards_for_this_word">Cards for this word (%1$d)</string>
+    <string name="add_card_for_this_sentence">+ Card for this sentence</string>
 </resources>

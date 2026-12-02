@@ -155,29 +155,25 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     suspend fun saveTerm(input: TermInput): SavedTerm = io { app.saveTerm(input) }
 
     /**
-     * Saves a word and its notes. The notes live on the word's first card: a
-     * card is made for them when the word has none and the notes are not blank
-     * (a word at a level that makes no card of its own, for example). A card
-     * whose notes differ is updated.
+     * Saves a word and its notes. The notes go to the card of the sentence the
+     * word was met in (`input.firstCard`), else to the word's first card; a
+     * card is made for them when the word has none (a word at a level that
+     * makes no card of its own, for example). A card whose notes differ is updated.
      */
     suspend fun saveTermWithNotes(input: TermInput, notes: String): SavedTerm {
         val saved = saveTerm(input)
         val wanted = notes.trim()
-        val first = cardsForTerm(saved.id).firstOrNull()
-        if (first == null) {
-            if (wanted.isNotEmpty()) addCard(saved.id, CardInput(meaning = input.translation, sentence = "", sentenceTranslation = "", sourceBook = "", sourceChapter = "", notes = wanted))
-        } else if (first.notes != wanted) {
-            updateCard(
-                first.id,
-                CardInput(
-                    meaning = first.meaning,
-                    sentence = first.sentence,
-                    sentenceTranslation = first.sentenceTranslation,
-                    sourceBook = first.sourceBook,
-                    sourceChapter = first.sourceChapter,
-                    notes = wanted,
-                ),
-            )
+        val cards = cardsForTerm(saved.id)
+        val sentence = input.firstCard?.sentence?.trim().orEmpty()
+        val target = cards.firstOrNull { sentence.isNotEmpty() && it.sentence.trim() == sentence } ?: cards.firstOrNull()
+        if (target == null) {
+            if (wanted.isNotEmpty()) {
+                val fallback = input.firstCard?.copy(notes = wanted)
+                    ?: CardInput(meaning = input.translation, sentence = "", sentenceTranslation = "", sourceBook = "", sourceChapter = "", notes = wanted)
+                addCard(saved.id, fallback)
+            }
+        } else if (target.notes != wanted) {
+            updateCard(target.id, target.asInput(notes = wanted))
         }
         return saved
     }
@@ -190,6 +186,10 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     suspend fun updateCard(cardId: Long, card: CardInput) = io { app.updateCard(cardId, card) }
 
     suspend fun deleteCard(cardId: Long) = io { app.deleteCard(cardId) }
+
+    /** The same card as this one, with the given meaning or notes. */
+    fun SavedCard.asInput(meaning: String = this.meaning, notes: String = this.notes): CardInput =
+        CardInput(meaning, sentence, sentenceTranslation, sourceBook, sourceChapter, notes)
 
     suspend fun forgetTerm(languageCode: String, text: String): Boolean =
         io { app.forgetTerm(languageCode, text) }

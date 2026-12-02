@@ -2,6 +2,7 @@ package io.github.chflick.allreads.screenshots
 
 import io.github.chflick.allreads.ui.reader.ExplainState
 import uniffi.allreads_ffi.Explanation
+import uniffi.allreads_ffi.SavedCard
 import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
@@ -131,6 +132,56 @@ class Screenshots(private val dark: Boolean) {
             snackbar = SnackbarHostState(),
             actions = ReaderActions(),
         )
+    }
+
+    @Test
+    fun wordDrawerCards() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lit",
+                    sentence = "Il lit un livre.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
+                    machineTranslation = "reads",
+                    cards = listOf(SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "")),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+            )
+        }
+    }
+
+    @Test
+    fun wordDrawerSentenceCard() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = SelectedWord(
+                    text = "lit",
+                    sentence = "Il dort dans son lit.",
+                    rowKey = "",
+                    status = WordStatus.Learning(2u),
+                    saved = SavedTerm(1, "fr", "lit", "lit", WordStatus.Learning(2u), "bed", null, "", false),
+                    cards = listOf(
+                        SavedCard(1, 1, "bed", "Il dort dans son lit.", "", "Le Livre", "I", "a sleeping place"),
+                        SavedCard(2, 1, "reads", "Il lit un livre.", "", "", "", ""),
+                    ),
+                ),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+            )
+        }
     }
 
     @Test
