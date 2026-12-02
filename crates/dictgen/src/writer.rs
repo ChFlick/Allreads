@@ -6,7 +6,7 @@ use std::path::Path;
 use allreads_core::dictionary::{FORMAT_VERSION, INDEXES, SCHEMA};
 use rusqlite::{params, Connection, Transaction};
 
-use crate::kaikki::{FormLink, Headword};
+use crate::kaikki::{FormLink, FormSource, Headword};
 
 /// Counts for the summary line.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +22,44 @@ pub struct Writer<'conn> {
     counts: Counts,
     /// Forms are gathered and merged before writing: Wiktionary describes the
     /// same form both in its own entry and in its lemma's table, with
-    /// different tags. Keyed by (key, lemma, pos); each value is a set of tag sets.
-    forms: BTreeMap<(String, String, String), BTreeSet<String>>,
+    /// different tags. Keyed by (key, lemma, pos).
+    forms: BTreeMap<(String, String, String), FormReadings>,
+}
+
+/// The readings gathered for one form, lemma and part of speech, kept apart
+/// by where they came from. Each set holds tag strings, one per reading.
+#[derive(Debug, Default)]
+struct FormReadings {
+    from_table: BTreeSet<String>,
+    from_sense: BTreeSet<String>,
+}
+
+impl FormReadings {
+    /// The text to store for this form. A reading from the form's own page
+    /// that contains a table reading is the lumped one (it lists every cell's
+    /// tags) and would swallow the precise readings, so it is dropped. Other
+    /// page readings say something the table does not ("archaic …", or a form
+    /// the table lacks, such as some participles) and are kept.
+    fn to_store(&self) -> String {
+        let words = |tags: &str| -> BTreeSet<String> {
+            tags.split_whitespace().map(String::from).collect()
+        };
+        let table: Vec<BTreeSet<String>> = self
+            .from_table
+            .iter()
+            .map(|tags| words(tags))
+            .filter(|set| !set.is_empty())
+            .collect();
+        let mut kept = self.from_table.clone();
+        for reading in &self.from_sense {
+            let set = words(reading);
+            let lumped = table.iter().any(|cell| cell.is_subset(&set));
+            if !lumped {
+                kept.insert(reading.clone());
+            }
+        }
+        merge_tags(&kept)
+    }
 }
 
 /// Creates a fresh file at `path` (replacing one that is there).
@@ -86,10 +122,14 @@ impl<'conn> Writer<'conn> {
     /// Adds a form link. Links for the same form, lemma and part of speech
     /// are merged when the file is finished.
     pub fn add_form(&mut self, link: &FormLink) {
-        self.forms
+        let readings = self
+            .forms
             .entry((link.key.clone(), link.lemma.clone(), link.pos.clone()))
-            .or_default()
-            .insert(link.tags.clone());
+            .or_default();
+        match link.source {
+            FormSource::Table => readings.from_table.insert(link.tags.clone()),
+            FormSource::Sense => readings.from_sense.insert(link.tags.clone()),
+        };
     }
 
     /// Writes `meta`, builds the indexes and commits.
@@ -101,8 +141,8 @@ impl<'conn> Writer<'conn> {
             let mut insert = self
                 .tx
                 .prepare("INSERT INTO form (key, lemma, pos, tags) VALUES (?1, ?2, ?3, ?4)")?;
-            for ((key, lemma, pos), tag_sets) in &self.forms {
-                insert.execute(params![key, lemma, pos, merge_tags(tag_sets)])?;
+            for ((key, lemma, pos), readings) in &self.forms {
+                insert.execute(params![key, lemma, pos, readings.to_store()])?;
                 self.counts.forms += 1;
             }
         }
@@ -170,6 +210,54 @@ mod tests {
             merged,
             "first-person indicative present second-person singular; imperative present second-person singular"
         );
+    }
+
+    #[test]
+    fn a_table_reading_replaces_the_lumped_sense_reading() {
+        // The form's own page lumps every cell together; the table keeps them apart.
+        let readings = FormReadings {
+            from_table: sets(&[
+                "first-person indicative present singular",
+                "indicative present singular third-person",
+            ]),
+            from_sense: sets(&[
+                "first-person indicative present singular subjunctive third-person",
+            ]),
+        };
+        assert_eq!(
+            readings.to_store(),
+            "first-person indicative present singular; indicative present singular third-person"
+        );
+    }
+
+    #[test]
+    fn a_sense_reading_the_table_lacks_is_kept() {
+        let readings = FormReadings {
+            from_table: sets(&["first-person indicative present singular"]),
+            from_sense: sets(&["archaic past singular"]),
+        };
+        assert_eq!(
+            readings.to_store(),
+            "archaic past singular; first-person indicative present singular"
+        );
+    }
+
+    #[test]
+    fn a_sense_reading_is_kept_when_there_is_no_table() {
+        let readings = FormReadings {
+            from_table: BTreeSet::new(),
+            from_sense: sets(&["feminine participle past singular"]),
+        };
+        assert_eq!(readings.to_store(), "feminine participle past singular");
+    }
+
+    #[test]
+    fn untagged_table_cells_do_not_hide_a_sense_reading() {
+        let readings = FormReadings {
+            from_table: sets(&[""]),
+            from_sense: sets(&["plural"]),
+        };
+        assert_eq!(readings.to_store(), "plural");
     }
 
     #[test]

@@ -70,6 +70,17 @@ pub struct Headword {
 /// At most this many synonyms are kept per headword; the drawer has little room.
 const MAX_SYNONYMS: usize = 8;
 
+/// Where a form link's tags came from. The two sources disagree on purpose:
+/// a lemma's table gives one precise reading per cell, while a form's own
+/// page gives one lumped reading for all of its cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormSource {
+    /// The lemma's table of forms ("rigoler" lists "rigole" once per cell).
+    Table,
+    /// A sense of the form's own page that says "form of X".
+    Sense,
+}
+
 /// A form and the dictionary form it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormLink {
@@ -78,6 +89,7 @@ pub struct FormLink {
     pub pos: String,
     /// Grammatical tags, sorted and space-separated, e.g. "imperfect indicative singular third-person".
     pub tags: String,
+    pub source: FormSource,
 }
 
 /// Tags that describe Wiktionary's tables rather than the form.
@@ -122,6 +134,7 @@ pub fn convert(entry: &KaikkiEntry, rules: &LanguageRules) -> (Option<Headword>,
                     lemma: lemma.word.clone(),
                     pos: entry.pos.clone(),
                     tags: clean_tags(&sense.tags),
+                    source: FormSource::Sense,
                 });
             }
         }
@@ -140,6 +153,7 @@ pub fn convert(entry: &KaikkiEntry, rules: &LanguageRules) -> (Option<Headword>,
                 lemma: entry.word.clone(),
                 pos: entry.pos.clone(),
                 tags: clean_tags(&form.tags),
+                source: FormSource::Table,
             });
         }
     }

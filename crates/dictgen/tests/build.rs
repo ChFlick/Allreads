@@ -12,8 +12,8 @@ fn built() -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("fr-en.sqlite");
     let counts = allreads_dictgen::build(&fixture(), &output, "fr", "fr-en", "2026-11-25").unwrap();
-    // lit (noun), lire (verb), l'homme, bon ben; the form-of entries and the German one are not headwords.
-    assert_eq!(counts.entries, 4);
+    // lit (noun), lire and rigoler (verbs), l'homme, bon ben; the form-of entries and the German one are not headwords.
+    assert_eq!(counts.entries, 5);
     let conn = Connection::open(&output).unwrap();
     (dir, conn)
 }
@@ -87,6 +87,35 @@ fn forms_point_to_their_lemma_once_with_their_tags() {
 }
 
 #[test]
+fn a_form_keeps_each_reading_from_its_lemma_s_table() {
+    let (_dir, conn) = built();
+    // rigoler's table has one cell per reading. The form's own page lumps them
+    // all into one reading, which must not replace the precise ones.
+    assert_eq!(
+        rows(
+            &conn,
+            "SELECT lemma || ': ' || tags FROM form WHERE key = ?1",
+            "rigole"
+        ),
+        ["rigoler: first-person indicative present singular; first-person present singular subjunctive; imperative present second-person singular; indicative present singular third-person; present singular subjunctive third-person"]
+    );
+}
+
+#[test]
+fn a_form_with_no_table_keeps_its_sense_reading() {
+    let (_dir, conn) = built();
+    // lue is a participle that lire's table does not list, so its page is the only source.
+    assert_eq!(
+        rows(
+            &conn,
+            "SELECT lemma || ': ' || tags FROM form WHERE key = ?1",
+            "lue"
+        ),
+        ["lire: feminine participle past singular"]
+    );
+}
+
+#[test]
 fn keys_match_the_app_s_term_keys() {
     let (_dir, conn) = built();
     // Lower case, the elided "L’" keyed as its full word, as the reader's tokens are.
@@ -106,7 +135,7 @@ fn the_file_says_what_it_is() {
     );
     assert_eq!(
         meta,
-        ["built=2026-11-25", "entries=4", "format=1", "pair=fr-en"]
+        ["built=2026-11-25", "entries=5", "format=1", "pair=fr-en"]
     );
 }
 
@@ -138,5 +167,5 @@ fn a_gzipped_extract_is_read_too() {
     let counts =
         allreads_dictgen::build(&input, &dir.path().join("out.sqlite"), "fr", "fr-en", "x")
             .unwrap();
-    assert_eq!(counts.entries, 4);
+    assert_eq!(counts.entries, 5);
 }
