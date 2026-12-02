@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{alphabetical, fold};
 use crate::db::term::Status;
+use crate::db::vocab_check::VOCABULARY_CHECK_SOURCE;
 
 /// What the word list needs to know about a saved word.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,11 +115,23 @@ pub struct WordArrangement {
 /// A form whose dictionary form is saved too is listed under it, not on its
 /// own (one row per word family; the vocabulary check alone marks every form
 /// of each word, which would bury the list), unless a search looks for it.
+/// A form with a level of its own, other than its word's, stays a row, and
+/// the AnkiDroid filters and "Check forms" show grouped forms too.
 #[must_use]
 pub fn arrange_words(words: &[ListedWord], view: &WordView) -> WordArrangement {
-    let keys: HashSet<&str> = words.iter().map(|w| w.term_key.as_str()).collect();
+    let statuses: HashMap<&str, Status> = words
+        .iter()
+        .map(|w| (w.term_key.as_str(), w.status))
+        .collect();
     let grouped = |word: &ListedWord| {
-        word.is_form() && word.lemma.as_deref().is_some_and(|l| keys.contains(l))
+        word.is_form()
+            && word
+                .lemma
+                .as_deref()
+                .and_then(|l| statuses.get(l))
+                .is_some_and(|&status| {
+                    word.imported_from == VOCABULARY_CHECK_SOURCE || status == word.status
+                })
     };
 
     let mut counts = WordCounts::default();
@@ -127,6 +140,13 @@ pub fn arrange_words(words: &[ListedWord], view: &WordView) -> WordArrangement {
         if grouped(word) {
             let lemma = word.lemma.clone().unwrap_or_default();
             *form_counts.entry(lemma).or_default() += 1;
+            // Still found by the AnkiDroid filters, so still counted there.
+            if word.in_anki {
+                counts.in_anki += 1;
+            }
+            if word.waiting_for_anki {
+                counts.waiting += 1;
+            }
             continue;
         }
         counts.all += 1;
@@ -152,8 +172,13 @@ pub fn arrange_words(words: &[ListedWord], view: &WordView) -> WordArrangement {
     let mut shown: Vec<&ListedWord> = words
         .iter()
         .filter(|word| {
-            // A search also finds a marked form; otherwise it stays under its word.
-            (!query.is_empty() || !grouped(word))
+            // A search or a narrowing filter also finds a grouped form;
+            // otherwise it stays under its word.
+            (!query.is_empty()
+                || view.waiting_only
+                || view.in_anki_only
+                || view.only_keys.is_some()
+                || !grouped(word))
                 && match view.filter {
                     WordFilter::All => true,
                     WordFilter::Learning => matches!(word.status, Status::Learning(_)),
@@ -207,7 +232,6 @@ fn level_rank(status: Status) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::vocab_check::VOCABULARY_CHECK_SOURCE;
 
     fn word(id: i64, key: &str, status: Status) -> ListedWord {
         ListedWord {
@@ -262,10 +286,25 @@ mod tests {
         let mut lu = word(3, "lu", Status::Learning(1));
         // Its word is not saved: it stays a row of its own.
         lu.lemma = Some("lire2".into());
-        let words = vec![word(1, "lire", Status::Learning(2)), lisait, lu];
+        let mut lis = word(4, "lis", Status::Learning(2));
+        lis.lemma = Some("lire".into());
+        lis.waiting_for_anki = true;
+        let words = vec![word(1, "lire", Status::Learning(2)), lisait, lu, lis];
         let shown = arrange_words(&words, &WordView::default());
-        assert_eq!(shown.ids, vec![3, 1]);
+        // "lis" follows "lire" (same level) and sits under it; "lisait" has a
+        // level of its own and stays a row.
+        assert_eq!(shown.ids, vec![3, 2, 1]);
         assert_eq!(shown.form_counts.get("lire"), Some(&1));
+        // The Waiting filter finds the grouped form, and counts it.
+        let waiting = arrange_words(
+            &words,
+            &WordView {
+                waiting_only: true,
+                ..WordView::default()
+            },
+        );
+        assert_eq!(waiting.ids, vec![4]);
+        assert_eq!(waiting.counts.waiting, 1);
     }
 
     #[test]

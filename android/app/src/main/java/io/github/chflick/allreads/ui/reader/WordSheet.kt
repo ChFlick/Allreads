@@ -5,6 +5,7 @@ import io.github.chflick.allreads.ui.AppText
 import androidx.compose.ui.res.stringResource
 import io.github.chflick.allreads.R
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material3.Switch
 import io.github.chflick.allreads.data.CardLayout
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,12 +117,18 @@ class WordDraft(word: SelectedWord) {
     var lastSaved: WordFields? = word.saved?.let { WordFields(word.status, it.translation, notesShown(word), it.lemma ?: "") }
     /** True once the user has typed in a field (not when DeepL or the dictionary filled it). */
     var typed by mutableStateOf(false)
+    /**
+     * True while the drawer shows a form as part of its family ("lisait" of "lire"):
+     * its changes go to the family at once, so closing saves nothing for the form.
+     */
+    var inFamily by mutableStateOf(false)
 
     val fields get() = WordFields(status, translation, notes, lemma)
 
     /** What to save when the drawer closes: changes to a saved word, or a word the user typed into. */
     fun toSaveOnClose(): WordFields? {
         val saved = lastSaved
+        if (inFamily && saved == null) return null
         return when {
             saved != null -> fields.takeIf { it != saved && it.status != WordStatus.New }
             typed -> fields.takeIf { it.status != WordStatus.New }
@@ -329,14 +336,13 @@ fun WordSheetContent(
         // unless "Only this form" is on.
         var onlyThisForm by remember(word.text) { mutableStateOf(false) }
         val familyMode = word.family != null && word.saved == null && !onlyThisForm && draft.lastSaved == null
+        SideEffect { draft.inFamily = familyMode }
         val selectLevel: (WordStatus) -> Unit = selectLevel@{ choice ->
             if (familyMode) {
                 // "New" would forget the whole family: it explains instead.
                 followsHint = choice == WordStatus.New
-                if (choice != WordStatus.New) {
-                    justSaved = choice
-                    onSaveFamily(choice)
-                }
+                // The level shows once the view model has saved it (word.status).
+                if (choice != WordStatus.New) onSaveFamily(choice)
                 return@selectLevel
             }
             followsHint = choice == WordStatus.New && draft.lastSaved == null && word.follows != null
@@ -445,9 +451,19 @@ fun WordSheetContent(
             ExplainBlock(
                 state = word.explanation,
                 onExplain = onExplain,
-                onSaveToNotes = { text ->
-                    draft.notes = if (draft.notes.isBlank()) text else draft.notes.trimEnd() + "\n\n" + text
-                    draft.typed = true
+                onSaveToNotes = familyNotesTarget(word, familyMode).let { target ->
+                    when {
+                        // A form in its family: the notes go to the family's card for this
+                        // sentence, else its first card; with no card there is nowhere to put them.
+                        familyMode && target == null -> null
+                        target != null -> { text: String ->
+                            onSaveCardNotes(target, if (target.notes.isBlank()) text else target.notes.trimEnd() + "\n\n" + text)
+                        }
+                        else -> { text: String ->
+                            draft.notes = if (draft.notes.isBlank()) text else draft.notes.trimEnd() + "\n\n" + text
+                            draft.typed = true
+                        }
+                    }
                 },
             )
         }
@@ -558,6 +574,13 @@ private fun AnkiState(state: CardAnkiState, modifier: Modifier = Modifier) {
         CardAnkiState.NOT_SENT -> stringResource(R.string.card_not_sent) to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(text, style = MaterialTheme.typography.labelMedium, color = colour, modifier = modifier)
+}
+
+/** In family mode, the family card notes go to: the one for this sentence, else the first; null otherwise. */
+private fun familyNotesTarget(word: SelectedWord, familyMode: Boolean): SavedCard? {
+    if (!familyMode) return null
+    val here = word.sentence.trim()
+    return word.cards.firstOrNull { here.isNotEmpty() && it.sentence.trim() == here } ?: word.cards.firstOrNull()
 }
 
 /** A meaning to offer for a new card, and where it came from (shown small before it). */

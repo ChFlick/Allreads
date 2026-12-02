@@ -112,4 +112,4 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] 1. Core: the form on a card (V23 `card.form`; the note's Word is the form, the sentence marks it, the Lemma field describes it with the base form behind a tap).
 - [x] 2. FFI: the form's grammar from the offline dictionary for the Lemma field; `CardInput`/`SavedCard` carry `form`.
 - [x] 3. Android: drawer for a form of a saved word: "Form of lire", levels change the family, "Only this form", cards added to the family with the form (screenshot `wordDrawerFamily`). Phone check open.
-- [x] 4. Core: Words lists forms saved on their own under their saved dictionary form.
+- [x] 4. Core: Words lists forms saved on their own under their saved dictionary form when they have its level (a form with a level of its own stays a row; the AnkiDroid filters and "Check forms" still find grouped forms).

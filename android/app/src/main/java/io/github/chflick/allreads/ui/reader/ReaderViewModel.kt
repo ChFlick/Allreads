@@ -523,9 +523,18 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             }
             // Forgetting a saved word can be taken back, as in Words.
             val forgot = status == WordStatus.New && result.getOrNull() == true
+            // A form saved on its own ("Only this form") leaves its family: the drawer
+            // now shows it as the saved word, so its cards are its own.
+            val split = (result.getOrNull() as? SavedTerm)?.takeIf { selected.saved == null && selected.family != null }
+            val splitCards = split?.let { runCatching { repository.cardsForTerm(it.id) }.getOrNull() }.orEmpty()
             _state.update { state ->
+                val current = state.selected
                 state.copy(
-                    selected = if (close) null else state.selected,
+                    selected = when {
+                        close -> null
+                        split != null && current?.text == selected.text -> current.copy(saved = split, family = null, cards = splitCards)
+                        else -> current
+                    },
                     message = result.exceptionOrNull()?.let(::describe),
                     forgotten = if (forgot) selected.text else state.forgotten,
                 )
