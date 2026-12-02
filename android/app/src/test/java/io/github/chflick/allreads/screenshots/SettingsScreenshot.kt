@@ -64,7 +64,7 @@ class SettingsScreenshot(private val dark: Boolean) {
     private class QuietSpeech : Speech {
         override val speaking = MutableStateFlow<String?>(null)
         override suspend fun voices(localeTag: String) = listOf(SpeechVoice("fr-fr-x-frc-local", "fr-FR", true))
-        override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String) =
+        override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String, context: String) =
             SpeakResult.Started
         override fun stop() = Unit
     }

@@ -333,11 +333,12 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     suspend fun speakToFile(
         service: uniffi.allreads_ffi.VoiceService,
         key: String,
-        voice: String,
-        model: String,
-        languageCode: String,
-        text: String,
-    ): String = io { app.speakToFile(service, key, voice, model, languageCode, text) }
+        input: uniffi.allreads_ffi.SpeechInput,
+    ): String = io { app.speakToFile(service, key, input) }
+
+    /** A voice service's speech models; none for a service without a list. */
+    suspend fun voiceModels(service: uniffi.allreads_ffi.VoiceService, key: String): List<uniffi.allreads_ffi.VoiceModelOption> =
+        io { uniffi.allreads_ffi.voiceModels(service, key) }
 
     /** A voice service's voices for a language, the most fitting first. */
     suspend fun voiceList(service: uniffi.allreads_ffi.VoiceService, key: String, languageCode: String): List<uniffi.allreads_ffi.VoiceOption> =

@@ -42,6 +42,10 @@ pub enum SpeechError {
     BadResponse(String),
     #[error("could not keep the audio: {0}")]
     Storage(String),
+    /// The key works but lacks a permission this needs (ElevenLabs keys are
+    /// scoped); holds the service's message, which names it.
+    #[error("the API key lacks a permission: {0}")]
+    MissingPermission(String),
 }
 
 /// What to say, and how.
@@ -54,6 +58,9 @@ pub struct SpeechRequest<'a> {
     pub model: &'a str,
     /// The text's language code, e.g. `fr`.
     pub language: &'a str,
+    /// The sentence a single word or phrase was met in, so it is spoken as
+    /// it sounds there; empty when the text is the whole sentence.
+    pub context: &'a str,
 }
 
 /// Spoken audio, as the service sent it.
@@ -71,6 +78,17 @@ pub struct VoiceInfo {
     pub name: String,
     /// Its language, when the service says; multilingual voices have none.
     pub language: Option<String>,
+}
+
+/// A model a service offers for speech.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceModel {
+    pub id: String,
+    pub name: String,
+    /// A line about what it is good at, from the service.
+    pub description: String,
+    /// The language codes it speaks; empty when the service does not say.
+    pub languages: Vec<String>,
 }
 
 /// A voice service.
@@ -95,6 +113,14 @@ pub trait VoiceProvider {
     /// # Errors
     /// Returns `Unauthorized` for a key the service refuses.
     fn check_key(&self) -> Result<(), SpeechError>;
+
+    /// The speech models it offers; none for a service with one model or no list.
+    ///
+    /// # Errors
+    /// Returns a `SpeechError` if the list cannot be fetched.
+    fn models(&self) -> Result<Vec<VoiceModel>, SpeechError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The HTTP client for voice services: speech can take a few seconds.
@@ -133,6 +159,13 @@ pub(crate) fn check_status(status: u16, body: &[u8]) -> Result<(), SpeechError> 
     let message = error_message(body);
     let about_quota =
         message.to_lowercase().contains("quota") || message.to_lowercase().contains("credit");
+    // ElevenLabs keys are scoped: a key without a permission is refused with
+    // "missing_permissions" and a message naming it.
+    if (status == 401 || status == 403)
+        && String::from_utf8_lossy(body).contains("missing_permission")
+    {
+        return Err(SpeechError::MissingPermission(message));
+    }
     Err(match status {
         401 | 403 if about_quota => SpeechError::NoCredits,
         401 | 403 => SpeechError::Unauthorized,
@@ -181,6 +214,7 @@ mod tests {
             voice: "v1",
             model: "",
             language: "fr",
+            context: "",
         }
     }
 
@@ -201,7 +235,50 @@ mod tests {
         let raw = server.join().unwrap();
         assert!(raw.starts_with("POST /text-to-speech/v1?output_format=mp3_44100_128"));
         assert!(raw.to_lowercase().contains("xi-api-key: sk-el"));
-        assert_eq!(body_of(&raw)["model_id"], elevenlabs::DEFAULT_MODEL);
+        let body = body_of(&raw);
+        assert_eq!(body["model_id"], elevenlabs::DEFAULT_MODEL);
+        assert!(body.get("language_code").is_none() && body.get("previous_text").is_none());
+    }
+
+    #[test]
+    fn a_word_is_spoken_with_its_sentence_around_it_and_its_language() {
+        let (url, server) = serve(&[
+            (200, "MP3"),
+            (
+                401,
+                r#"{"detail":{"status":"missing_permissions","message":"The API key you used is missing the permission voices_read to execute this operation."}}"#,
+            ),
+            (
+                200,
+                r#"[{"model_id":"eleven_flash_v2_5","name":"Eleven Flash v2.5","description":"Fast","can_do_text_to_speech":true,"languages":[{"language_id":"fr","name":"French"}]},
+                    {"model_id":"eleven_english_sts_v2","name":"STS","can_do_text_to_speech":false}]"#,
+            ),
+        ]);
+        let client = ElevenLabs::with_base_url("k", &url);
+        client
+            .synthesize(&SpeechRequest {
+                text: "pain",
+                model: "eleven_flash_v2_5",
+                context: "Il mange du pain chaque matin.",
+                ..request()
+            })
+            .unwrap();
+        let error = client.voices("fr").unwrap_err();
+        assert!(
+            matches!(&error, SpeechError::MissingPermission(m) if m.contains("voices_read")),
+            "{error:?}"
+        );
+        let models = client.models().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(
+            (models[0].id.as_str(), models[0].languages.as_slice()),
+            ("eleven_flash_v2_5", &["fr".to_string()][..])
+        );
+        let raw = server.join().unwrap();
+        let body = body_of(&raw[0]);
+        assert_eq!(body["previous_text"], "Il mange du");
+        assert_eq!(body["next_text"], "chaque matin.");
+        assert_eq!(body["language_code"], "fr");
     }
 
     #[test]

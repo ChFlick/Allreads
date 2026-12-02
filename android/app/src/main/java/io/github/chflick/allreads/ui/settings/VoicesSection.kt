@@ -57,11 +57,42 @@ internal fun VoiceEngineSettings(services: Services) {
         else -> VoiceKeyFields(services, engine, optional = false)
     }
     if (engine != SpeechEngine.Phone) {
-        var model by remember(engine) { mutableStateOf(settings.speechModels[engine.name].orEmpty()) }
+        ModelChoice(services, engine)
+        Text(stringResource(R.string.voice_privacy), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/**
+ * The model: chosen from the service's list (with what each is good at) when
+ * it has one, else typed. Empty uses the service's usual model.
+ */
+@Composable
+private fun ModelChoice(services: Services, engine: SpeechEngine) {
+    val settings by services.settings.settings.collectAsStateWithLifecycle()
+    val hints by services.apiKeys.voiceKeyHints.collectAsStateWithLifecycle()
+    val chosen = settings.speechModels[engine.name].orEmpty()
+    val models by produceState(emptyList<uniffi.allreads_ffi.VoiceModelOption>(), engine, hints[engine], settings.localSpeechUrl) {
+        val service = CloudSpeech.serviceFor(engine, settings.localSpeechUrl) ?: return@produceState
+        val key = withContext(Dispatchers.IO) { services.apiKeys.voiceKey(engine) } ?: if (engine == SpeechEngine.Local) "" else return@produceState
+        value = runCatching { services.repository.voiceModels(service, key) }.getOrDefault(emptyList())
+    }
+    val usual = AppText.get(R.string.voice_model_usual, engine.defaultModel.ifBlank { AppText.get(R.string.voice_model_default) })
+    if (models.isNotEmpty()) {
+        SettingsDropdown(
+            label = stringResource(R.string.voice_model),
+            selected = models.firstOrNull { it.id == chosen }?.name ?: chosen.ifBlank { usual },
+            options = listOf(usual to "") + models.map { it.name.ifBlank { it.id } to it.id },
+            onSelect = { id -> services.settings.update { it.copy(speechModels = it.speechModels + (engine.name to id)) } },
+        )
+        models.firstOrNull { it.id == chosen.ifBlank { engine.defaultModel } }?.description?.takeIf { it.isNotBlank() }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall)
+        }
+    } else {
+        var typed by remember(engine) { mutableStateOf(chosen) }
         OutlinedTextField(
-            value = model,
+            value = typed,
             onValueChange = { text ->
-                model = text
+                typed = text
                 services.settings.update { it.copy(speechModels = it.speechModels + (engine.name to text.trim())) }
             },
             label = { Text(stringResource(R.string.voice_model)) },
@@ -69,7 +100,9 @@ internal fun VoiceEngineSettings(services: Services) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text(stringResource(R.string.voice_privacy), style = MaterialTheme.typography.bodySmall)
+    }
+    if (engine == SpeechEngine.ElevenLabs) {
+        Text(stringResource(R.string.elevenlabs_models_hint), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -125,6 +158,9 @@ private fun VoiceKeyFields(services: Services, engine: SpeechEngine, optional: B
             ?: AppText.get(if (optional) R.string.voice_key_optional else R.string.ai_no_key),
         style = MaterialTheme.typography.bodyMedium,
     )
+    if (engine == SpeechEngine.ElevenLabs) {
+        Text(stringResource(R.string.elevenlabs_permissions), style = MaterialTheme.typography.bodySmall)
+    }
     engine.keyUrl?.takeIf { hint == null }?.let { url ->
         TextButton(onClick = { uri.openUri(url) }) { Text(stringResource(R.string.voice_get_a_key, engine.label)) }
     }

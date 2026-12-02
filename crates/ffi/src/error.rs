@@ -88,6 +88,9 @@ pub enum AllreadsError {
     /// Too many requests to the voice service.
     #[error("the voice service is busy; try again in a moment")]
     VoiceRateLimited,
+    /// The key works but lacks a permission (named in `reason`).
+    #[error("the voice service key lacks a permission: {reason}")]
+    VoiceMissingPermission { reason: String },
     /// Any other failure of the voice service.
     #[error("the voice service failed: {reason}")]
     VoiceFailed { reason: String },
@@ -239,6 +242,9 @@ impl From<allreads_core::speech::SpeechError> for AllreadsError {
             SpeechError::Unauthorized => AllreadsError::VoiceKeyRejected,
             SpeechError::NoCredits => AllreadsError::VoiceNoCredits,
             SpeechError::RateLimited => AllreadsError::VoiceRateLimited,
+            SpeechError::MissingPermission(reason) => {
+                AllreadsError::VoiceMissingPermission { reason }
+            }
             other => AllreadsError::VoiceFailed {
                 reason: other.to_string(),
             },

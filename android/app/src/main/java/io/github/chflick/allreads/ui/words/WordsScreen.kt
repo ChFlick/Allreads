@@ -279,6 +279,7 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                         voiceName = settings.voices[term.languageCode],
                         rate = settings.speechRate,
                         id = "words-${term.id}",
+                        context = cards.firstOrNull()?.sentence.orEmpty(),
                     )
                 }
             },

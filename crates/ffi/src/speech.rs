@@ -29,6 +29,18 @@ impl VoiceService {
     }
 }
 
+/// What to say, and with which voice.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SpeechInput {
+    pub text: String,
+    /// The sentence a single word or phrase was met in; empty for a sentence.
+    pub context: String,
+    pub voice: String,
+    /// The service's model; empty for its usual one.
+    pub model: String,
+    pub language_code: String,
+}
+
 /// A voice a service offers.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct VoiceOption {
@@ -36,6 +48,39 @@ pub struct VoiceOption {
     pub name: String,
     /// Its language when the service says; multilingual voices have none.
     pub language: Option<String>,
+}
+
+/// A speech model a service offers.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceModelOption {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Language codes it speaks; empty when the service does not say.
+    pub languages: Vec<String>,
+}
+
+/// The speech models a service offers; none for a service without a list.
+///
+/// # Errors
+/// As for `check_voice_key`.
+#[uniffi::export]
+#[allow(clippy::needless_pass_by_value)]
+pub fn voice_models(
+    service: VoiceService,
+    key: String,
+) -> Result<Vec<VoiceModelOption>, AllreadsError> {
+    Ok(service
+        .client(&key)
+        .models()?
+        .into_iter()
+        .map(|model| VoiceModelOption {
+            id: model.id,
+            name: model.name,
+            description: model.description,
+            languages: model.languages,
+        })
+        .collect())
 }
 
 /// Checks that a voice service accepts `key` (for a local server: that it
@@ -52,27 +97,25 @@ pub fn check_voice_key(service: VoiceService, key: String) -> Result<(), Allread
 #[uniffi::export]
 #[allow(clippy::needless_pass_by_value)]
 impl App {
-    /// Speaks `text` with a service's voice and returns the audio file's path,
-    /// from the cache when this sentence was spoken before with the same voice.
+    /// Speaks `input` with a service's voice and returns the audio file's
+    /// path, from the cache when it was spoken before with the same voice.
     /// The key is used for this call only, never stored.
     ///
     /// # Errors
-    /// `VoiceKeyRejected`, `VoiceNoCredits`, `VoiceRateLimited`,
-    /// `VoiceUnavailable` or `VoiceFailed` from the service.
+    /// `VoiceKeyRejected`, `VoiceMissingPermission`, `VoiceNoCredits`,
+    /// `VoiceRateLimited`, `VoiceUnavailable` or `VoiceFailed` from the service.
     pub fn speak_to_file(
         &self,
         service: VoiceService,
         key: String,
-        voice: String,
-        model: String,
-        language_code: String,
-        text: String,
+        input: SpeechInput,
     ) -> Result<String, AllreadsError> {
         let request = core::SpeechRequest {
-            text: text.trim(),
-            voice: voice.trim(),
-            model: model.trim(),
-            language: &language_code,
+            text: input.text.trim(),
+            voice: input.voice.trim(),
+            model: input.model.trim(),
+            language: &input.language_code,
+            context: input.context.trim(),
         };
         let path = core::speak_cached(&*service.client(&key), &self.speech_cache_dir(), &request)?;
         Ok(path.display().to_string())
@@ -125,10 +168,13 @@ mod tests {
             app.speak_to_file(
                 service.clone(),
                 String::new(),
-                "ff_siwis".into(),
-                String::new(),
-                "fr".into(),
-                "Le chat dort.".into(),
+                SpeechInput {
+                    text: "Le chat dort.".into(),
+                    context: String::new(),
+                    voice: "ff_siwis".into(),
+                    model: String::new(),
+                    language_code: "fr".into(),
+                },
             )
         };
         let path = speak().unwrap();

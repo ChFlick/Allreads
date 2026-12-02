@@ -42,9 +42,11 @@ interface Speech {
     /**
      * Speaks `text`, replacing anything being spoken. `voiceName` is the voice
      * chosen in Settings, or `null` for the best installed one; `rate` is 1.0
-     * for normal speed. `id` comes back through [speaking].
+     * for normal speed. `id` comes back through [speaking]. `context` is the
+     * sentence a single word was met in, so an online voice says it as it
+     * sounds there; empty for a whole sentence.
      */
-    suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult
+    suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String, context: String = ""): SpeakResult
 
     fun stop()
 

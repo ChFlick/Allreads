@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::{
     check_status, http_agent, language_part, read, Audio, SpeechError, SpeechRequest, VoiceInfo,
-    VoiceProvider,
+    VoiceModel, VoiceProvider,
 };
 
 /// ElevenLabs' API.
@@ -51,7 +51,22 @@ impl VoiceProvider for ElevenLabs {
         } else {
             request.model.trim()
         };
-        let body = json!({ "text": request.text, "model_id": model });
+        let mut body = json!({ "text": request.text, "model_id": model });
+        // A word alone gives the model nothing to go on: the text around it
+        // in its sentence sets how it sounds.
+        if let Some((before, after)) = around(request.context, request.text) {
+            if !before.is_empty() {
+                body["previous_text"] = json!(before);
+            }
+            if !after.is_empty() {
+                body["next_text"] = json!(after);
+            }
+        }
+        // Only the v2.5 models can be told the language (others refuse it);
+        // without it a lone word may be read as English.
+        if model.contains("v2_5") && !request.language.is_empty() {
+            body["language_code"] = json!(language_part(request.language));
+        }
         let (status, bytes) = read(
             self.agent
                 .post(format!(
@@ -116,4 +131,60 @@ impl VoiceProvider for ElevenLabs {
         }
         self.voices("").map(|_| ())
     }
+
+    /// The models that can speak text, with the languages each speaks.
+    fn models(&self) -> Result<Vec<VoiceModel>, SpeechError> {
+        let (status, bytes) = read(
+            self.agent
+                .get(format!("{}/models", self.base_url))
+                .header("xi-api-key", &self.key)
+                .call(),
+        )?;
+        check_status(status, &bytes)?;
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|e| SpeechError::BadResponse(e.to_string()))?;
+        let list = value
+            .as_array()
+            .ok_or_else(|| SpeechError::BadResponse("no model list".into()))?;
+        Ok(list
+            .iter()
+            .filter(|model| model["can_do_text_to_speech"].as_bool().unwrap_or(true))
+            .filter_map(|model| {
+                Some(VoiceModel {
+                    id: model["model_id"].as_str()?.to_string(),
+                    name: model["name"].as_str().unwrap_or("").to_string(),
+                    description: model["description"].as_str().unwrap_or("").to_string(),
+                    languages: model["languages"]
+                        .as_array()
+                        .map(|languages| {
+                            languages
+                                .iter()
+                                .filter_map(|l| l["language_id"].as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                })
+            })
+            .collect())
+    }
+}
+
+/// The parts of `context` before and after `text` (found in any case), or
+/// `None` when there is no context or the text is not in it.
+fn around<'a>(context: &'a str, text: &str) -> Option<(&'a str, &'a str)> {
+    let context_trimmed = context.trim();
+    let text = text.trim();
+    if context_trimmed.is_empty() || text.is_empty() || context_trimmed == text {
+        return None;
+    }
+    let at = context_trimmed.to_lowercase().find(&text.to_lowercase())?;
+    // Lower-casing can change byte lengths (rarely); stay on character boundaries.
+    let end = at + text.len();
+    if !context_trimmed.is_char_boundary(at)
+        || !context_trimmed.is_char_boundary(end)
+        || end > context_trimmed.len()
+    {
+        return Some((context_trimmed, ""));
+    }
+    Some((context_trimmed[..at].trim(), context_trimmed[end..].trim()))
 }

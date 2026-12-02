@@ -16,6 +16,7 @@ fun describe(error: Throwable): String = when (error) {
     is AllreadsException.DictionaryInvalid -> AppText.get(R.string.this_dictionary_file_cannot_be)
     is AllreadsException.AiKeyRejected -> AppText.get(R.string.ai_key_rejected)
     is AllreadsException.VoiceKeyRejected -> AppText.get(R.string.voice_key_rejected)
+    is AllreadsException.VoiceMissingPermission -> AppText.get(R.string.voice_missing_permission, error.reason)
     is AllreadsException.VoiceNoCredits -> AppText.get(R.string.voice_no_credits)
     is AllreadsException.VoiceRateLimited -> AppText.get(R.string.voice_busy)
     is AllreadsException.VoiceUnavailable -> AppText.get(R.string.voice_unavailable)

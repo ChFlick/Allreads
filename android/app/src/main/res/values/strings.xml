@@ -594,4 +594,8 @@
     <string name="voice_check_ok">It works.</string>
     <string name="voice_check">Check the server</string>
     <string name="voice_name_placeholder">The voice\'s name on the server, e.g. ff_siwis</string>
+    <string name="voice_missing_permission">The key lacks a permission: %1$s</string>
+    <string name="voice_model_usual">Usual (%1$s)</string>
+    <string name="elevenlabs_permissions">When you create the key, allow: Text to Speech (Access) to read aloud, Voices (Read) to list the voices, and Models (Read) to list the models. Nothing else is needed.</string>
+    <string name="elevenlabs_models_hint">Every voice works with every model. Multilingual v2 sounds most natural for sentences; Flash and Turbo v2.5 are faster and can be told the book\'s language, which helps single words.</string>
 </resources>

@@ -80,7 +80,7 @@ class AndroidSpeech(
             .sortedWith(compareBy({ !it.localeTag.equals(localeTag, true) }, { !it.offline }, { it.name }))
     }
 
-    override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult {
+    override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String, context: String): SpeakResult {
         val tts = started() ?: return SpeakResult.Unavailable
         val voice = pickVoice(voices(localeTag), localeTag, voiceName)
         if (voice != null) {

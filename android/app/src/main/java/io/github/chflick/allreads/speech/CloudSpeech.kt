@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import uniffi.allreads_ffi.SpeechInput
 import uniffi.allreads_ffi.VoiceService
 
 /** Why an online voice cannot speak yet: no key, or no voice to use. */
@@ -64,7 +65,7 @@ class CloudSpeech(
      * Speaks [text] with the voice chosen for its language (else the service's
      * first), at [rate]. Fails with the service's error, or [VoiceNotReady].
      */
-    suspend fun speak(engine: SpeechEngine, settings: AppSettings, text: String, localeTag: String, rate: Float, id: String) {
+    suspend fun speak(engine: SpeechEngine, settings: AppSettings, text: String, localeTag: String, rate: Float, id: String, context: String = "") {
         val service = service(engine, settings) ?: throw VoiceNotReady("Set the speech server's address in Settings → Read aloud.")
         val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else throw VoiceNotReady("Add a ${engine.label} key in Settings → Read aloud.")
         val language = localeTag.substringBefore('-').lowercase()
@@ -72,7 +73,7 @@ class CloudSpeech(
             ?: voices(engine, settings, localeTag).firstOrNull()?.name
             ?: throw VoiceNotReady("Choose a ${engine.label} voice in Settings → Read aloud.")
         val model = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }
-        val path = repository.speakToFile(service, key, voice, model, language, text)
+        val path = repository.speakToFile(service, key, SpeechInput(text, context, voice, model, language))
         withContext(Dispatchers.Main) { play(path, rate, id) }
     }
 

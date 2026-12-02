@@ -32,12 +32,12 @@ class SpeechRouter(
         return runCatching { cloud.voices(current.speechEngine, current, localeTag) }.getOrDefault(emptyList())
     }
 
-    override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult {
+    override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String, context: String): SpeakResult {
         val current = settings.settings.value
         if (current.speechEngine == SpeechEngine.Phone) return phone.speak(text, localeTag, voiceName, rate, id)
         phone.stop()
         return try {
-            cloud.speak(current.speechEngine, current, text, localeTag, rate, id)
+            cloud.speak(current.speechEngine, current, text, localeTag, rate, id, context)
             notice = null
             SpeakResult.Started
         } catch (cancelled: CancellationException) {
