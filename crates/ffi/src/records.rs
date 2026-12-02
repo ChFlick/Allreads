@@ -186,6 +186,10 @@ pub struct CardInput {
     pub source_book: String,
     pub source_chapter: String,
     pub notes: String,
+    /// The form met in the sentence when it is not the word itself ("lisait"
+    /// for a card of "lire"); empty for the word itself.
+    #[uniffi(default = "")]
+    pub form: String,
 }
 
 impl From<CardInput> for CardFields {
@@ -197,6 +201,7 @@ impl From<CardInput> for CardFields {
             source_book: card.source_book,
             source_chapter: card.source_chapter,
             notes: card.notes,
+            form: card.form,
         }
     }
 }
@@ -214,6 +219,9 @@ pub struct SavedCard {
     pub notes: String,
     /// Where it stands with `AnkiDroid`.
     pub anki: CardAnkiState,
+    /// The form met in the sentence, if it is not the word itself.
+    #[uniffi(default = "")]
+    pub form: String,
 }
 
 /// Where a card stands with `AnkiDroid`.
@@ -238,6 +246,7 @@ impl From<Card> for SavedCard {
             source_book: card.fields.source_book,
             source_chapter: card.fields.source_chapter,
             notes: card.fields.notes,
+            form: card.fields.form,
             anki: match card.anki {
                 CardAnki::NotSent => CardAnkiState::NotSent,
                 CardAnki::Waiting => CardAnkiState::Waiting,

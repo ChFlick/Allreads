@@ -19,6 +19,9 @@ pub struct CardFields {
     pub source_book: String,
     pub source_chapter: String,
     pub notes: String,
+    /// The form met in the sentence when it is not the word itself
+    /// ("lisait" on a card of "lire"); empty for the word itself.
+    pub form: String,
 }
 
 /// What the Words screen shows of a word's cards: how many there are and
@@ -53,7 +56,7 @@ pub struct Card {
 }
 
 const COLUMNS: &str = "id, term_id, meaning, sentence, sentence_translation, source_book, \
-     source_chapter, notes, \
+     source_chapter, notes, form, \
      EXISTS (SELECT 1 FROM anki_note n WHERE n.card_id = card.id), \
      EXISTS (SELECT 1 FROM anki_outbox o WHERE o.card_id = card.id)";
 
@@ -133,7 +136,7 @@ impl Database {
     pub fn update_card(&self, card_id: i64, fields: &CardFields) -> Result<(), DbError> {
         let changed = self.conn().execute(
             "UPDATE card SET meaning = ?2, sentence = ?3, sentence_translation = ?4,
-                 source_book = ?5, source_chapter = ?6, notes = ?7
+                 source_book = ?5, source_chapter = ?6, notes = ?7, form = ?8
              WHERE id = ?1",
             params![
                 card_id,
@@ -143,6 +146,7 @@ impl Database {
                 fields.source_book.trim(),
                 fields.source_chapter.trim(),
                 fields.notes.trim(),
+                fields.form.trim(),
             ],
         )?;
         require_one_changed(changed, || format!("card {card_id}"))?;
@@ -261,8 +265,8 @@ pub(crate) fn insert_card(
 ) -> rusqlite::Result<i64> {
     conn.query_row(
         "INSERT INTO card (term_id, meaning, sentence, sentence_translation, source_book,
-             source_chapter, notes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             source_chapter, notes, form)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          RETURNING id",
         params![
             term_id,
@@ -272,6 +276,7 @@ pub(crate) fn insert_card(
             fields.source_book.trim(),
             fields.source_chapter.trim(),
             fields.notes.trim(),
+            fields.form.trim(),
         ],
         |row| row.get(0),
     )
@@ -297,8 +302,9 @@ fn card_from_row(row: &Row) -> rusqlite::Result<Card> {
             source_book: row.get(5)?,
             source_chapter: row.get(6)?,
             notes: row.get(7)?,
+            form: row.get(8)?,
         },
-        anki: match (row.get::<_, bool>(8)?, row.get::<_, bool>(9)?) {
+        anki: match (row.get::<_, bool>(9)?, row.get::<_, bool>(10)?) {
             (_, true) => CardAnki::Waiting,
             (true, false) => CardAnki::Sent,
             (false, false) => CardAnki::NotSent,

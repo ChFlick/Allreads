@@ -1325,7 +1325,25 @@ impl App {
     /// # Errors
     /// Returns `Database` if the database cannot be read.
     pub fn pending_anki_notes(&self) -> Result<Vec<AnkiNote>, AllreadsError> {
-        Ok(allreads_core::anki::pending_notes(&*self.db()?)?
+        // A card met as a form ("lisait" of "lire") describes the form: its
+        // grammar from the offline dictionary, with the base form behind a tap.
+        let describe = |form: &allreads_core::anki::FormOnCard| -> Option<String> {
+            let base = form.base.trim().to_lowercase();
+            let readings = self
+                .with_dictionary(&form.language_code, |dict| dict.lookup(&form.form_key))
+                .ok()
+                .flatten()
+                .and_then(|lookup| {
+                    lookup
+                        .forms
+                        .into_iter()
+                        .find(|f| f.lemma.trim().to_lowercase() == base)
+                        .map(|f| allreads_core::dictionary::describe_readings(&f.tags))
+                })
+                .unwrap_or_default();
+            Some(allreads_core::anki::form_field(&readings, &form.base))
+        };
+        Ok(allreads_core::anki::pending_notes(&*self.db()?, &describe)?
             .into_iter()
             .map(AnkiNote::from)
             .collect())
@@ -1931,6 +1949,30 @@ mod tests {
     }
 
     #[test]
+    fn a_card_made_from_a_form_is_described_on_its_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let word = app
+            .save_term(input("lire", WordStatus::Learning { level: 2 }))
+            .unwrap();
+        app.add_card(
+            word.id,
+            CardInput {
+                meaning: "was reading".into(),
+                sentence: "Elle lisait chaque papier.".into(),
+                form: "lisait".into(),
+                ..CardInput::default()
+            },
+        )
+        .unwrap();
+        let note = app.pending_anki_notes().unwrap().remove(0);
+        assert_eq!(note.fields[0], "lisait");
+        // Without the offline dictionary there is no grammar, only the base form behind the tap.
+        assert!(note.fields[1].contains("<summary>Base form</summary><b>lire</b>"));
+        assert_eq!(app.cards_for_term(word.id).unwrap()[0].form, "lisait");
+    }
+
+    #[test]
     fn cards_are_added_listed_edited_and_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let app = new_app(&dir);
@@ -1995,7 +2037,7 @@ mod tests {
                     sentence_translation: "The man stopped.".into(),
                     source_book: "Le Livre".into(),
                     source_chapter: "Un".into(),
-                    notes: String::new(),
+                    ..CardInput::default()
                 }),
                 ..input("homme", WordStatus::Learning { level: 1 })
             })
@@ -2096,7 +2138,7 @@ mod tests {
                     sentence_translation: "The man stopped.".into(),
                     source_book: "Le Livre".into(),
                     source_chapter: "Un".into(),
-                    notes: String::new(),
+                    ..CardInput::default()
                 }),
                 ..input("homme", WordStatus::Learning { level: 1 })
             })

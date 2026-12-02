@@ -88,6 +88,7 @@ text-align: center; color: #1b1b1b; background: #fdfcf9; }
 .word { font-size: 26px; font-weight: bold; margin-top: 8px; }
 .translation { font-size: 20px; margin-top: 4px; }
 .lemma { color: #666; font-size: 16px; }
+.lemma summary { cursor: pointer; }
 .sentence-translation { color: #555; font-style: italic; margin-top: 12px; }
 .source { color: #999; font-size: 13px; margin-top: 16px; }
 .nightMode.card, .night_mode .card { color: #eee; background: #1e1e1e; }
@@ -122,12 +123,25 @@ pub fn build_note(
     rules: &LanguageRules,
     queue_id: i64,
     note_id: Option<i64>,
+    lemma_field: Option<String>,
 ) -> AnkiNote {
     let fields: &CardFields = &card.fields;
-    let sentence = if fields.sentence.trim().is_empty() {
-        format!("<b>{}</b>", escape_html(&term.display_text))
+    // A card made from a form ("lisait" on "lire") shows and marks the form.
+    let form = fields.form.trim();
+    let shown = if form.is_empty() {
+        term.display_text.as_str()
     } else {
-        bold_word(&fields.sentence, &term.text, rules)
+        form
+    };
+    let key = if form.is_empty() {
+        term.text.clone()
+    } else {
+        rules.term_key(form)
+    };
+    let sentence = if fields.sentence.trim().is_empty() {
+        format!("<b>{}</b>", escape_html(shown))
+    } else {
+        bold_word(&fields.sentence, &key, rules)
     };
     let source = match (fields.source_book.trim(), fields.source_chapter.trim()) {
         ("", _) => String::new(),
@@ -145,8 +159,8 @@ pub fn build_note(
         language_code: term.language_code.clone(),
         note_id,
         fields: vec![
-            escape_html(&term.display_text),
-            escape_html(term.lemma.as_deref().unwrap_or("")),
+            escape_html(shown),
+            lemma_field.unwrap_or_else(|| escape_html(term.lemma.as_deref().unwrap_or(""))),
             escape_html(&fields.meaning),
             sentence,
             escape_html(&fields.sentence_translation),
@@ -154,6 +168,58 @@ pub fn build_note(
         ],
         tags,
     }
+}
+
+/// A card's form and its base form, for describing the form on the note:
+/// "lisait" of "lire", from a family card or from a form saved on its own
+/// with its dictionary form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormOnCard {
+    pub language_code: String,
+    /// The form's term key ("lisait").
+    pub form_key: String,
+    /// The base form as written ("lire").
+    pub base: String,
+}
+
+/// The form and base form of a card, if its word is met as a form: a card
+/// made from a form of its word, or a word saved with another dictionary form.
+fn form_on_card(term: &Term, card: &Card, rules: &LanguageRules) -> Option<FormOnCard> {
+    let form = card.fields.form.trim();
+    if !form.is_empty() {
+        let form_key = rules.term_key(form);
+        return (form_key != term.text).then(|| FormOnCard {
+            language_code: term.language_code.clone(),
+            form_key,
+            base: term.display_text.clone(),
+        });
+    }
+    let lemma = term
+        .lemma
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())?;
+    (rules.term_key(lemma) != term.text).then(|| FormOnCard {
+        language_code: term.language_code.clone(),
+        form_key: term.text.clone(),
+        base: lemma.to_string(),
+    })
+}
+
+/// The Lemma field for a form: its grammar ("imperfect indicative, 3rd
+/// sg."), with the base form hidden until tapped, so the learner can guess it
+/// first. Without the grammar the tap just says "Base form".
+#[must_use]
+pub fn form_field(readings: &str, base: &str) -> String {
+    let summary = if readings.trim().is_empty() {
+        "Base form".to_string()
+    } else {
+        escape_html(readings.trim())
+    };
+    format!(
+        "<details class=\"base\"><summary>{summary}</summary><b>{}</b></details>",
+        escape_html(base)
+    )
 }
 
 /// The sentence, HTML-escaped, with every occurrence of the term in bold: a
@@ -227,7 +293,10 @@ fn escape_html(text: &str) -> String {
 ///
 /// # Errors
 /// Returns a database error if a statement fails.
-pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
+pub fn pending_notes(
+    db: &Database,
+    describe: &dyn Fn(&FormOnCard) -> Option<String>,
+) -> Result<Vec<AnkiNote>, DbError> {
     // `None` marks a language that could not be loaded.
     let mut rules: HashMap<String, Option<LanguageRules>> = HashMap::new();
     let mut notes = Vec::new();
@@ -249,12 +318,14 @@ pub fn pending_notes(db: &Database) -> Result<Vec<AnkiNote>, DbError> {
             continue;
         };
         let note_id = db.anki_link(card.id)?.map(|link| link.note_id);
+        let lemma_field = form_on_card(&term, &card, term_rules).and_then(|form| describe(&form));
         notes.push(build_note(
             &term,
             &card,
             term_rules,
             queued.queue_id,
             note_id,
+            lemma_field,
         ));
     }
     Ok(notes)
@@ -297,10 +368,55 @@ mod tests {
                 sentence_translation: "The man stopped.".into(),
                 source_book: "Le Comte de Monte-Cristo".into(),
                 source_chapter: "Chapitre I".into(),
-                notes: String::new(),
+                ..CardFields::default()
             }),
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_card_made_from_a_form_teaches_the_form() {
+        let db = db();
+        let lire = db
+            .save_term(&NewTerm {
+                language_code: "fr".into(),
+                text: "lire".into(),
+                lemma: None,
+                status: Status::Learning(2),
+                translation: "to read".into(),
+                parent_id: None,
+                first_card: None,
+            })
+            .unwrap();
+        db.add_card(
+            lire,
+            &CardFields {
+                meaning: "was reading".into(),
+                sentence: "Elle lisait chaque papier.".into(),
+                form: "lisait".into(),
+                ..CardFields::default()
+            },
+        )
+        .unwrap();
+        let described = |form: &FormOnCard| {
+            assert_eq!(
+                (form.form_key.as_str(), form.base.as_str()),
+                ("lisait", "lire")
+            );
+            Some(form_field("imperfect indicative, 3rd sg.", &form.base))
+        };
+        let note = pending_notes(&db, &described).unwrap().remove(0);
+        assert_eq!(note.fields[0], "lisait");
+        assert_eq!(note.fields[3], "Elle <b>lisait</b> chaque papier.");
+        assert_eq!(
+            note.fields[1],
+            "<details class=\"base\"><summary>imperfect indicative, 3rd sg.</summary><b>lire</b></details>"
+        );
+        // A word that is its own base form has nothing to describe.
+        assert_eq!(
+            form_field("", "lire"),
+            "<details class=\"base\"><summary>Base form</summary><b>lire</b></details>"
+        );
     }
 
     #[test]
@@ -331,7 +447,7 @@ mod tests {
             Status::Learning(2),
             "L’Homme s’arrêta, puis un homme rit.",
         );
-        let notes = pending_notes(&db).unwrap();
+        let notes = pending_notes(&db, &|_| None).unwrap();
         assert_eq!(notes.len(), 1);
         let note = &notes[0];
         assert_eq!(note.term_id, id);
@@ -348,7 +464,7 @@ mod tests {
     fn note_snapshot() {
         let db = db();
         save(&db, "lit", Status::Learning(1), "Il lit un livre.");
-        let note = pending_notes(&db).unwrap().remove(0);
+        let note = pending_notes(&db, &|_| None).unwrap().remove(0);
         insta::assert_debug_snapshot!((note.fields, note.tags));
     }
 
@@ -376,7 +492,7 @@ mod tests {
             fields,
             anki: CardAnki::default(),
         };
-        let note = build_note(&term, &card, &builtin("fr"), 1, Some(9));
+        let note = build_note(&term, &card, &builtin("fr"), 1, Some(9), None);
         assert_eq!(note.fields[1], "&lt;chat&gt;");
         assert_eq!(note.fields[2], "cat &amp; &quot;kitty&quot;");
         assert_eq!(note.fields[3], "Le <b>chat</b> &lt;i&gt;dort&lt;/i&gt;.");
@@ -402,7 +518,7 @@ mod tests {
             fields: CardFields::default(),
             anki: CardAnki::default(),
         };
-        let note = build_note(&term, &card, &builtin("fr"), 1, None);
+        let note = build_note(&term, &card, &builtin("fr"), 1, None, None);
         assert_eq!(note.fields[3], "<b>Chat</b>");
         assert_eq!(note.fields[5], "");
         assert_eq!(note.tags, ["allreads", "fr"]);
@@ -412,15 +528,18 @@ mod tests {
     fn a_pushed_note_leaves_the_queue_and_is_updated_next_time() {
         let db = db();
         let id = save(&db, "homme", Status::Learning(2), "Un homme.");
-        let queue_id = pending_notes(&db).unwrap()[0].queue_id;
+        let queue_id = pending_notes(&db, &|_| None).unwrap()[0].queue_id;
         let card = db.cards_for_term(id).unwrap()[0].id;
         db.record_anki_push(card, queue_id, 1001, 7).unwrap();
-        assert!(pending_notes(&db).unwrap().is_empty());
+        assert!(pending_notes(&db, &|_| None).unwrap().is_empty());
         // Editing the card queues it again, now as an update of note 1001.
         let mut fields = db.card(card).unwrap().unwrap().fields;
         fields.notes = "edited".into();
         db.update_card(card, &fields).unwrap();
-        assert_eq!(pending_notes(&db).unwrap()[0].note_id, Some(1001));
+        assert_eq!(
+            pending_notes(&db, &|_| None).unwrap()[0].note_id,
+            Some(1001)
+        );
     }
 
     #[test]

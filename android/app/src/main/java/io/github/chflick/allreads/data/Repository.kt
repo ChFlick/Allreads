@@ -189,7 +189,7 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
 
     /** The same card as this one, with the given meaning or notes. */
     fun SavedCard.asInput(meaning: String = this.meaning, notes: String = this.notes): CardInput =
-        CardInput(meaning, sentence, sentenceTranslation, sourceBook, sourceChapter, notes)
+        CardInput(meaning, sentence, sentenceTranslation, sourceBook, sourceChapter, notes, form)
 
     suspend fun forgetTerm(languageCode: String, text: String): Boolean =
         io { app.forgetTerm(languageCode, text) }

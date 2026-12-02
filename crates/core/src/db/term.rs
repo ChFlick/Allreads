@@ -426,9 +426,9 @@ impl Database {
         transaction.execute(
             "INSERT INTO forgotten_card
                  (language_code, text, meaning, sentence, sentence_translation, source_book,
-                  source_chapter, notes, note_id, deck_id, was_queued)
+                  source_chapter, notes, form, note_id, deck_id, was_queued)
              SELECT ?1, ?2, c.meaning, c.sentence, c.sentence_translation, c.source_book,
-                    c.source_chapter, c.notes, l.note_id, l.deck_id,
+                    c.source_chapter, c.notes, c.form, l.note_id, l.deck_id,
                     EXISTS (SELECT 1 FROM anki_outbox o WHERE o.card_id = c.id)
              FROM card c LEFT JOIN anki_note l ON l.card_id = c.id
              WHERE c.term_id = ?3
@@ -518,7 +518,7 @@ impl Database {
         let cards: Vec<(CardFields, Option<i64>, Option<i64>, bool)> = {
             let mut statement = transaction.prepare(
                 "SELECT meaning, sentence, sentence_translation, source_book, source_chapter,
-                        notes, note_id, deck_id, was_queued
+                        notes, note_id, deck_id, was_queued, form
                  FROM forgotten_card WHERE language_code = ?1 AND text = ?2 ORDER BY id",
             )?;
             let rows = statement.query_map(params![language_code, key], |row| {
@@ -530,6 +530,7 @@ impl Database {
                         source_book: row.get(3)?,
                         source_chapter: row.get(4)?,
                         notes: row.get(5)?,
+                        form: row.get(9)?,
                     },
                     row.get(6)?,
                     row.get(7)?,
@@ -1086,6 +1087,7 @@ mod tests {
             source_book: "Un".into(),
             source_chapter: "I".into(),
             notes: "a rare one".into(),
+            form: String::new(),
         });
         let id = db.save_term(&word).unwrap();
         db.link_anki_note(id, 1001, 77).unwrap();

@@ -396,6 +396,27 @@ Steps, each with its check:
 3. **Publish.** Run the Dictionaries workflow; check "rigole", "est", "lisait", "perdue" in the drawer.
    - **Done when** the new dictionary is published and the drawer shows those four correctly (phone check).
 
+### Word families (planned 2026-12-02)
+
+**Goal.** A form ("lisait") is treated as part of its dictionary form's family ("lire"): its level is the family's, and its cards are the family's cards, so a learner has one word per family. Anki cards made from a form teach the form: the grammar shows, and the base form is revealed on a tap. On `feature/word-families`.
+
+**Decisions (2026-12-02, design A):**
+1. In the drawer, a form coloured through its dictionary form shows "Form of **lire** · to read". The level chips change the dictionary form ("Level of lire and its forms"); an "Only this form" switch, off by default, saves the form as its own word instead.
+2. Cards for a form go to the dictionary form, and remember the form met (`card.form`). The sentence marks the form; the Anki note's Word is the form.
+3. The form is described in the existing **Lemma** field ("imperfect indicative, 3rd sg." with the base form behind a tap, an HTML `<details>`), because AnkiDroid's API cannot add a field to an existing note type: old notes get it when they are sent again, and no second note type is needed.
+4. Words lists forms saved on their own under their dictionary form when that is saved, as it does for the vocabulary check's forms.
+5. "Mark the rest of this chapter as known" already leaves out forms coloured through their word.
+
+**Steps:**
+1. **Core: the form on a card.** Migration V23 adds `card.form` (empty: the word itself). The note's Word is the form when set, and the sentence marks the form. `pending_notes` takes a describer for the Lemma field, so the FFI can use the offline dictionary.
+   - **Done when** core tests show a card of "lire" made from "lisait" yields Word "lisait", the sentence with "lisait" in bold, and a Lemma field with the grammar and "lire" behind a `<details>`.
+2. **FFI: readings for the note.** `pending_anki_notes` looks up the form in the offline dictionary and describes it ("imperfect indicative, 3rd sg."); without a dictionary, just the base form behind the tap. `CardInput`/`SavedCard` carry `form`.
+   - **Done when** an FFI test with the test dictionary yields the described Lemma field.
+3. **Android: drawer.** For a form coloured through its word: the family line, the chips acting on the dictionary form, the "Only this form" switch, and the sentence card showing and adding the dictionary form's cards with the form.
+   - **Done when** screenshots show it and, on the phone, saving a level on "lisait" changes "lire".
+4. **Core: Words grouping.** Forms saved on their own are grouped under their saved dictionary form, like the vocabulary check's forms.
+   - **Done when** core tests show a saved "lisait" with dictionary form "lire" listed under "lire".
+
 ### Explain with AI (planned 2026-12-01)
 
 **Goal.** Explain a word, a selected phrase or a whole sentence: a literal rendering, the natural translation, why they differ, the grammar that matters here, and whether it is an idiom, saying or set phrase (with its register and a near-equivalent). Opt-in: nothing is sent without a key and a tap. On `feature/explain`.
