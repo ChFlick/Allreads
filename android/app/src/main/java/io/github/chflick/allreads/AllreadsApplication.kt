@@ -8,6 +8,7 @@ import io.github.chflick.allreads.data.Repository
 import io.github.chflick.allreads.data.Services
 import io.github.chflick.allreads.speech.AndroidSpeech
 import io.github.chflick.allreads.speech.CloudSpeech
+import io.github.chflick.allreads.speech.SpeechLists
 import io.github.chflick.allreads.speech.SpeechRouter
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.github.chflick.allreads.data.SettingsStore
@@ -38,7 +39,7 @@ class AllreadsApplication : Application() {
             settings = settings,
             apiKeys = apiKeys,
             anki = AnkiDroidBridge(this),
-            speech = SpeechRouter(phone, CloudSpeech(repository, apiKeys, speaking), settings, speaking),
+            speech = SpeechRouter(phone, CloudSpeech(repository, apiKeys, speaking, SpeechLists(cacheDir)), settings, speaking),
         )
     }
 }

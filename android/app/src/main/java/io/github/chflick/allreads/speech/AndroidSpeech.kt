@@ -28,6 +28,11 @@ class AndroidSpeech(
     private var ready = CompletableDeferred<Boolean>()
     private var engineInUse: String? = null
 
+    /** The voice (or language) and speed last given to the engine, to set them only when they change. */
+    private var voiceSet: String? = null
+    private var rateSet: Float? = null
+    private val voicesByTag = mutableMapOf<String, List<SpeechVoice>>()
+
     /** The engine chosen now, started if it is not yet. */
     private fun current(): TextToSpeech {
         val wanted = engine()
@@ -37,6 +42,9 @@ class AndroidSpeech(
         val started = CompletableDeferred<Boolean>()
         ready = started
         engineInUse = wanted
+        voiceSet = null
+        rateSet = null
+        voicesByTag.clear()
         val listener = TextToSpeech.OnInitListener { status -> started.complete(status == TextToSpeech.SUCCESS) }
         val created = if (wanted.isBlank()) TextToSpeech(context, listener) else TextToSpeech(context, listener, wanted)
         created.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -82,15 +90,28 @@ class AndroidSpeech(
 
     override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String, context: String): SpeakResult {
         val tts = started() ?: return SpeakResult.Unavailable
-        val voice = pickVoice(voices(localeTag), localeTag, voiceName)
+        // The engine's voice list is long to read each time; keep it per language.
+        val listed = voicesByTag[localeTag] ?: voices(localeTag).also { if (it.isNotEmpty()) voicesByTag[localeTag] = it }
+        val voice = pickVoice(listed, localeTag, voiceName)
+        // Setting the voice or speed again makes some engines reload it, which sounds
+        // choppy for short words: only change them when they differ.
         if (voice != null) {
-            tts.voices.orEmpty().firstOrNull { it.name == voice.name }?.let { tts.voice = it }
-        } else {
+            if (voice.name != voiceSet) {
+                tts.voices.orEmpty().firstOrNull { it.name == voice.name }?.let {
+                    tts.voice = it
+                    voiceSet = voice.name
+                }
+            }
+        } else if (localeTag != voiceSet) {
             // Some engines list no voices but still speak the language.
             val result = tts.setLanguage(Locale.forLanguageTag(localeTag))
             if (result < TextToSpeech.LANG_AVAILABLE) return SpeakResult.NoVoice
+            voiceSet = localeTag
         }
-        tts.setSpeechRate(rate)
+        if (rate != rateSet) {
+            tts.setSpeechRate(rate)
+            rateSet = rate
+        }
         val queued = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
         return if (queued == TextToSpeech.SUCCESS) SpeakResult.Started else SpeakResult.Unavailable
     }

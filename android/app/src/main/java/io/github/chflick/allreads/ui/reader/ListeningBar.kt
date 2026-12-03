@@ -1,8 +1,7 @@
 package io.github.chflick.allreads.ui.reader
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +29,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,17 +45,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.data.AppSettings
-import io.github.chflick.allreads.ui.HeadphonesIcon
+import io.github.chflick.allreads.data.SpeechEngine
+import io.github.chflick.allreads.ui.AppText
+import io.github.chflick.allreads.ui.settings.SettingsDropdown
+import io.github.chflick.allreads.ui.settings.SwitchSetting
 import io.github.chflick.allreads.ui.PauseIcon
 import io.github.chflick.allreads.ui.SkipNextIcon
 import io.github.chflick.allreads.ui.SkipPreviousIcon
-
-/** The speeds the bar's speed button steps through. */
-private val listeningSpeeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
-
-/** The next speed after [rate], back to the slowest after the fastest. */
-internal fun nextSpeed(rate: Float): Float =
-    listeningSpeeds.firstOrNull { it > rate + 0.01f } ?: listeningSpeeds.first()
 
 /**
  * The controls at the bottom of the reader while listening: a thin line for
@@ -66,7 +60,6 @@ internal fun nextSpeed(rate: Float): Float =
  * close on the right. Above them, "Back to the voice" when the page no longer
  * follows the sentence being read, with an arrow towards it.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListeningBar(
     listening: ListeningState,
@@ -118,12 +111,7 @@ fun ListeningBar(
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .combinedClickable(
-                                        onClick = { actions.onSpeed(nextSpeed(rate)) },
-                                        onLongClick = { speedOpen = true },
-                                        onClickLabel = stringResource(R.string.change_speed),
-                                        onLongClickLabel = stringResource(R.string.choose_speed),
-                                    ),
+                                    .clickable(onClickLabel = stringResource(R.string.choose_speed)) { speedOpen = true },
                             ) {
                                 Text(speedLabel(rate), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                             }
@@ -193,25 +181,52 @@ fun ListeningBar(
 private fun speedLabel(rate: Float): String = "${((rate * 100).roundToInt() / 100f).toString().trimEnd('0').trimEnd('.')}×"
 
 /**
- * The listening options in the reader's ⋮ menu, under a "Listening" heading
- * so they read as audio options; the same as in the listening bar's menu.
+ * The listening options, in a sheet from the reader's ⋮ menu (like "Text and
+ * page"): what happens at a chapter's end, saying sentences twice, the pause
+ * between sentences, this book's speed, and the phone's voice for listening.
  */
 @Composable
-fun ListeningMenuSection(settings: AppSettings, actions: ReaderActions) {
-    HorizontalDivider()
-    Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(HeadphonesIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
-        Text(stringResource(R.string.listening), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+fun ListeningOptions(
+    settings: AppSettings,
+    rate: Float,
+    actions: ReaderActions,
+    onPause: (Float) -> Unit,
+    onListenWithPhone: (Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var chosen by remember(rate) { mutableFloatStateOf(rate) }
+        Text(stringResource(R.string.listening_this_book_speed) + " · " + speedLabel(chosen), style = MaterialTheme.typography.labelLarge)
+        Slider(
+            value = chosen,
+            onValueChange = { chosen = (it * 20).roundToInt() / 20f },
+            onValueChangeFinished = { actions.onSpeed(chosen) },
+            valueRange = AppSettings.speechRates,
+            steps = 19,
+        )
+        val pauses = listOf(0f to R.string.listen_pause_none, 0.3f to R.string.listen_pause_short, 0.6f to R.string.listen_pause_medium, 1f to R.string.listen_pause_long)
+        SettingsDropdown(
+            label = stringResource(R.string.listen_pause),
+            selected = stringResource(pauses.minBy { kotlin.math.abs(it.first - settings.listenPause) }.second),
+            options = pauses.map { AppText.get(it.second) to it.first },
+            onSelect = onPause,
+        )
+        SwitchSetting(
+            title = stringResource(R.string.stop_at_the_end_of_the_chapter),
+            checked = settings.listenStopAtChapterEnd,
+            onCheckedChange = actions.onStopAtChapterEnd,
+        )
+        SwitchSetting(
+            title = stringResource(R.string.say_each_sentence_twice),
+            checked = settings.listenTwice,
+            onCheckedChange = actions.onListenTwice,
+        )
+        if (settings.speechEngine != SpeechEngine.Phone) {
+            SwitchSetting(
+                title = stringResource(R.string.listen_with_phone_voice),
+                description = stringResource(R.string.listen_with_phone_voice_summary),
+                checked = settings.listenWithPhone,
+                onCheckedChange = onListenWithPhone,
+            )
+        }
     }
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.stop_at_the_end_of_the_chapter)) },
-        trailingIcon = { Checkbox(checked = settings.listenStopAtChapterEnd, onCheckedChange = null) },
-        onClick = { actions.onStopAtChapterEnd(!settings.listenStopAtChapterEnd) },
-    )
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.say_each_sentence_twice)) },
-        trailingIcon = { Checkbox(checked = settings.listenTwice, onCheckedChange = null) },
-        onClick = { actions.onListenTwice(!settings.listenTwice) },
-    )
-    HorizontalDivider()
 }

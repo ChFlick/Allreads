@@ -25,6 +25,8 @@ class CloudSpeech(
     private val repository: Repository,
     private val apiKeys: ApiKeyStore,
     private val speaking: MutableStateFlow<String?>,
+    /** Voice lists kept on disk, so the voice picker shows them at once; null in tests. */
+    private val lists: SpeechLists? = null,
 ) {
     private var player: MediaPlayer? = null
 
@@ -66,10 +68,19 @@ class CloudSpeech(
         if (!fresh) voiceLists[cacheKey]?.let { return it }
         // OpenRouter has no voice list: a voice id (e.g. from Fish Audio) is typed, or none.
         if (engine == SpeechEngine.OpenRouter) return emptyList()
+        val diskKey = "voices:$cacheKey"
+        if (!fresh) {
+            lists?.read(diskKey, SpeechLists.DAY_MILLIS)?.let { rows ->
+                val stored = rows.filter { it.size >= 3 }.map { SpeechVoice(it[0], it[1], offline = false, label = it[2]) }
+                voiceLists[cacheKey] = stored
+                return stored
+            }
+        }
         val voices = repository.voiceList(service, key, language).map { voice ->
             SpeechVoice(voice.id, voice.language ?: localeTag, offline = false, label = voice.name.ifBlank { voice.id })
         }
         voiceLists[cacheKey] = voices
+        lists?.write(diskKey, voices.map { listOf(it.name, it.localeTag, it.label) })
         return voices
     }
 

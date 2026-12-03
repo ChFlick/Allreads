@@ -48,7 +48,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
@@ -137,6 +137,7 @@ fun ReaderScreen(
 ) {
     var showTextSettings by rememberSaveable { mutableStateOf(false) }
     var showContents by rememberSaveable { mutableStateOf(false) }
+    var showListening by rememberSaveable { mutableStateOf(false) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val speaking by viewModel.speaking.collectAsStateWithLifecycle()
     val listening by viewModel.listening.collectAsStateWithLifecycle()
@@ -248,6 +249,7 @@ fun ReaderScreen(
             onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
             onSpeed = viewModel::setSpeechRate,
             onRepeat = viewModel::repeatSentence,
+            onListeningOptions = { showListening = true },
             onListenTwice = viewModel::setListenTwice,
             listeningRate = viewModel::listeningRate,
         ),
@@ -263,6 +265,24 @@ fun ReaderScreen(
             },
             onDismiss = { showContents = false },
         )
+    }
+    if (showListening) {
+        ModalBottomSheet(onDismissRequest = { showListening = false }) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp).verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.listening), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+                ListeningOptions(
+                    settings = settings,
+                    rate = viewModel.listeningRate(settings),
+                    actions = ReaderActions(
+                        onSpeed = viewModel::setSpeechRate,
+                        onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
+                        onListenTwice = viewModel::setListenTwice,
+                    ),
+                    onPause = viewModel::setListenPause,
+                    onListenWithPhone = viewModel::setListenWithPhone,
+                )
+            }
+        }
     }
     if (showTextSettings && textSettings != null) {
         ModalBottomSheet(onDismissRequest = { showTextSettings = false }) {
@@ -347,32 +367,15 @@ private fun SentenceRow(
         2 -> style.copy(fontSize = style.fontSize * 1.3f, fontWeight = FontWeight.SemiBold)
         else -> style.copy(fontSize = style.fontSize * 1.15f, fontWeight = FontWeight.SemiBold)
     }
-    // The sentence being read aloud is tinted; the list does not scroll.
-    // A warm amber, like the level colours, that suits the Sepia and Black pages too;
-    // it fades from one sentence to the next.
-    val tint by animateColorAsState(
-        if (playing) ListeningTint.copy(alpha = if (dark) 0.20f else 0.22f) else ListeningTint.copy(alpha = 0f),
-        animationSpec = tween(250),
-        label = "sentence tint",
-    )
+    // The sentence being read aloud: an amber bar in the margin and a faint wash behind
+    // the text only (not the buttons), quiet enough that the words' level colours stay
+    // readable; both fade from one sentence to the next.
+    val shown by animateFloatAsState(if (playing) 1f else 0f, animationSpec = tween(250), label = "sentence highlight")
+    val wash = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.07f else 0.045f)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = if (row.startsBlock) 22.dp else 0.dp)
-            // Drawn a little outside the row, so the tint has room around the letters
-            // without moving the text.
-            .drawBehind {
-                if (tint.alpha == 0f) return@drawBehind
-                val outX = 8.dp.toPx()
-                val top = if (joinedAbove) 0f else 4.dp.toPx()
-                val bottom = if (joinedBelow) 0f else 4.dp.toPx()
-                drawRoundRect(
-                    color = tint,
-                    topLeft = androidx.compose.ui.geometry.Offset(-outX, -top),
-                    size = androidx.compose.ui.geometry.Size(size.width + outX, size.height + top + bottom),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
-                )
-            },
+            .padding(top = if (row.startsBlock) 22.dp else 0.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
@@ -381,6 +384,26 @@ private fun SentenceRow(
                 style = rowStyle,
                 onTextLayout = { layout = it },
                 modifier = Modifier
+                    // Drawn outside the text's bounds, so the highlight has room without moving it.
+                    .drawBehind {
+                        if (shown == 0f) return@drawBehind
+                        val padX = 8.dp.toPx()
+                        val top = if (joinedAbove) 0f else 3.dp.toPx()
+                        val bottom = if (joinedBelow) 0f else 3.dp.toPx()
+                        drawRoundRect(
+                            color = wash.copy(alpha = wash.alpha * shown),
+                            topLeft = androidx.compose.ui.geometry.Offset(-padX, -top),
+                            size = androidx.compose.ui.geometry.Size(size.width + 2 * padX, size.height + top + bottom),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                        )
+                        val bar = 3.dp.toPx()
+                        drawRoundRect(
+                            color = ListeningTint.copy(alpha = shown),
+                            topLeft = androidx.compose.ui.geometry.Offset(-padX - bar - 3.dp.toPx(), -top),
+                            size = androidx.compose.ui.geometry.Size(bar, size.height + top + bottom),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(bar / 2),
+                        )
+                    }
                     .drawBehind {
                         layout?.let { textLayout ->
                             selection?.let { tokens ->
@@ -671,6 +694,8 @@ data class ReaderActions(
     val onStopAtChapterEnd: (Boolean) -> Unit = {},
     val onSpeed: (Float) -> Unit = {},
     val onRepeat: () -> Unit = {},
+    /** Opens the listening options sheet. */
+    val onListeningOptions: () -> Unit = {},
     val onListenTwice: (Boolean) -> Unit = {},
     /** The book's listening speed. */
     val listeningRate: (AppSettings) -> Float = { it.speechRate },
@@ -774,7 +799,13 @@ fun ReaderContent(
                                     },
                                 )
                             }
-                            ListeningMenuSection(settings, actions)
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.listening)) },
+                                onClick = {
+                                    menuOpen = false
+                                    actions.onListeningOptions()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.mark_the_rest_of_this)) },
                                 onClick = {

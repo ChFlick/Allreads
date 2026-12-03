@@ -300,7 +300,7 @@
     <string name="note_type">Note type %1$s</string>
     <string name="could_not_load_dictionaries">Could not load the list of dictionaries.</string>
     <string name="field_n">Field %1$s</string>
-    <string name="contents">Contents</string>
+    <string name="contents">Table of contents</string>
     <string name="reading_now">Reading</string>
     <string name="word_forgotten">%1$s forgotten</string>
     <string name="word_level_change">%1$s: %2$s</string>
@@ -632,7 +632,8 @@
     <string name="repeat_the_sentence">Repeat the sentence</string>
     <string name="say_each_sentence_twice">Say each sentence twice</string>
     <string name="listening">Listening</string>
-    <string name="change_speed">Change speed</string>
     <string name="choose_speed">Choose a speed</string>
     <string name="speed_value">Speed %1$s</string>
+    <string name="voice_models_loading">Loading the models…</string>
+    <string name="listening_this_book_speed">Speed for this book</string>
 </resources>

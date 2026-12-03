@@ -49,8 +49,8 @@ sealed interface SharedImport {
 /** Everything the screens need, created once by the application. */
 class Services(
     val repository: Repository,
-    /** For the dictionary downloads' temporary files. */
-    cacheDir: java.io.File,
+    /** For the dictionary downloads' temporary files and lists cached from voice services. */
+    val cacheDir: java.io.File,
     val settings: SettingsStore,
     val apiKeys: ApiKeyStore,
     val anki: AnkiBridge,

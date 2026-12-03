@@ -226,6 +226,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     fun setStopAtChapterEnd(stop: Boolean) = services.settings.update { it.copy(listenStopAtChapterEnd = stop) }
 
+    fun setListenPause(seconds: Float) = services.settings.update { it.copy(listenPause = seconds) }
+
+    fun setListenWithPhone(phone: Boolean) = services.settings.update { it.copy(listenWithPhone = phone) }
+
     fun setListenTwice(twice: Boolean) = services.settings.update { it.copy(listenTwice = twice) }
 
     fun repeatSentence() = listener.repeatSentence()
