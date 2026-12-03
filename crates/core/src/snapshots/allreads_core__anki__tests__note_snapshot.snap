@@ -10,6 +10,7 @@ expression: "(note.fields, note.tags)"
         "Il <b>lit</b> un livre.",
         "The man stopped.",
         "Le Comte de Monte-Cristo — Chapitre I",
+        "",
     ],
     [
         "allreads",

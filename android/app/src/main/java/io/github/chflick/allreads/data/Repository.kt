@@ -223,7 +223,17 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     override suspend fun waitingCount(): Int = io { app.pendingAnkiCount().toInt() }
 
     override suspend fun recordPush(note: AnkiNote, noteId: Long, deckId: Long) =
-        io { app.recordAnkiPush(note.cardId, note.queueId, noteId, deckId) }
+        io { app.recordAnkiPush(note.cardId, note.queueId, noteId, deckId, note.version) }
+
+    override suspend fun setCardAudio(cardId: Long, audio: String) = io { app.setCardAudio(cardId, audio) }
+
+    override suspend fun recreateNotes(): List<Long> = io { app.recreateAnkiNotes() }
+
+    suspend fun cardsWaitingForAudio(): Int = io { app.cardsWaitingForAudio().toInt() }
+
+    suspend fun sendWaitingWithoutAudio() = io { app.sendWaitingWithoutAudio() }
+
+    suspend fun ankiNoteCount(): Int = io { app.ankiNoteCount().toInt() }
 
     override suspend fun recordFailure(note: AnkiNote) = io { app.recordAnkiFailure(note.cardId) }
 
@@ -238,8 +248,8 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     override suspend fun setModelId(languageCode: String, modelId: Long) =
         io { app.setAnkiModelId(languageCode, modelId) }
 
-    override suspend fun noteType(languageCode: String, includeWordCard: Boolean): AnkiNoteType =
-        io { app.ankiNoteType(languageCode, includeWordCard) }
+    override suspend fun noteType(languageCode: String, includeWordCard: Boolean, version: Int): AnkiNoteType =
+        io { app.ankiNoteType(languageCode, includeWordCard, version.toUByte()) }
 
     override suspend fun installed(): List<InstalledDictionary> = io { app.installedDictionaries() }
 

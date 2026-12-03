@@ -83,6 +83,12 @@ pub struct Preferences {
     pub listen_twice: bool,
     /// Listening speed per book (book id → rate); a book without one uses `speech_rate`.
     pub listen_rates: BTreeMap<String, f32>,
+    /// Anki cards carry a recording of their sentence.
+    pub anki_audio: bool,
+    /// Who records the cards' sentences (a `speech_engine` value); empty for the read-aloud engine.
+    pub anki_audio_engine: String,
+    /// When that voice cannot record: `Phone` (use the phone's voice) or `Wait` (keep the card queued).
+    pub anki_audio_fallback: String,
     /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
     /// `OpenRouter` or `Local`.
     pub speech_engine: String,
@@ -134,6 +140,9 @@ impl Default for Preferences {
             listen_pause: 0.3,
             listen_twice: false,
             listen_rates: BTreeMap::new(),
+            anki_audio: false,
+            anki_audio_engine: String::new(),
+            anki_audio_fallback: "Phone".into(),
             speech_engine: "Phone".into(),
             phone_engine: String::new(),
             cloud_voices: BTreeMap::new(),

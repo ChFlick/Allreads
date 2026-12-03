@@ -4,6 +4,8 @@ import io.github.chflick.allreads.anki.AnkiAccess
 import io.github.chflick.allreads.anki.FORGOTTEN_TAG
 import io.github.chflick.allreads.anki.AnkiNoteTypes
 import io.github.chflick.allreads.anki.AnkiSync
+import io.github.chflick.allreads.anki.CardAudioSettings
+import io.github.chflick.allreads.anki.CardRecorder
 import io.github.chflick.allreads.anki.SyncResult
 import io.github.chflick.allreads.anki.SyncStore
 import kotlinx.coroutines.runBlocking
@@ -19,9 +21,25 @@ class FakeQueue : SyncStore {
     val failures = mutableMapOf<Long, Int>()
 
     /** Queues a card: its id doubles as the note's queue id, and its sentence is the Sentence field. */
-    fun save(cardId: Long, word: String, translation: String, sentence: String = "<b>$word</b>") {
+    fun save(cardId: Long, word: String, translation: String, sentence: String = "<b>$word</b>", version: Int = 1) {
+        val audio = audios[cardId]
+        val fields = listOf(word, "", translation, sentence, "", "") + if (version > 1) listOf(audio.orEmpty()) else emptyList()
         queue[cardId] = AnkiNote(cardId, cardId = cardId, queueId = cardId, languageCode = "fr", noteId = links[cardId],
-            fields = listOf(word, "", translation, sentence, "", ""), tags = listOf("allreads", "fr"))
+            fields = fields, tags = listOf("allreads", "fr"), version = version.toUByte(),
+            audioText = sentence.replace(Regex("<[^>]+>"), ""), needsAudio = version > 1 && audio == null)
+    }
+
+    /** Recordings saved per card. */
+    val audios = mutableMapOf<Long, String>()
+    override suspend fun setCardAudio(cardId: Long, audio: String) {
+        audios[cardId] = audio
+    }
+
+    override suspend fun recreateNotes(): List<Long> {
+        val ids = links.values.toList()
+        links.clear()
+        audios.clear()
+        return ids
     }
 
     override suspend fun deckId() = deck
@@ -46,7 +64,7 @@ class FakeQueue : SyncStore {
 class AnkiSyncTest {
     private val anki = FakeAnki()
     private val queue = FakeQueue()
-    private val sync = AnkiSync(anki, AnkiNoteTypes(anki, FakeStore()), queue) { false }
+    private val sync = AnkiSync(anki, AnkiNoteTypes(anki, FakeStore()), queue, includeWordCard = { false })
 
     @Test
     fun aSavedWordBecomesOneCardInTheChosenDeck() = runBlocking {
@@ -180,5 +198,96 @@ class AnkiSyncTest {
         assertEquals(2, anki.notes.size)
         assertEquals("reads a book", anki.notes.getValue(second).fields[2])
         assertEquals("bed", anki.notes.getValue(queue.links.getValue(1)).fields[2])
+    }
+
+    /** A recorder that writes a small file, or fails (the cards' voice, or also the phone's). */
+    private class FakeRecorder(val dir: java.io.File) : CardRecorder {
+        var failVoice = false
+        var failPhone = false
+        val recorded = mutableListOf<Pair<String, Boolean>>()
+        override suspend fun record(text: String, languageCode: String, phone: Boolean): java.io.File {
+            if (if (phone) failPhone else failVoice) error("cannot record")
+            recorded += text to phone
+            return java.io.File.createTempFile("card", ".mp3", dir).apply { writeText(text) }
+        }
+    }
+
+    private fun audioSync(recorder: CardRecorder, wait: Boolean) = AnkiSync(
+        anki, AnkiNoteTypes(anki, FakeStore()), queue,
+        includeWordCard = { false },
+        recorder = recorder,
+        audioSettings = { CardAudioSettings(enabled = true, wait = wait) },
+    )
+
+    @Test
+    fun aNewCardIsSentWithItsRecordingWhichIsNotMadeAgainAfterAnEdit() = runBlocking {
+        val recorder = FakeRecorder(kotlin.io.path.createTempDirectory().toFile())
+        val sync = audioSync(recorder, wait = false)
+        queue.save(1, "homme", "man", "Un <b>homme</b>.", version = 2)
+        assertEquals(SyncResult.Done(pushed = 1, failed = 0), sync.drain())
+        val sound = anki.notes.values.single().fields.last()
+        assert(sound.startsWith("[sound:allreads-1-")) { sound }
+        assertEquals(listOf("Un homme." to false), recorder.recorded)
+        assertEquals("Allreads v2 (fr)", anki.noteTypes[anki.notes.values.single().noteTypeId]?.name)
+
+        // Edited: sent again with the same sound, nothing recorded.
+        queue.save(1, "homme", "human", "Un <b>homme</b>.", version = 2)
+        sync.drain()
+        assertEquals(1, recorder.recorded.size)
+        assertEquals(sound, anki.notes.values.single().fields.last())
+    }
+
+    @Test
+    fun aFailingVoiceFallsBackToThePhone() = runBlocking {
+        val recorder = FakeRecorder(kotlin.io.path.createTempDirectory().toFile()).apply { failVoice = true }
+        audioSync(recorder, wait = false).drain()
+        queue.save(2, "homme", "man", "Un homme.", version = 2)
+        audioSync(recorder, wait = false).drain()
+        assertEquals(listOf("Un homme." to true), recorder.recorded)
+        assert(anki.notes.values.single().fields.last().startsWith("[sound:"))
+    }
+
+    @Test
+    fun aFailingVoiceKeepsTheCardQueuedWhenSetToWait() = runBlocking {
+        val recorder = FakeRecorder(kotlin.io.path.createTempDirectory().toFile()).apply { failVoice = true }
+        queue.save(3, "homme", "man", "Un homme.", version = 2)
+        assertEquals(SyncResult.Done(pushed = 0, failed = 0), audioSync(recorder, wait = true).drain())
+        assert(anki.notes.isEmpty())
+        assertEquals(1, queue.queue.size)
+        // The voice works again: the card goes, with its sound.
+        recorder.failVoice = false
+        audioSync(recorder, wait = true).drain()
+        assert(queue.queue.isEmpty())
+        assert(anki.notes.values.single().fields.last().startsWith("[sound:"))
+    }
+
+    @Test
+    fun aVersionOneNoteGetsNoRecording() = runBlocking {
+        val recorder = FakeRecorder(kotlin.io.path.createTempDirectory().toFile())
+        queue.save(4, "homme", "man")
+        audioSync(recorder, wait = true).drain()
+        assert(recorder.recorded.isEmpty())
+        assertEquals(6, anki.notes.values.single().fields.size)
+    }
+
+    @Test
+    fun recreatingDeletesTheNotesAndSendsTheCardsAgain() = runBlocking {
+        queue.save(5, "homme", "man", "Un homme.", version = 1)
+        sync.drain()
+        val old = anki.notes.keys.single()
+        queue.save(5, "homme", "man", "Un homme.", version = 2)
+        queue.queue.clear()
+        // What recreating queues: the same card as a new v2 note.
+        val recreating = object : SyncStore by queue {
+            override suspend fun recreateNotes(): List<Long> {
+                val ids = queue.recreateNotes()
+                queue.save(5, "homme", "man", "Un homme.", version = 2)
+                return ids
+            }
+        }
+        val deleted = AnkiSync(anki, AnkiNoteTypes(anki, FakeStore()), recreating, includeWordCard = { false }).recreate()
+        assertEquals(1, deleted)
+        assert(old !in anki.notes)
+        assertEquals(7, anki.notes.values.single().fields.size)
     }
 }

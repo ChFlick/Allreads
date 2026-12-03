@@ -68,6 +68,15 @@ class FakeAnki : AnkiBridge {
     }
     override fun noteTags(noteId: Long) = notes[noteId]?.tags
     override fun deleteNotes(noteIds: Collection<Long>) = noteIds.count { notes.remove(it) != null }
+
+    /** Media handed over, by the name AnkiDroid gave. */
+    val media = mutableMapOf<String, java.io.File>()
+    var refuseMedia = false
+    override fun addMedia(file: java.io.File, preferredName: String): String? {
+        if (refuseMedia) return null
+        media[preferredName] = file
+        return "[sound:$preferredName]"
+    }
 }
 
 class FakeStore : NoteTypeStore {
@@ -76,9 +85,9 @@ class FakeStore : NoteTypeStore {
     override suspend fun setModelId(languageCode: String, modelId: Long) {
         ids[languageCode] = modelId
     }
-    override suspend fun noteType(languageCode: String, includeWordCard: Boolean) = AnkiNoteType(
-        name = "Allreads ($languageCode)",
-        fields = listOf("Word"),
+    override suspend fun noteType(languageCode: String, includeWordCard: Boolean, version: Int) = AnkiNoteType(
+        name = if (version > 1) "Allreads v$version ($languageCode)" else "Allreads ($languageCode)",
+        fields = if (version > 1) listOf("Word", "Audio") else listOf("Word"),
         cards = emptyList(),
         css = "",
     )
@@ -91,8 +100,8 @@ class AnkiNoteTypesTest {
 
     @Test
     fun createsTheNoteTypeOnceAndRemembersIt() = runBlocking {
-        val id = noteTypes.ensure("fr", deckId = 1, includeWordCard = false)
-        assertEquals(id, noteTypes.ensure("fr", deckId = 1, includeWordCard = false))
+        val id = noteTypes.ensure("fr", deckId = 1, includeWordCard = false, version = 1)
+        assertEquals(id, noteTypes.ensure("fr", deckId = 1, includeWordCard = false, version = 1))
         assertEquals(1, anki.noteTypes.size)
         assertEquals(id, store.ids["fr"])
         assertEquals("Allreads (fr)", anki.noteTypes[id]?.name)
@@ -100,9 +109,9 @@ class AnkiNoteTypesTest {
 
     @Test
     fun recreatesANoteTypeDeletedInAnki() = runBlocking {
-        val first = noteTypes.ensure("fr", 1, false)
+        val first = noteTypes.ensure("fr", 1, false, 1)
         anki.noteTypes.clear()
-        val second = noteTypes.ensure("fr", 1, false)
+        val second = noteTypes.ensure("fr", 1, false, 1)
         assertEquals(1, anki.noteTypes.size)
         assertEquals(second, store.ids["fr"])
         assert(first != second)
@@ -110,22 +119,22 @@ class AnkiNoteTypesTest {
 
     @Test
     fun languagesGetTheirOwnNoteType() = runBlocking {
-        noteTypes.ensure("fr", 1, false)
-        noteTypes.ensure("de", 1, false)
+        noteTypes.ensure("fr", 1, false, 1)
+        noteTypes.ensure("de", 1, false, 1)
         assertEquals(2, anki.noteTypes.size)
     }
 
     @Test
     fun aNoteTypeLeftFromAnEarlierInstallIsReused() = runBlocking {
-        val old = noteTypes.ensure("fr", 1, false)
+        val old = noteTypes.ensure("fr", 1, false, 1)
         store.ids.clear()
-        assertEquals(old, noteTypes.ensure("fr", 1, false))
+        assertEquals(old, noteTypes.ensure("fr", 1, false, 1))
         assertEquals(1, anki.noteTypes.size)
     }
 
     @Test
     fun concurrentCallsCreateOneNoteType() = runBlocking {
-        val ids = (1..5).map { async(Dispatchers.Default) { noteTypes.ensure("fr", 1, false) } }.awaitAll()
+        val ids = (1..5).map { async(Dispatchers.Default) { noteTypes.ensure("fr", 1, false, 1) } }.awaitAll()
         assertEquals(1, ids.toSet().size)
         assertEquals(1, anki.noteTypes.size)
     }
@@ -133,7 +142,7 @@ class AnkiNoteTypesTest {
     @Test
     fun aRefusalStoresNothing() = runBlocking {
         anki.refuse = true
-        assertNull(noteTypes.ensure("fr", 1, false))
+        assertNull(noteTypes.ensure("fr", 1, false, 1))
         assertNull(store.ids["fr"])
     }
 }

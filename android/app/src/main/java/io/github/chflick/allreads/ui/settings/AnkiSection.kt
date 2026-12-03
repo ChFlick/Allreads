@@ -177,6 +177,7 @@ fun AnkiSection(services: Services) {
                 checked = settings.ankiWordCard,
                 onCheckedChange = { on -> services.settings.update { it.copy(ankiWordCard = on) } },
             )
+            CardAudioSection(services)
         }
     }
     WaitingWords(services, state.access)

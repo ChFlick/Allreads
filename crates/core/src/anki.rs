@@ -47,6 +47,40 @@ pub struct NoteType {
 /// The note type for `language`: a sentence card, plus a word card if asked.
 /// The `{{tts}}` tag needs a fixed locale, which is why there is one note type
 /// per language.
+/// The field the second version of the note type adds: the sentence's recording.
+pub const AUDIO_FIELD: &str = "Audio";
+
+/// The note type version new notes are sent as.
+pub const CURRENT_VERSION: u8 = 2;
+
+/// The note type for a language in a version. Version 1 is "Allreads
+/// (Language)", where the question speaks with `AnkiDroid`'s own voice;
+/// version 2, "Allreads v2 (Language)", adds an Audio field with the
+/// sentence's recording, played on the question instead (`AnkiDroid`'s voice
+/// only while a card has none). The word card plays it on its answer.
+#[must_use]
+pub fn note_type_version(
+    language: &LanguagePreset,
+    include_word_card: bool,
+    version: u8,
+) -> NoteType {
+    let mut note_type = note_type(language, include_word_card);
+    if version < 2 {
+        return note_type;
+    }
+    let locale = language.tts_locale.replace('-', "_");
+    note_type.name = format!("Allreads v2 ({})", language.name);
+    note_type.fields.push(AUDIO_FIELD.to_string());
+    note_type.cards[0].front = format!(
+        "<div class=\"sentence\">{{{{Sentence}}}}</div>\n\
+         {{{{#Audio}}}}{{{{Audio}}}}{{{{/Audio}}}}{{{{^Audio}}}}{{{{tts {locale}:Sentence}}}}{{{{/Audio}}}}"
+    );
+    if let Some(word) = note_type.cards.get_mut(1) {
+        word.back.push_str("\n{{Audio}}");
+    }
+    note_type
+}
+
 #[must_use]
 pub fn note_type(language: &LanguagePreset, include_word_card: bool) -> NoteType {
     // Anki writes locales with an underscore: fr_FR, not fr-FR.
@@ -107,9 +141,16 @@ pub struct AnkiNote {
     pub queue_id: i64,
     pub language_code: String,
     pub note_id: Option<i64>,
-    /// In [`FIELDS`] order; text is HTML-escaped.
+    /// In [`FIELDS`] order (and [`AUDIO_FIELD`] last for version 2); text is HTML-escaped.
     pub fields: Vec<String>,
     pub tags: Vec<String>,
+    /// The note type version this note goes as: the one it was sent as
+    /// before, or [`CURRENT_VERSION`] for a new note.
+    pub version: u8,
+    /// The sentence as plain text, for the recording.
+    pub audio_text: String,
+    /// A version 2 note whose card has no recording yet but has a sentence.
+    pub needs_audio: bool,
 }
 
 /// Builds a note for a term from one of its cards. The word is found in the
@@ -167,6 +208,9 @@ pub fn build_note(
             escape_html(&source),
         ],
         tags,
+        version: 1,
+        audio_text: fields.sentence.trim().to_string(),
+        needs_audio: false,
     }
 }
 
@@ -351,16 +395,29 @@ pub fn pending_notes(
         let Some(term_rules) = &rules[&term.language_code] else {
             continue;
         };
-        let note_id = db.anki_link(card.id)?.map(|link| link.note_id);
+        let link = db.anki_link(card.id)?;
         let lemma_field = form_on_card(&term, &card, term_rules).and_then(|form| describe(&form));
-        notes.push(build_note(
+        let mut note = build_note(
             &term,
             &card,
             term_rules,
             queued.queue_id,
-            note_id,
+            link.as_ref().map(|link| link.note_id),
             lemma_field,
-        ));
+        );
+        // A note keeps the note type it was sent as; new notes go as the current one.
+        let version = link.map_or(CURRENT_VERSION, |link| link.version);
+        if version >= 2 {
+            let audio = db.card_audio(card.id)?;
+            note.needs_audio = audio.is_empty() && !note.audio_text.is_empty();
+            note.fields.push(if audio == crate::db::anki::NO_AUDIO {
+                String::new()
+            } else {
+                audio
+            });
+        }
+        note.version = version;
+        notes.push(note);
     }
     Ok(notes)
 }
@@ -559,12 +616,101 @@ mod tests {
     }
 
     #[test]
+    fn version_two_adds_the_audio_field_and_plays_it_on_the_question() {
+        let v2 = note_type_version(&french_preset(), true, 2);
+        assert_eq!(v2.name, "Allreads v2 (French)");
+        assert_eq!(v2.fields.last().map(String::as_str), Some(AUDIO_FIELD));
+        assert_eq!(v2.fields.len(), FIELDS.len() + 1);
+        let front = &v2.cards[0].front;
+        assert!(front.contains("{{#Audio}}{{Audio}}{{/Audio}}"), "{front}");
+        assert!(
+            front.contains("{{^Audio}}{{tts fr_FR:Sentence}}{{/Audio}}"),
+            "{front}"
+        );
+        assert!(v2.cards[1].back.contains("{{Audio}}"));
+        assert_eq!(
+            note_type_version(&french_preset(), true, 1),
+            note_type(&french_preset(), true)
+        );
+    }
+
+    #[test]
+    fn a_new_note_waits_for_its_recording_which_then_never_changes() {
+        let db = db();
+        let id = save(&db, "homme", Status::Learning(2), "Un homme.");
+        let note = pending_notes(&db, &|_| None).unwrap().remove(0);
+        assert_eq!(note.version, CURRENT_VERSION);
+        assert_eq!(note.fields.len(), FIELDS.len() + 1);
+        assert_eq!(note.fields[6], "");
+        assert_eq!(note.audio_text, "Un homme.");
+        assert!(note.needs_audio);
+        assert_eq!(db.cards_waiting_for_audio().unwrap(), 1);
+
+        let card = db.cards_for_term(id).unwrap()[0].id;
+        db.set_card_audio(card, "[sound:allreads-1.mp3]").unwrap();
+        db.record_anki_push(card, note.queue_id, 1001, 7, 2)
+            .unwrap();
+        // An edit sends the note again, with the same recording.
+        let mut fields = db.card(card).unwrap().unwrap().fields;
+        fields.sentence = "Un autre homme.".into();
+        db.update_card(card, &fields).unwrap();
+        let again = pending_notes(&db, &|_| None).unwrap().remove(0);
+        assert_eq!(again.version, 2);
+        assert_eq!(again.fields[6], "[sound:allreads-1.mp3]");
+        assert!(!again.needs_audio);
+    }
+
+    #[test]
+    fn a_note_sent_as_version_one_stays_version_one() {
+        let db = db();
+        let id = save(&db, "homme", Status::Learning(2), "Un homme.");
+        let queue_id = pending_notes(&db, &|_| None).unwrap()[0].queue_id;
+        let card = db.cards_for_term(id).unwrap()[0].id;
+        db.record_anki_push(card, queue_id, 1001, 7, 1).unwrap();
+        db.queue_for_anki(card).unwrap();
+        let note = pending_notes(&db, &|_| None).unwrap().remove(0);
+        assert_eq!(note.version, 1);
+        assert_eq!(note.fields.len(), FIELDS.len());
+        assert!(!note.needs_audio);
+    }
+
+    #[test]
+    fn waiting_cards_can_go_without_audio() {
+        let db = db();
+        save(&db, "homme", Status::Learning(2), "Un homme.");
+        db.send_waiting_without_audio().unwrap();
+        let note = pending_notes(&db, &|_| None).unwrap().remove(0);
+        assert!(!note.needs_audio);
+        assert_eq!(note.fields[6], "");
+        assert_eq!(db.cards_waiting_for_audio().unwrap(), 0);
+    }
+
+    #[test]
+    fn recreating_forgets_the_notes_and_queues_their_cards_as_new_ones() {
+        let db = db();
+        let id = save(&db, "homme", Status::Learning(2), "Un homme.");
+        let note = pending_notes(&db, &|_| None).unwrap().remove(0);
+        let card = db.cards_for_term(id).unwrap()[0].id;
+        db.set_card_audio(card, "[sound:old.mp3]").unwrap();
+        db.record_anki_push(card, note.queue_id, 1001, 7, 1)
+            .unwrap();
+        assert!(pending_notes(&db, &|_| None).unwrap().is_empty());
+
+        assert_eq!(db.recreate_anki_notes().unwrap(), [1001]);
+        let again = pending_notes(&db, &|_| None).unwrap().remove(0);
+        assert_eq!(again.note_id, None);
+        assert_eq!(again.version, 2);
+        assert!(again.needs_audio);
+        assert_eq!(db.anki_link(card).unwrap(), None);
+    }
+
+    #[test]
     fn a_pushed_note_leaves_the_queue_and_is_updated_next_time() {
         let db = db();
         let id = save(&db, "homme", Status::Learning(2), "Un homme.");
         let queue_id = pending_notes(&db, &|_| None).unwrap()[0].queue_id;
         let card = db.cards_for_term(id).unwrap()[0].id;
-        db.record_anki_push(card, queue_id, 1001, 7).unwrap();
+        db.record_anki_push(card, queue_id, 1001, 7, 1).unwrap();
         assert!(pending_notes(&db, &|_| None).unwrap().is_empty());
         // Editing the card queues it again, now as an update of note 1001.
         let mut fields = db.card(card).unwrap().unwrap().fields;

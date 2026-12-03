@@ -18,7 +18,29 @@ interface SyncStore {
     /** Cards of words forgotten at least `minAgeSeconds` ago, to suspend now. */
     suspend fun pendingSuspends(minAgeSeconds: Int): List<Long>
     suspend fun recordSuspended(noteId: Long)
+
+    /** Saves a card's recording, once AnkiDroid has it. */
+    suspend fun setCardAudio(cardId: Long, audio: String) {}
+
+    /** Forgets the notes Allreads sent and queues their cards again; returns the note ids to delete. */
+    suspend fun recreateNotes(): List<Long> = emptyList()
 }
+
+/** Records a card's sentence to a file AnkiDroid can take. */
+interface CardRecorder {
+    /**
+     * Records [text] in the language [languageCode] with the cards' voice, or
+     * with the phone's when [phone] is set. Throws when it cannot.
+     */
+    suspend fun record(text: String, languageCode: String, phone: Boolean): java.io.File
+}
+
+/** Sentence audio on cards, from Settings. */
+data class CardAudioSettings(
+    val enabled: Boolean = false,
+    /** When the cards' voice cannot record: wait (keep the card queued) instead of using the phone's voice. */
+    val wait: Boolean = false,
+)
 
 /** How long a forgotten word's card waits before it is suspended: the Undo snackbar's time, and some. */
 const val SUSPEND_AFTER_SECONDS = 60
@@ -42,6 +64,8 @@ class AnkiSync(
     private val noteTypes: AnkiNoteTypes,
     private val store: SyncStore,
     private val includeWordCard: () -> Boolean,
+    private val recorder: CardRecorder? = null,
+    private val audioSettings: () -> CardAudioSettings = { CardAudioSettings() },
 ) {
     // Two drains at once could add the same word twice.
     private val lock = Mutex()
@@ -73,7 +97,19 @@ class AnkiSync(
         }
         var pushed = 0
         var failed = 0
-        for (note in store.pendingNotes()) {
+        val audio = audioSettings()
+        for (queued in store.pendingNotes()) {
+            var note = queued
+            if (note.needsAudio && audio.enabled && recorder != null) {
+                val sound = soundFor(note, recorder, phoneFallback = !audio.wait)
+                if (sound != null) {
+                    store.setCardAudio(note.cardId, sound)
+                    note = note.copy(fields = note.fields.dropLast(1) + sound)
+                } else if (audio.wait) {
+                    // Stays queued until its voice can record, or Settings sends it without.
+                    continue
+                }
+            }
             val noteId = runCatching { push(note, deckId) }.getOrNull()
             if (noteId != null) {
                 store.recordPush(note, noteId, deckId)
@@ -84,6 +120,36 @@ class AnkiSync(
             }
         }
         return SyncResult.Done(pushed, failed)
+    }
+
+    /**
+     * Records the note's sentence and hands it to AnkiDroid; the `[sound:…]`
+     * text, or null when neither the cards' voice nor (if allowed) the phone's could.
+     */
+    private suspend fun soundFor(note: AnkiNote, recorder: CardRecorder, phoneFallback: Boolean): String? {
+        val file = runCatching { recorder.record(note.audioText, note.languageCode, phone = false) }
+            .recoverCatching { if (phoneFallback) recorder.record(note.audioText, note.languageCode, phone = true) else throw it }
+            .getOrNull() ?: return null
+        val name = "allreads-${note.cardId}-${System.currentTimeMillis()}.${file.extension.ifBlank { "mp3" }}"
+        return runCatching { bridge.addMedia(file, name) }.getOrNull()
+            .also { runCatching { file.delete() } }
+    }
+
+    /**
+     * Recreates every note Allreads sent: deletes them in AnkiDroid and sends
+     * their cards again as new v2 notes, with audio when that is on.
+     * Returns how many notes were deleted, or null when AnkiDroid is not ready.
+     */
+    suspend fun recreate(): Int? = lock.withLock {
+        if (bridge.access() != AnkiAccess.Connected || store.deckId() == null) return@withLock null
+        val noteIds = store.recreateNotes()
+        val deleted = if (noteIds.isEmpty()) 0 else runCatching { bridge.deleteNotes(noteIds) }.getOrDefault(0)
+        try {
+            drainLocked()
+        } finally {
+            _waiting.value = runCatching { store.waitingCount() }.getOrNull()
+        }
+        deleted
     }
 
     /**
@@ -112,7 +178,7 @@ class AnkiSync(
                 if (bridge.deleteNotes(listOf(linked)) < 1) return null
             } else if (bridge.updateNote(linked, note.fields, tags)) return linked
         }
-        val noteTypeId = noteTypes.ensure(note.languageCode, deckId, includeWordCard()) ?: return null
+        val noteTypeId = noteTypes.ensure(note.languageCode, deckId, includeWordCard(), note.version.toInt()) ?: return null
         val word = note.fields.getOrNull(WORD_FIELD) ?: return null
         val sentence = note.fields.getOrNull(SENTENCE_FIELD) ?: return null
         // A card without a sentence matches nothing: an empty Sentence field is no way to tell notes apart.

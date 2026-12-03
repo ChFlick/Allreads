@@ -208,3 +208,7 @@ After the phone test, streaming stays and becomes the default. The preference wa
 ## 2026-12-02: voices behind a provider trait, phone engines chosen in the app
 
 Read aloud can use natural voices: online (ElevenLabs, Gradium) and local. Like Explain, the services sit behind a `VoiceProvider` trait in the core, which fetches and caches the audio; Kotlin only plays files. On-phone neural voices such as Maise install themselves as Android text-to-speech engines, so rather than a special integration Allreads lets the reader pick any installed engine. A local server is supported through the OpenAI-compatible `/audio/speech`, which most self-hosted voice servers offer. "Before and after a chapter" was dropped from the roadmap at the owner's request.
+
+## 2026-12-03: card audio through a second note type
+
+AnkiDroid's API cannot add a field to an existing note type, so sentence audio comes with a new note type "Allreads v2 (Language)" with an Audio field. Each sent note remembers its version; old notes keep working, and the reader can recreate all of Allreads' notes as v2. A recording, once in Anki, is never replaced, even when the voice changes. When the voice fails, the reader chooses between the phone's voice and waiting.

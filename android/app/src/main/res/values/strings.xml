@@ -636,4 +636,30 @@
     <string name="speed_value">Speed %1$s</string>
     <string name="voice_models_loading">Loading the models…</string>
     <string name="listening_this_book_speed">Speed for this book</string>
+    <string name="card_audio">Card audio</string>
+    <string name="sentence_audio_on_cards">Sentence audio on cards</string>
+    <string name="sentence_audio_on_cards_summary">New cards play a recording of their sentence on the question. Recorded once when the card is sent, then kept.</string>
+    <string name="card_voice">Voice for cards</string>
+    <string name="card_voice_same">Same as read aloud (%1$s)</string>
+    <string name="card_voice_hint">The voice, model and key are the ones set for that service under Read aloud. Online voices count each card\'s sentence against your plan.</string>
+    <string name="card_audio_fallback">If that voice cannot record</string>
+    <string name="card_audio_fallback_phone">Use the phone\'s voice</string>
+    <string name="card_audio_fallback_wait">Wait and try again later</string>
+    <plurals name="cards_waiting_for_audio">
+        <item quantity="one">%1$d card is waiting for its recording.</item>
+        <item quantity="other">%1$d cards are waiting for their recording.</item>
+    </plurals>
+    <string name="send_them_without_audio">Send them without audio</string>
+    <string name="recreate_all_cards">Recreate all cards…</string>
+    <string name="recreate_all_cards_title">Recreate all cards?</string>
+    <plurals name="recreate_all_cards_text">
+        <item quantity="one">Deletes the %1$d card Allreads put in AnkiDroid and sends it again as a new card, with the new card design and, when it is on, its sentence audio. Its review history in Anki is lost. Cards of words imported from Anki are not touched.</item>
+        <item quantity="other">Deletes the %1$d cards Allreads put in AnkiDroid and sends them again as new cards, with the new card design and, when it is on, their sentence audio. Their review history in Anki is lost. Cards of words imported from Anki are not touched.</item>
+    </plurals>
+    <string name="recreate">Recreate</string>
+    <string name="recreate_not_ready">AnkiDroid is not ready: connect it and choose a deck first.</string>
+    <plurals name="recreated_cards">
+        <item quantity="one">%1$d card recreated.</item>
+        <item quantity="other">%1$d cards recreated.</item>
+    </plurals>
 </resources>

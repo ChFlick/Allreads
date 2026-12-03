@@ -72,6 +72,12 @@ interface AnkiBridge {
 
     /** Deletes notes and their cards; returns how many were deleted. */
     fun deleteNotes(noteIds: Collection<Long>): Int
+
+    /**
+     * Hands an audio file to AnkiDroid's media folder; returns the field text
+     * to play it, `[sound:name.mp3]`, or null if AnkiDroid refused.
+     */
+    fun addMedia(file: java.io.File, preferredName: String): String? = null
 }
 
 /** The tag on cards of words forgotten in Allreads, whose cards were suspended. */

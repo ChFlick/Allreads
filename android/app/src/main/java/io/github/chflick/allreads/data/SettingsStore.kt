@@ -154,6 +154,12 @@ data class AppSettings(
     val listenTwice: Boolean = false,
     /** Listening speed per book id; a book without one uses [speechRate]. */
     val listenRates: Map<String, Float> = emptyMap(),
+    /** Anki cards carry a recording of their sentence. */
+    val ankiAudio: Boolean = false,
+    /** Who records cards (a [SpeechEngine] name); empty for the read-aloud engine. */
+    val ankiAudioEngine: String = "",
+    /** `Phone` or `Wait`: what happens when that voice cannot record. */
+    val ankiAudioFallback: String = "Phone",
     val speechEngine: SpeechEngine = SpeechEngine.Phone,
     /** The phone's text-to-speech engine (its package, e.g. Maise); empty for the phone's default. */
     val phoneEngine: String = "",
@@ -301,6 +307,9 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     listenPause = listenPause,
     listenTwice = listenTwice,
     listenRates = listenRates,
+    ankiAudio = ankiAudio,
+    ankiAudioEngine = ankiAudioEngine,
+    ankiAudioFallback = ankiAudioFallback,
     speechEngine = speechEngine.name,
     phoneEngine = phoneEngine,
     cloudVoices = cloudVoices,
@@ -348,6 +357,9 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         listenPause = listenPause.coerceIn(0f, 2f),
         listenTwice = listenTwice,
         listenRates = listenRates,
+        ankiAudio = ankiAudio,
+        ankiAudioEngine = ankiAudioEngine,
+        ankiAudioFallback = ankiAudioFallback,
         speechEngine = enumByName(speechEngine, defaults.speechEngine),
         phoneEngine = phoneEngine,
         cloudVoices = cloudVoices,

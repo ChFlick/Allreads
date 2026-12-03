@@ -65,7 +65,39 @@ class AndroidSpeech(
         return created
     }
 
-    private fun finished(id: String) = _speaking.update { if (it == id) null else it }
+    private fun finished(id: String) {
+        recordings.remove(id)?.complete(true)
+        _speaking.update { if (it == id) null else it }
+    }
+
+    /** Recordings being written by [record], by utterance id. */
+    private val recordings = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    /**
+     * Records [text] to [file] (WAV) with the voice chosen for its language,
+     * for audio on Anki cards. Returns false when the engine cannot.
+     */
+    suspend fun record(text: String, localeTag: String, voiceName: String?, file: java.io.File): Boolean {
+        val tts = started() ?: return false
+        val voice = pickVoice(voices(localeTag), localeTag, voiceName)
+        if (voice != null) {
+            tts.voices.orEmpty().firstOrNull { it.name == voice.name }?.let { tts.voice = it }
+        } else if (tts.setLanguage(Locale.forLanguageTag(localeTag)) < TextToSpeech.LANG_AVAILABLE) {
+            return false
+        }
+        // The voice set here may differ from read-aloud's: set it again before the next speak.
+        voiceSet = null
+        tts.setSpeechRate(1f)
+        rateSet = 1f
+        val id = "record:${file.name}"
+        val done = CompletableDeferred<Boolean>()
+        recordings[id] = done
+        if (tts.synthesizeToFile(text, null, file, id) != TextToSpeech.SUCCESS) {
+            recordings.remove(id)
+            return false
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(60_000) { done.await() } == true && file.length() > 0
+    }
 
     /** The chosen engine, once it has started; null if it failed to. */
     private suspend fun started(): TextToSpeech? {

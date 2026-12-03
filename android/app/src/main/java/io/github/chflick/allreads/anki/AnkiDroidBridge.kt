@@ -46,6 +46,17 @@ class AnkiDroidBridge(context: Context) : AnkiBridge {
         0,
     )
 
+    override fun addMedia(file: java.io.File, preferredName: String): String? {
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val anki = AddContentApi.getAnkiDroidPackageName(context) ?: return null
+        context.grantUriPermission(anki, uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return try {
+            api.addMediaFromUri(uri, preferredName, "audio")
+        } finally {
+            context.revokeUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     override fun addNote(noteTypeId: Long, deckId: Long, fields: List<String>, tags: Set<String>): Long? =
         api.addNote(noteTypeId, deckId, fields.toTypedArray(), tags)
 
