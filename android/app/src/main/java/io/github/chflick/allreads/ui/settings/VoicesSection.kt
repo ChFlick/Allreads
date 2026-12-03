@@ -59,6 +59,13 @@ internal fun VoiceEngineSettings(services: Services) {
     if (engine != SpeechEngine.Phone) {
         ModelChoice(services, engine)
         Text(stringResource(R.string.voice_privacy), style = MaterialTheme.typography.bodySmall)
+        // Online voices cost per character; a whole book is a lot of characters.
+        SwitchSetting(
+            title = stringResource(R.string.listen_with_phone_voice),
+            description = stringResource(R.string.listen_with_phone_voice_summary),
+            checked = settings.listenWithPhone,
+            onCheckedChange = { on -> services.settings.update { it.copy(listenWithPhone = on) } },
+        )
     }
 }
 

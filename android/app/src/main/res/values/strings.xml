@@ -610,4 +610,18 @@
     <string name="openrouter_voice_key_help">OpenRouter\'s speech models (Fish Audio, HeyGen…) use your OpenRouter key. The key saved for Explain is used unless you save another here.</string>
     <string name="openrouter_voice_models_hint">Free models are listed first. Fish Audio speaks 80+ languages and takes the language from the text. The voice is optional: leave it empty for the model\'s own, or paste a voice id from Fish Audio\'s voice library.</string>
     <string name="voice_uses_explain_key">Using the OpenRouter key saved for Explain (ends in %1$s)</string>
+    <string name="listen_to_the_book">Listen to the book</string>
+    <string name="back_to_the_voice">Back to the voice</string>
+    <string name="previous_sentence">Previous sentence</string>
+    <string name="next_sentence">Next sentence</string>
+    <string name="pause">Pause</string>
+    <string name="play">Play</string>
+    <string name="listening_options">Listening options</string>
+    <string name="stop_at_the_end_of_the_chapter">Stop at the end of the chapter</string>
+    <string name="stop_listening">Stop listening</string>
+    <string name="listening_chapter_end">End of the chapter</string>
+    <string name="listening_book_end">End of the book</string>
+    <string name="listening_characters">About %1$s characters left in this chapter with %2$s</string>
+    <string name="listen_with_phone_voice">Listen to books with the phone\'s voice</string>
+    <string name="listen_with_phone_voice_summary">Single words and sentences keep the voice above; long listening stays free.</string>
 </resources>

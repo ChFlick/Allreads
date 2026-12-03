@@ -138,6 +138,19 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun readerListening() = shot {
+        ReaderContent(
+            state = Samples.reader,
+            settings = AppSettings(),
+            speaking = null,
+            listState = LazyListState(),
+            snackbar = SnackbarHostState(),
+            actions = ReaderActions(),
+            listening = io.github.chflick.allreads.ui.reader.ListeningState(Samples.reader.rows[2].key, playing = true),
+        )
+    }
+
+    @Test
     fun wordDrawerCards() = shot {
         Column(Modifier.padding(top = 20.dp)) {
             WordSheetContent(

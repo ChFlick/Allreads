@@ -48,7 +48,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import io.github.chflick.allreads.ui.HeadphonesIcon
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -131,11 +135,19 @@ fun ReaderScreen(
     var showContents by rememberSaveable { mutableStateOf(false) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val speaking by viewModel.speaking.collectAsStateWithLifecycle()
+    val listening by viewModel.listening.collectAsStateWithLifecycle()
     val downloads by viewModel.dictionaryDownloads.collectAsStateWithLifecycle()
     val explainAvailable by viewModel.explainAvailable.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Speech stops when the reader closes.
-    DisposableEffect(Unit) { onDispose { viewModel.stopSpeaking() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopListening()
+            viewModel.stopSpeaking()
+        }
+    }
+    // Listening needs the screen: it pauses when the app goes to the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseListening() }
     // The screen stays on while a book is open.
     val view = LocalView.current
     DisposableEffect(view) {
@@ -200,6 +212,7 @@ fun ReaderScreen(
         state = state,
         settings = settings,
         speaking = speaking,
+        listening = listening,
         listState = listState,
         snackbar = snackbar,
         explainAvailable = explainAvailable,
@@ -217,6 +230,13 @@ fun ReaderScreen(
             onSpeak = viewModel::toggleSpeaking,
             onPreviousChapter = viewModel::previousChapter,
             onNextChapter = viewModel::nextChapter,
+            onListen = viewModel::listenFrom,
+            onPauseListening = viewModel::pauseListening,
+            onResumeListening = viewModel::resumeListening,
+            onSkipListening = viewModel::skipListening,
+            onStopListening = viewModel::stopListening,
+            onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
+            onSpeed = viewModel::setSpeechRate,
         ),
     )
 
@@ -597,6 +617,14 @@ data class ReaderActions(
     val onSpeak: (ReaderRow) -> Unit = {},
     val onPreviousChapter: () -> Unit = {},
     val onNextChapter: () -> Unit = {},
+    /** Starts listening at a row: the first on screen, or a sentence's play button while listening. */
+    val onListen: (ReaderRow) -> Unit = {},
+    val onPauseListening: () -> Unit = {},
+    val onResumeListening: () -> Unit = {},
+    val onSkipListening: (by: Int) -> Unit = {},
+    val onStopListening: () -> Unit = {},
+    val onStopAtChapterEnd: (Boolean) -> Unit = {},
+    val onSpeed: (Float) -> Unit = {},
 )
 
 /** The reader without its view model, so it can be shown in previews and screenshots. */
@@ -609,11 +637,32 @@ fun ReaderContent(
     listState: LazyListState,
     snackbar: SnackbarHostState,
     actions: ReaderActions,
+    /** Listening to the book: the sentence being read; null when not listening. */
+    listening: ListeningState? = null,
     /** A key for "Explain" is saved: offer it under sentence translations. */
     explainAvailable: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val textStyle = readerTextStyle(settings)
+    // While listening, the page follows the sentence being read, until the reader scrolls away.
+    var following by remember { mutableStateOf(true) }
+    val listeningKey = listening?.key
+    LaunchedEffect(listening == null) { following = true }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) following = false }
+    }
+    LaunchedEffect(listeningKey, following, state.rows) {
+        if (listeningKey == null || !following) return@LaunchedEffect
+        val index = state.rows.indexOfFirst { it.key == listeningKey }
+        if (index < 0) return@LaunchedEffect
+        val visible = listState.layoutInfo.visibleItemsInfo
+        // Keep the sentence in the upper part of the page; scroll when it nears the bottom.
+        val shown = visible.firstOrNull { it.index == index }
+        val viewport = listState.layoutInfo.viewportEndOffset
+        if (shown == null || shown.offset + shown.size > viewport * 3 / 4 || shown.offset < 0) {
+            listState.animateScrollToItem(index, scrollOffset = -viewport / 6)
+        }
+    }
     // The top bar slides away while reading down and comes back on the way up;
     // the thin progress line under it stays.
     val barScroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -647,6 +696,13 @@ fun ReaderContent(
                         }
                     },
                     actions = {
+                        if (listening == null && state.rows.isNotEmpty()) {
+                            IconButton(onClick = {
+                                state.rows.getOrNull(listState.firstVisibleItemIndex)?.let(actions.onListen)
+                            }) {
+                                Icon(HeadphonesIcon, contentDescription = stringResource(R.string.listen_to_the_book))
+                            }
+                        }
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_2))
                         }
@@ -699,6 +755,18 @@ fun ReaderContent(
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            listening?.let { now ->
+                ListeningBar(
+                    listening = now,
+                    following = following,
+                    rate = settings.speechRate,
+                    stopAtChapterEnd = settings.listenStopAtChapterEnd,
+                    actions = actions,
+                    onFollow = { following = true },
+                )
+            }
+        },
     ) { padding ->
         // A big chapter takes a moment to open; show that something is coming.
         if (state.rows.isEmpty() && state.book != null) {
@@ -724,14 +792,22 @@ fun ReaderContent(
                         explanation = state.explanations[row.key],
                         explainAvailable = explainAvailable,
                         onExplain = { fresh -> actions.onExplainSentence(row, fresh) },
-                        playing = speaking == row.key,
+                        playing = speaking == row.key || listeningKey == row.key,
                         onWord = { tokenIndex -> actions.onWord(row, tokenIndex) },
                         onRaise = { tokenIndex -> actions.onRaise(row, tokenIndex) },
                         doubleTapRaises = settings.doubleTapRaises,
                         onSelectRange = { range -> actions.onSelectRange(row, range) },
                         onTranslate = { actions.onTranslate(row) },
                         onRetryTranslation = { actions.onRetryTranslation(row) },
-                        onSpeak = { actions.onSpeak(row) },
+                        // While listening, a sentence's play button reads on from there.
+                        onSpeak = {
+                            when {
+                                listening == null -> actions.onSpeak(row)
+                                listening.key != row.key -> actions.onListen(row)
+                                listening.playing -> actions.onPauseListening()
+                                else -> actions.onResumeListening()
+                            }
+                        },
                     )
                 }
             }

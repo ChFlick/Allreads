@@ -1,6 +1,8 @@
 package io.github.chflick.allreads.ui.reader
 
 import io.github.chflick.allreads.R
+import io.github.chflick.allreads.data.AppSettings
+import io.github.chflick.allreads.data.SpeechEngine
 import io.github.chflick.allreads.ui.AppText
 import uniffi.allreads_ffi.CardInput
 import uniffi.allreads_ffi.MarkedKnown
@@ -148,6 +150,75 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     /** Running dictionary downloads, so the drawer can show progress. */
     val dictionaryDownloads: StateFlow<Map<String, DownloadState>> = services.dictionaries.downloads
     private var openJob: Job? = null
+
+    /** Reads the book aloud sentence after sentence; its state is null when not listening. */
+    private val listener = ListeningPlayer(services.speech, viewModelScope, object : ListenSource {
+        override fun sentences() = _state.value.rows.filter { it.sentence.isNotBlank() }.map { ListenItem(it.key, it.sentence) }
+
+        override suspend fun openNextChapter(): Boolean {
+            val index = _state.value.chapterIndex + 1u
+            if (index >= (_state.value.book?.chapterCount ?: 0u)) return false
+            load(index, startBlock = 0)
+            return _state.value.chapterIndex == index
+        }
+
+        override fun stopAtChapterEnd() = services.settings.settings.value.listenStopAtChapterEnd
+        override fun localeTag() = ttsLocale
+        override fun voiceName() = _state.value.book?.let { services.settings.settings.value.voices[it.languageCode] }
+        override fun rate() = services.settings.settings.value.speechRate
+
+        override fun reached(key: String) {
+            _state.value.rows.firstOrNull { it.key == key }?.let { savePosition(it.blockIndex) }
+            services.speech.takeNotice()?.let { notice -> _state.update { it.copy(message = notice) } }
+        }
+
+        override fun ended(why: ListeningEnd) {
+            services.speech.takeNotice()?.let { notice -> _state.update { it.copy(message = notice) } }
+            when (why) {
+                ListeningEnd.ChapterEnd -> _state.update { it.copy(message = AppText.get(R.string.listening_chapter_end)) }
+                ListeningEnd.BookEnd -> _state.update { it.copy(message = AppText.get(R.string.listening_book_end)) }
+                ListeningEnd.NoVoice -> _state.update { it.copy(noVoice = true) }
+                ListeningEnd.Unavailable -> _state.update { it.copy(message = AppText.get(R.string.text_to_speech_is_not)) }
+            }
+        }
+    })
+
+    /** Listening: the sentence being read and whether it plays; null when off. */
+    val listening: StateFlow<ListeningState?> = listener.state
+
+    /** Starts listening at a row (the first one on screen, or the one chosen with "Read from here"). */
+    fun listenFrom(row: ReaderRow) {
+        val wasListening = listener.state.value != null
+        listener.play(row.key)
+        if (!wasListening) noteCharacters(row)
+    }
+
+    /**
+     * Online voices are paid per character and free tiers are small: when
+     * listening starts with one, say how much of the chapter is left.
+     */
+    private fun noteCharacters(from: ReaderRow) {
+        val settings = services.settings.settings.value
+        if (settings.speechEngine == SpeechEngine.Phone || settings.listenWithPhone) return
+        val rows = _state.value.rows
+        val start = rows.indexOfFirst { it.key == from.key }.coerceAtLeast(0)
+        val characters = rows.drop(start).sumOf { it.sentence.length }
+        val rounded = if (characters >= 1000) (characters + 500) / 1000 * 1000 else characters
+        val text = java.text.NumberFormat.getIntegerInstance().format(rounded)
+        _state.update { it.copy(message = AppText.get(R.string.listening_characters, text, settings.speechEngine.label)) }
+    }
+
+    fun pauseListening() = listener.pause()
+    fun resumeListening() = listener.resume()
+    fun skipListening(by: Int) = listener.skip(by)
+    fun stopListening() = listener.stop()
+
+    fun setStopAtChapterEnd(stop: Boolean) = services.settings.update { it.copy(listenStopAtChapterEnd = stop) }
+
+    /** Changes the speed, for listening and read-aloud alike; the next sentence uses it. */
+    fun setSpeechRate(rate: Float) = services.settings.update {
+        it.copy(speechRate = rate.coerceIn(AppSettings.speechRates.start, AppSettings.speechRates.endInclusive))
+    }
     private var selectJob: Job? = null
 
     /**
@@ -164,6 +235,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         titles = emptyList()
         dictionaryTemplate = ""
         ttsLocale = ""
+        listener.stop()
         services.speech.stop()
         _state.value = ReaderState()
         openJob = viewModelScope.launch {
@@ -308,6 +380,8 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /** Opens the drawer for a tapped word, or for the saved phrase it is part of. */
     fun select(row: ReaderRow, tokenIndex: Int) {
+        // The drawer opens: listening pauses, and stays paused when it closes.
+        listener.pause()
         val token = row.content.tokens.getOrNull(tokenIndex) ?: return
         row.content.phraseRange(tokenIndex)?.let { phrase ->
             selectRange(row, phrase)
@@ -745,6 +819,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /** Reads a sentence aloud, or stops it if it is the one playing. */
     fun toggleSpeaking(row: ReaderRow) {
+        listener.stop()
         if (speaking.value == row.key) {
             services.speech.stop()
         } else {
@@ -783,7 +858,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         }
     }
 
-    override fun onCleared() = services.speech.stop()
+    override fun onCleared() {
+        listener.stop()
+        services.speech.stop()
+    }
 
     /** Reopens the chapter: the parse is cached, so only the statuses change. */
     private suspend fun reloadStatuses() {

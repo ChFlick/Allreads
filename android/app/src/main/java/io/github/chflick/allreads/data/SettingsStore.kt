@@ -144,6 +144,10 @@ data class AppSettings(
     /** "Explain" shows the answer while it is written; off waits for the whole answer. */
     val streamExplain: Boolean = true,
     val cardLayout: CardLayout = CardLayout.Regular,
+    /** Listening stops at the end of a chapter instead of going on. */
+    val listenStopAtChapterEnd: Boolean = false,
+    /** Listening uses the phone's voice even when read-aloud uses an online one. */
+    val listenWithPhone: Boolean = false,
     val speechEngine: SpeechEngine = SpeechEngine.Phone,
     /** The phone's text-to-speech engine (its package, e.g. Maise); empty for the phone's default. */
     val phoneEngine: String = "",
@@ -286,6 +290,8 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     explainInBookLanguage = explainInBookLanguage,
     explainWhole = !streamExplain,
     cardLayout = cardLayout.name,
+    listenStopAtChapterEnd = listenStopAtChapterEnd,
+    listenWithPhone = listenWithPhone,
     speechEngine = speechEngine.name,
     phoneEngine = phoneEngine,
     cloudVoices = cloudVoices,
@@ -328,6 +334,8 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         explainInBookLanguage = explainInBookLanguage,
         streamExplain = !explainWhole,
         cardLayout = enumByName(cardLayout, defaults.cardLayout),
+        listenStopAtChapterEnd = listenStopAtChapterEnd,
+        listenWithPhone = listenWithPhone,
         speechEngine = enumByName(speechEngine, defaults.speechEngine),
         phoneEngine = phoneEngine,
         cloudVoices = cloudVoices,
