@@ -63,7 +63,7 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
   - **Hide the menu item** until a book list is published or installed, if the empty screen turns out to confuse.
   - **More sources:** Gutenberg (in the same list), StoryWeaver as a beginners' shelf (check its licence and downloads), Open Library covers, and "audiobook available" from LibriVox.
 - **Vocabulary check** (planned 2026-11-27, done and merged 2026-11-29; see the plan below): a short test at setup that marks the common words the reader already knows, so a first book does not show half its words as new.
-- **Listening** (2026-11-27): a listening mode that reads the whole chapter aloud, sentence after sentence, highlighting the current sentence and following it down the page, with pause and speed (read-aloud already speaks single sentences); and audio on Anki cards: a recording of the word and the sentence saved with each card through AnkiDroid's media support.
+- **Listening** (2026-11-27, planned 2026-12-03; see the plan below): a listening mode that reads the whole chapter aloud, sentence after sentence, highlighting the current sentence and following it down the page, with pause and speed (read-aloud already speaks single sentences); and audio on Anki cards: a recording of the word and the sentence saved with each card through AnkiDroid's media support.
 - **Motivation** (2026-11-27): a reading log kept only on the phone (minutes and words read per day, a streak, books finished), next to the known-words chart; and milestones that give the count meaning, e.g. "1,000 known words: about 80 % of a typical novel", from book-list coverage.
 - **Read-along with LibriVox** (2026-11-27): LibriVox recordings name their source text, so a book from Find a book could play its audiobook while the reader follows the sentence being read.
 - **TalkBack support** (2026-11-27): make the app usable with Android's screen reader. Today the menus, buttons and lists read out, but the reader's words do not: a sentence is one drawn text, so there is nothing for TalkBack to tap, and swipes and double taps have no spoken equivalent. Plan: give each sentence row TalkBack actions ("Look up a word…" opening a list of its words, Read aloud, Translate); speak a word's level with it ("perle, level 3"); offer menu actions for the Words swipes (raise a level, forget) and for the double-tap raise; then a pass over labels, heading semantics and 48 dp touch targets, checked with TalkBack on a phone.
@@ -415,6 +415,31 @@ Steps, each with its check:
    - **Done when** screenshots show it and, on the phone, saving a level on "lisait" changes "lire".
 4. **Core: Words grouping.** Forms saved on their own are grouped under their saved dictionary form, like the vocabulary check's forms.
    - **Done when** core tests show a saved "lisait" with dictionary form "lire" listed under "lire".
+
+### Listening (planned 2026-12-03)
+
+**Goal.** Press play in the reader and the book is read aloud, sentence after sentence, from where you are to the end of the book: the sentence being read is highlighted and the page follows it, with pause, skip and speed. It works with every voice in Settings → Read aloud (the phone's, ElevenLabs, Gradium, MiniMax, Cartesia, OpenRouter, a local server). Mostly Android; the core is untouched apart from saving the position. On `feature/listening`.
+
+**Decisions (proposed):**
+1. **The unit is the reader's row** (one sentence). Listening walks `state.rows`, then opens the next chapter and goes on; headings are read too. Gaps between sentences are kept short by fetching the next sentence's audio while the current one plays (online voices; the audio cache already stores it, so a second listen costs nothing).
+2. **Speaking reports when it ends.** `Speech` gets `speakAndWait(...)`, which returns `Finished`, `Stopped` or `Failed`, so the player knows to go on, stop, or fall back. Today only the `speaking` id going to `null` says it, which cannot tell "done" from "stopped".
+3. **Controls** sit in a bar at the bottom of the reader while listening: play/pause, previous and next sentence, speed (0.75–1.5, remembered), and close. "Read from here" in a sentence's menu starts at that sentence; play starts at the first sentence on screen.
+4. **Following the page:** the current row is highlighted and scrolled into view. When you scroll away yourself, following pauses and a "Back to the voice" chip brings it back. Tapping a word while listening pauses, as the drawer opens; closing it does not resume on its own.
+5. **The position follows the voice:** the book's saved place is the sentence being read, so stopping and reopening continues there.
+6. **Online voices cost money:** before the first chapter with an online voice, the bar shows the chapter's length in characters once ("about 24,000 characters"), since free tiers are small (ElevenLabs 10,000 a month). A setting "Voice for listening: same as read aloud / phone's voice" lets single words use the good voice and long listening the free one. A failing online voice falls back to the phone's for the rest of the session, with the usual note.
+7. **First version: screen on.** While listening, the screen stays on and listening stops when the app leaves the screen. Playing with the screen off, with lock-screen and headphone controls, needs a media foreground service and a `MediaSession`; it is step 5, after the phone check.
+
+**Steps:**
+1. **Speech that reports its end.** `speakAndWait` for the phone's voice (`UtteranceProgressListener.onDone`/`onStop`/`onError`) and the online voices (`MediaPlayer` completion, stop, error), and `prefetch(text)` for online voices, which fills the audio cache without playing.
+   - **Done when** JVM tests with fake engines show Finished, Stopped and Failed, and a prefetched sentence plays from the cache without a second request.
+2. **The player.** A `ListeningPlayer` in the reader's view model: walks the rows from a start row, keeps the current row key in state, pauses, resumes, skips, changes speed, opens the next chapter at the end, saves the position, prefetches one sentence ahead, and falls back on failure.
+   - **Done when** JVM tests with a fake speech walk a two-chapter book, pause and resume on the same sentence, skip both ways, and stop at the end of the book.
+3. **Reader UI.** The play button in the reader's top bar, the bottom bar, the highlight, following with "Back to the voice", "Read from here", keeping the screen on, the characters note for online voices, and the "Voice for listening" setting.
+   - **Done when** screenshots show the bar and a highlighted sentence, and on the phone a chapter is read through into the next with the page following.
+4. **Docs and phone check.** `SYSTEMS.md` (Read aloud → Listening), `PROGRESS.md`; on the phone with the phone's voice and with one online voice: gaps between sentences, pause in the middle of a sentence, a word tapped while listening, the screen rotated.
+5. **Later: screen off.** A media foreground service (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`) with a `MediaSession`, so listening goes on with the screen off and the lock screen and headphones can pause and skip.
+
+**Not in this plan:** audio on Anki cards (the other half of the roadmap item) and read-along with LibriVox recordings.
 
 ### Explain with AI (planned 2026-12-01)
 
