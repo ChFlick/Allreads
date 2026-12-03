@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.chflick.allreads.ui.HeadphonesIcon
+import io.github.chflick.allreads.ui.PauseIcon
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -309,6 +310,8 @@ private fun SentenceRow(
     playing: Boolean,
     onWord: (Int) -> Unit,
     /** Said together with the sentence above / below: the tint joins theirs instead of overlapping. */
+    /** For the sentence being listened to: true while it plays, false while paused; null otherwise. */
+    listenPlaying: Boolean? = null,
     joinedAbove: Boolean = false,
     joinedBelow: Boolean = false,
     onRaise: (Int) -> Unit,
@@ -462,8 +465,16 @@ private fun SentenceRow(
         }
         IconButton(onClick = onSpeak, modifier = Modifier.size(40.dp)) {
             Icon(
-                if (playing) StopIcon else Icons.Default.PlayArrow,
-                contentDescription = if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud),
+                when (listenPlaying) {
+                    true -> PauseIcon
+                    false -> Icons.Default.PlayArrow
+                    null -> if (playing) StopIcon else Icons.Default.PlayArrow
+                },
+                contentDescription = when (listenPlaying) {
+                    true -> AppText.get(R.string.pause)
+                    false -> AppText.get(R.string.play)
+                    null -> if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud)
+                },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -820,6 +831,7 @@ fun ReaderContent(
                         explainAvailable = explainAvailable,
                         onExplain = { fresh -> actions.onExplainSentence(row, fresh) },
                         playing = speaking == row.key || listening?.keys?.contains(row.key) == true,
+                        listenPlaying = listening?.takeIf { row.key in it.keys }?.playing,
                         joinedAbove = listening?.keys?.let { row.key in it && it.first() != row.key } == true,
                         joinedBelow = listening?.keys?.let { row.key in it && it.last() != row.key } == true,
                         onWord = { tokenIndex -> actions.onWord(row, tokenIndex) },
