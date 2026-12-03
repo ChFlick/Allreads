@@ -59,6 +59,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -726,6 +727,11 @@ fun ReaderContent(
                                 )
                             }
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.stop_at_the_end_of_the_chapter)) },
+                                trailingIcon = { Checkbox(checked = settings.listenStopAtChapterEnd, onCheckedChange = null) },
+                                onClick = { actions.onStopAtChapterEnd(!settings.listenStopAtChapterEnd) },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.mark_the_rest_of_this)) },
                                 onClick = {
                                     menuOpen = false
@@ -792,7 +798,7 @@ fun ReaderContent(
                         explanation = state.explanations[row.key],
                         explainAvailable = explainAvailable,
                         onExplain = { fresh -> actions.onExplainSentence(row, fresh) },
-                        playing = speaking == row.key || listeningKey == row.key,
+                        playing = speaking == row.key || listening?.keys?.contains(row.key) == true,
                         onWord = { tokenIndex -> actions.onWord(row, tokenIndex) },
                         onRaise = { tokenIndex -> actions.onRaise(row, tokenIndex) },
                         doubleTapRaises = settings.doubleTapRaises,
@@ -803,7 +809,7 @@ fun ReaderContent(
                         onSpeak = {
                             when {
                                 listening == null -> actions.onSpeak(row)
-                                listening.key != row.key -> actions.onListen(row)
+                                row.key !in listening.keys -> actions.onListen(row)
                                 listening.playing -> actions.onPauseListening()
                                 else -> actions.onResumeListening()
                             }

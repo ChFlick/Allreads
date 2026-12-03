@@ -148,6 +148,8 @@ data class AppSettings(
     val listenStopAtChapterEnd: Boolean = false,
     /** Listening uses the phone's voice even when read-aloud uses an online one. */
     val listenWithPhone: Boolean = false,
+    /** Seconds of silence between sentences while listening. */
+    val listenPause: Float = 0.3f,
     val speechEngine: SpeechEngine = SpeechEngine.Phone,
     /** The phone's text-to-speech engine (its package, e.g. Maise); empty for the phone's default. */
     val phoneEngine: String = "",
@@ -292,6 +294,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     cardLayout = cardLayout.name,
     listenStopAtChapterEnd = listenStopAtChapterEnd,
     listenWithPhone = listenWithPhone,
+    listenPause = listenPause,
     speechEngine = speechEngine.name,
     phoneEngine = phoneEngine,
     cloudVoices = cloudVoices,
@@ -336,6 +339,7 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         cardLayout = enumByName(cardLayout, defaults.cardLayout),
         listenStopAtChapterEnd = listenStopAtChapterEnd,
         listenWithPhone = listenWithPhone,
+        listenPause = listenPause.coerceIn(0f, 2f),
         speechEngine = enumByName(speechEngine, defaults.speechEngine),
         phoneEngine = phoneEngine,
         cloudVoices = cloudVoices,

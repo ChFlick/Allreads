@@ -624,4 +624,9 @@
     <string name="listening_characters">About %1$s characters left in this chapter with %2$s</string>
     <string name="listen_with_phone_voice">Listen to books with the phone\'s voice</string>
     <string name="listen_with_phone_voice_summary">Single words and sentences keep the voice above; long listening stays free.</string>
+    <string name="listen_pause">Pause between sentences when listening</string>
+    <string name="listen_pause_none">None</string>
+    <string name="listen_pause_short">Short (0.3 s)</string>
+    <string name="listen_pause_medium">Medium (0.6 s)</string>
+    <string name="listen_pause_long">Long (1 s)</string>
 </resources>

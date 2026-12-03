@@ -7,6 +7,7 @@ import io.github.chflick.allreads.ui.reader.ListenItem
 import io.github.chflick.allreads.ui.reader.ListenSource
 import io.github.chflick.allreads.ui.reader.ListeningEnd
 import io.github.chflick.allreads.ui.reader.ListeningPlayer
+import io.github.chflick.allreads.ui.reader.spokenText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,7 +93,7 @@ class ListeningPlayerTest {
         player.state.untilOff()
         assertEquals(listOf("Un.", "Deux.", "Trois.", "Quatre.", "Cinq."), speech.said)
         assertEquals(listOf(ListeningEnd.BookEnd), book.ends)
-        assertEquals("Deux.", speech.prefetched.first())
+        assertEquals(listOf("Deux.", "Trois."), speech.prefetched.take(2))
     }
 
     @Test
@@ -155,5 +156,23 @@ class ListeningPlayerTest {
         delay(1)
         player.state.untilOff()
         assertEquals(listOf(ListeningEnd.NoVoice), book.ends)
+    }
+
+    @Test
+    fun dialogueAndItsSpeakerAreSaidTogetherWithoutDashes() = runBlocking {
+        val speech = FakeSpeech(this)
+        val book = Book(listOf(listOf("— Elle est trop mignonne !", "craque Louisette.", "Il rit — enfin.")))
+        val player = ListeningPlayer(speech, this, book)
+        player.play("1")
+        delay(1)
+        player.state.untilOff()
+        assertEquals(listOf("Elle est trop mignonne ! craque Louisette.", "Il rit, enfin."), speech.said)
+    }
+
+    @Test
+    fun dashesAreNotReadOut() {
+        assertEquals("Oui, dit-il.", spokenText("- Oui, dit-il."))
+        assertEquals("Il partit, sans un mot, vers la mer.", spokenText("Il partit — sans un mot — vers la mer."))
+        assertEquals("Non ! cria-t-elle.", spokenText("— Non ! — cria-t-elle."))
     }
 }

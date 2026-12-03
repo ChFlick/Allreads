@@ -66,6 +66,14 @@ fun SpeechSection(services: Services) {
         steps = 9,
         colors = calmSliderColors(),
     )
+    // Silence between sentences while listening to the book.
+    val pauses = listOf(0f to R.string.listen_pause_none, 0.3f to R.string.listen_pause_short, 0.6f to R.string.listen_pause_medium, 1f to R.string.listen_pause_long)
+    SettingsDropdown(
+        label = AppText.get(R.string.listen_pause),
+        selected = AppText.get(pauses.minBy { kotlin.math.abs(it.first - settings.listenPause) }.second),
+        options = pauses.map { AppText.get(it.second) to it.first },
+        onSelect = { pause -> services.settings.update { it.copy(listenPause = pause) } },
+    )
     SwitchSetting(
         title = AppText.get(R.string.speak_words_when_tapped),
         description = AppText.get(R.string.otherwise_use_the_play_button),

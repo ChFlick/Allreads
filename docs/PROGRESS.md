@@ -126,5 +126,6 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 ## Listening (branch `feature/listening`, plan: IMPLEMENTATION_PLAN "Listening")
 
 - [x] Steps 1–3: `Speech.speakForListening` and `prefetch` (online audio fetched ahead into the cache; a MediaPlayer error counts as the end of the sentence); `ListeningPlayer` walking the chapter's sentences into the next chapter or stopping at its end, with pause, resume, skip and speed (JVM tests with a fake speech); the reader's headphones button, listening bar, highlight and following with "Back to the voice", the characters note for online voices, and the preferences `listen_stop_at_chapter_end` and `listen_with_phone` (screenshot `readerListening`).
+- [x] After the first phone test (2026-12-03): dialogue joined with its speaker, dashes not read out, audio fetched two sentences ahead, a configurable pause between sentences and 2 s between chapters, "Stop at the end of the chapter" also in the reader's menu; Settings opens on its overview again after leaving the tab.
 - [ ] Step 4: phone check with the phone's voice and an online one: gaps between sentences, pause in the middle of a sentence, a word tapped while listening, rotation, going into the next chapter.
 - [ ] Step 5 (later): screen off with a media foreground service and `MediaSession`.

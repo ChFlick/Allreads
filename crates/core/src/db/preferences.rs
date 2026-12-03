@@ -77,6 +77,8 @@ pub struct Preferences {
     pub listen_stop_at_chapter_end: bool,
     /// Listening uses the phone's voice even when read-aloud uses an online one.
     pub listen_with_phone: bool,
+    /// Seconds of silence between sentences while listening.
+    pub listen_pause: f32,
     /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
     /// `OpenRouter` or `Local`.
     pub speech_engine: String,
@@ -125,6 +127,7 @@ impl Default for Preferences {
             card_layout: "Regular".into(),
             listen_stop_at_chapter_end: false,
             listen_with_phone: false,
+            listen_pause: 0.3,
             speech_engine: "Phone".into(),
             phone_engine: String::new(),
             cloud_voices: BTreeMap::new(),

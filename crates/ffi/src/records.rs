@@ -438,6 +438,9 @@ pub struct AppPreferences {
     /// Listening uses the phone's voice even when read-aloud uses an online one.
     #[uniffi(default = false)]
     pub listen_with_phone: bool,
+    /// Seconds of silence between sentences while listening.
+    #[uniffi(default = 0.3)]
+    pub listen_pause: f32,
     /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
     /// `OpenRouter` or `Local`.
     #[uniffi(default = "Phone")]
@@ -487,6 +490,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             card_layout: p.card_layout,
             listen_stop_at_chapter_end: p.listen_stop_at_chapter_end,
             listen_with_phone: p.listen_with_phone,
+            listen_pause: p.listen_pause,
             speech_engine: p.speech_engine,
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),
@@ -529,6 +533,7 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             card_layout: p.card_layout,
             listen_stop_at_chapter_end: p.listen_stop_at_chapter_end,
             listen_with_phone: p.listen_with_phone,
+            listen_pause: p.listen_pause,
             speech_engine: p.speech_engine,
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),

@@ -166,6 +166,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         override fun localeTag() = ttsLocale
         override fun voiceName() = _state.value.book?.let { services.settings.settings.value.voices[it.languageCode] }
         override fun rate() = services.settings.settings.value.speechRate
+        override fun pauseMillis() = (services.settings.settings.value.listenPause * 1000).toLong()
 
         override fun reached(key: String) {
             _state.value.rows.firstOrNull { it.key == key }?.let { savePosition(it.blockIndex) }
@@ -823,7 +824,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         if (speaking.value == row.key) {
             services.speech.stop()
         } else {
-            speak(row.sentence, row.key)
+            speak(spokenText(row.sentence), row.key)
         }
     }
 
