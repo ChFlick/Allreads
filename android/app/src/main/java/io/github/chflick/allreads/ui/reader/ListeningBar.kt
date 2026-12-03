@@ -1,5 +1,18 @@
 package io.github.chflick.allreads.ui.reader
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.clip
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +36,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,10 +60,13 @@ internal fun nextSpeed(rate: Float): Float =
     listeningSpeeds.firstOrNull { it > rate + 0.01f } ?: listeningSpeeds.first()
 
 /**
- * The controls at the bottom of the reader while listening: previous
- * sentence, play/pause, next sentence, speed, a menu, and close. Above them,
- * "Back to the voice" when the page no longer follows the sentence being read.
+ * The controls at the bottom of the reader while listening: a thin line for
+ * how far the voice is through the chapter; speed and repeat on the left,
+ * previous sentence, play/pause and next sentence in the middle, the menu and
+ * close on the right. Above them, "Back to the voice" when the page no longer
+ * follows the sentence being read, with an arrow towards it.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListeningBar(
     listening: ListeningState,
@@ -59,68 +74,123 @@ fun ListeningBar(
     rate: Float,
     stopAtChapterEnd: Boolean,
     actions: ReaderActions,
-    twice: Boolean = false,
     onFollow: () -> Unit,
+    twice: Boolean = false,
+    /** How far through the chapter the voice is, 0–1. */
+    progress: Float = 0f,
+    /** Where the voice is when not followed: above the page (true), below it (false), or on it (null). */
+    voiceAbove: Boolean? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var speedOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         if (!following) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                AssistChip(onClick = onFollow, label = { Text(stringResource(R.string.back_to_the_voice)) })
+                AssistChip(
+                    onClick = onFollow,
+                    label = { Text(stringResource(R.string.back_to_the_voice)) },
+                    leadingIcon = voiceAbove?.let { above ->
+                        { Icon(if (above) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null) }
+                    },
+                )
             }
         }
         Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                TextButton(onClick = { actions.onSpeed(nextSpeed(rate)) }) {
-                    Text("${rate.toString().trimEnd('0').trimEnd('.')}×")
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { actions.onSkipListening(-1) }) {
-                        Icon(SkipPreviousIcon, contentDescription = stringResource(R.string.previous_sentence))
-                    }
-                    FilledIconButton(onClick = if (listening.playing) actions.onPauseListening else actions.onResumeListening) {
-                        Icon(
-                            if (listening.playing) PauseIcon else Icons.Default.PlayArrow,
-                            contentDescription = stringResource(if (listening.playing) R.string.pause else R.string.play),
-                        )
-                    }
-                    IconButton(onClick = { actions.onSkipListening(1) }) {
-                        Icon(SkipNextIcon, contentDescription = stringResource(R.string.next_sentence))
-                    }
-                    IconButton(onClick = actions.onRepeat) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.repeat_the_sentence))
-                    }
-                }
-                Row {
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.listening_options))
+            Column(Modifier.navigationBarsPadding()) {
+                val shown by animateFloatAsState(progress.coerceIn(0f, 1f), label = "listening progress")
+                LinearProgressIndicator(
+                    progress = { shown },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    drawStopIndicator = {},
+                    gapSize = 0.dp,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                )
+                Row(
+                    Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Left: the quieter controls.
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .combinedClickable(
+                                        onClick = { actions.onSpeed(nextSpeed(rate)) },
+                                        onLongClick = { speedOpen = true },
+                                        onClickLabel = stringResource(R.string.change_speed),
+                                        onLongClickLabel = stringResource(R.string.choose_speed),
+                                    ),
+                            ) {
+                                Text(speedLabel(rate), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                            }
+                            DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                                var chosen by remember { mutableFloatStateOf(rate) }
+                                Column(Modifier.width(260.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text(stringResource(R.string.speed_value, speedLabel(chosen)), style = MaterialTheme.typography.labelLarge)
+                                    Slider(
+                                        value = chosen,
+                                        onValueChange = { chosen = (it * 20).roundToInt() / 20f },
+                                        onValueChangeFinished = { actions.onSpeed(chosen) },
+                                        valueRange = AppSettings.speechRates,
+                                        steps = 19,
+                                    )
+                                }
+                            }
                         }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.stop_at_the_end_of_the_chapter)) },
-                                trailingIcon = { Checkbox(checked = stopAtChapterEnd, onCheckedChange = null) },
-                                onClick = { actions.onStopAtChapterEnd(!stopAtChapterEnd) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.say_each_sentence_twice)) },
-                                trailingIcon = { Checkbox(checked = twice, onCheckedChange = null) },
-                                onClick = { actions.onListenTwice(!twice) },
-                            )
+                        IconButton(onClick = actions.onRepeat) {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.repeat_the_sentence), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    IconButton(onClick = actions.onStopListening) {
-                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.stop_listening))
+                    // Middle: the main controls.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { actions.onSkipListening(-1) }) {
+                            Icon(SkipPreviousIcon, contentDescription = stringResource(R.string.previous_sentence))
+                        }
+                        FilledIconButton(onClick = if (listening.playing) actions.onPauseListening else actions.onResumeListening) {
+                            Icon(
+                                if (listening.playing) PauseIcon else Icons.Default.PlayArrow,
+                                contentDescription = stringResource(if (listening.playing) R.string.pause else R.string.play),
+                            )
+                        }
+                        IconButton(onClick = { actions.onSkipListening(1) }) {
+                            Icon(SkipNextIcon, contentDescription = stringResource(R.string.next_sentence))
+                        }
+                    }
+                    // Right: options and close.
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.listening_options))
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.stop_at_the_end_of_the_chapter)) },
+                                    trailingIcon = { Checkbox(checked = stopAtChapterEnd, onCheckedChange = null) },
+                                    onClick = { actions.onStopAtChapterEnd(!stopAtChapterEnd) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.say_each_sentence_twice)) },
+                                    trailingIcon = { Checkbox(checked = twice, onCheckedChange = null) },
+                                    onClick = { actions.onListenTwice(!twice) },
+                                )
+                            }
+                        }
+                        IconButton(onClick = actions.onStopListening) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.stop_listening))
+                        }
                     }
                 }
             }
         }
     }
 }
+
+/** A speed as the bar shows it: "1×", "0.75×", "1.25×". */
+private fun speedLabel(rate: Float): String = "${((rate * 100).roundToInt() / 100f).toString().trimEnd('0').trimEnd('.')}×"
 
 /**
  * The listening options in the reader's ⋮ menu, under a "Listening" heading

@@ -48,6 +48,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.lifecycle.Lifecycle
@@ -150,6 +152,12 @@ fun ReaderScreen(
     }
     // Listening needs the screen: it pauses when the app goes to the background.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseListening() }
+    // Headphones unplugged, a call, another app playing: listening pauses, and goes on after a short interruption.
+    ListeningAudioFocus(
+        active = listening?.playing == true,
+        onPause = viewModel::pauseListening,
+        onResume = viewModel::resumeListening,
+    )
     // The screen stays on while a book is open.
     val view = LocalView.current
     DisposableEffect(view) {
@@ -340,7 +348,13 @@ private fun SentenceRow(
         else -> style.copy(fontSize = style.fontSize * 1.15f, fontWeight = FontWeight.SemiBold)
     }
     // The sentence being read aloud is tinted; the list does not scroll.
-    val tint = if (playing) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent
+    // A warm amber, like the level colours, that suits the Sepia and Black pages too;
+    // it fades from one sentence to the next.
+    val tint by animateColorAsState(
+        if (playing) ListeningTint.copy(alpha = if (dark) 0.20f else 0.22f) else ListeningTint.copy(alpha = 0f),
+        animationSpec = tween(250),
+        label = "sentence tint",
+    )
     Row(
         Modifier
             .fillMaxWidth()
@@ -348,7 +362,7 @@ private fun SentenceRow(
             // Drawn a little outside the row, so the tint has room around the letters
             // without moving the text.
             .drawBehind {
-                if (tint == Color.Transparent) return@drawBehind
+                if (tint.alpha == 0f) return@drawBehind
                 val outX = 8.dp.toPx()
                 val top = if (joinedAbove) 0f else 4.dp.toPx()
                 val bottom = if (joinedBelow) 0f else 4.dp.toPx()
@@ -792,6 +806,19 @@ fun ReaderContent(
         },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
+            // Which way the voice is from the page, for the arrow on "Back to the voice".
+            val voiceAbove by remember(state.rows, listeningKey) {
+                derivedStateOf {
+                    val index = state.rows.indexOfFirst { it.key == listeningKey }
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                    when {
+                        index < 0 || visible.isEmpty() -> null
+                        index < visible.first().index -> true
+                        index > visible.last().index -> false
+                        else -> null
+                    }
+                }
+            }
             val rate = actions.listeningRate(settings)
             listening?.let { now ->
                 ListeningBar(
@@ -802,6 +829,9 @@ fun ReaderContent(
                     stopAtChapterEnd = settings.listenStopAtChapterEnd,
                     actions = actions,
                     onFollow = { following = true },
+                    progress = state.rows.indexOfFirst { it.key == now.key }
+                        .let { if (it < 0 || state.rows.isEmpty()) 0f else (it + 1f) / state.rows.size },
+                    voiceAbove = voiceAbove,
                 )
             }
         },

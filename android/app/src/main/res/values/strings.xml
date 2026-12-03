@@ -632,4 +632,7 @@
     <string name="repeat_the_sentence">Repeat the sentence</string>
     <string name="say_each_sentence_twice">Say each sentence twice</string>
     <string name="listening">Listening</string>
+    <string name="change_speed">Change speed</string>
+    <string name="choose_speed">Choose a speed</string>
+    <string name="speed_value">Speed %1$s</string>
 </resources>
