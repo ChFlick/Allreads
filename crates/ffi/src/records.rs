@@ -432,6 +432,20 @@ pub struct AppPreferences {
     /// How a word's cards are listed in the Words editor: `Regular` or `Dense`.
     #[uniffi(default = "Regular")]
     pub card_layout: String,
+    /// Listening stops at the end of a chapter.
+    #[uniffi(default = false)]
+    pub listen_stop_at_chapter_end: bool,
+    /// Listening uses the phone's voice even when read-aloud uses an online one.
+    #[uniffi(default = false)]
+    pub listen_with_phone: bool,
+    /// Seconds of silence between sentences while listening.
+    #[uniffi(default = 0.3)]
+    pub listen_pause: f32,
+    /// Listening says each sentence twice.
+    #[uniffi(default = false)]
+    pub listen_twice: bool,
+    /// Listening speed per book id.
+    pub listen_rates: std::collections::HashMap<String, f32>,
     /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
     /// `OpenRouter` or `Local`.
     #[uniffi(default = "Phone")]
@@ -479,6 +493,11 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             explain_in_book_language: p.explain_in_book_language,
             explain_whole: p.explain_whole,
             card_layout: p.card_layout,
+            listen_stop_at_chapter_end: p.listen_stop_at_chapter_end,
+            listen_with_phone: p.listen_with_phone,
+            listen_pause: p.listen_pause,
+            listen_twice: p.listen_twice,
+            listen_rates: p.listen_rates.into_iter().collect(),
             speech_engine: p.speech_engine,
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),
@@ -519,6 +538,11 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             explain_in_book_language: p.explain_in_book_language,
             explain_whole: p.explain_whole,
             card_layout: p.card_layout,
+            listen_stop_at_chapter_end: p.listen_stop_at_chapter_end,
+            listen_with_phone: p.listen_with_phone,
+            listen_pause: p.listen_pause,
+            listen_twice: p.listen_twice,
+            listen_rates: p.listen_rates.into_iter().collect(),
             speech_engine: p.speech_engine,
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),

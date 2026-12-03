@@ -73,6 +73,16 @@ pub struct Preferences {
     pub explain_whole: bool,
     /// How a word's cards are listed in the Words editor: `Regular` (tiles) or `Dense` (rows).
     pub card_layout: String,
+    /// Listening stops at the end of a chapter instead of going on to the next.
+    pub listen_stop_at_chapter_end: bool,
+    /// Listening uses the phone's voice even when read-aloud uses an online one.
+    pub listen_with_phone: bool,
+    /// Seconds of silence between sentences while listening.
+    pub listen_pause: f32,
+    /// Listening says each sentence twice (shadowing).
+    pub listen_twice: bool,
+    /// Listening speed per book (book id → rate); a book without one uses `speech_rate`.
+    pub listen_rates: BTreeMap<String, f32>,
     /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
     /// `OpenRouter` or `Local`.
     pub speech_engine: String,
@@ -119,6 +129,11 @@ impl Default for Preferences {
             explain_in_book_language: false,
             explain_whole: false,
             card_layout: "Regular".into(),
+            listen_stop_at_chapter_end: false,
+            listen_with_phone: false,
+            listen_pause: 0.3,
+            listen_twice: false,
+            listen_rates: BTreeMap::new(),
             speech_engine: "Phone".into(),
             phone_engine: String::new(),
             cloud_voices: BTreeMap::new(),

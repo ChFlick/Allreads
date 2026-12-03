@@ -144,6 +144,16 @@ data class AppSettings(
     /** "Explain" shows the answer while it is written; off waits for the whole answer. */
     val streamExplain: Boolean = true,
     val cardLayout: CardLayout = CardLayout.Regular,
+    /** Listening stops at the end of a chapter instead of going on. */
+    val listenStopAtChapterEnd: Boolean = false,
+    /** Listening uses the phone's voice even when read-aloud uses an online one. */
+    val listenWithPhone: Boolean = false,
+    /** Seconds of silence between sentences while listening. */
+    val listenPause: Float = 0.3f,
+    /** Listening says each sentence twice (shadowing). */
+    val listenTwice: Boolean = false,
+    /** Listening speed per book id; a book without one uses [speechRate]. */
+    val listenRates: Map<String, Float> = emptyMap(),
     val speechEngine: SpeechEngine = SpeechEngine.Phone,
     /** The phone's text-to-speech engine (its package, e.g. Maise); empty for the phone's default. */
     val phoneEngine: String = "",
@@ -286,6 +296,11 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     explainInBookLanguage = explainInBookLanguage,
     explainWhole = !streamExplain,
     cardLayout = cardLayout.name,
+    listenStopAtChapterEnd = listenStopAtChapterEnd,
+    listenWithPhone = listenWithPhone,
+    listenPause = listenPause,
+    listenTwice = listenTwice,
+    listenRates = listenRates,
     speechEngine = speechEngine.name,
     phoneEngine = phoneEngine,
     cloudVoices = cloudVoices,
@@ -328,6 +343,11 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         explainInBookLanguage = explainInBookLanguage,
         streamExplain = !explainWhole,
         cardLayout = enumByName(cardLayout, defaults.cardLayout),
+        listenStopAtChapterEnd = listenStopAtChapterEnd,
+        listenWithPhone = listenWithPhone,
+        listenPause = listenPause.coerceIn(0f, 2f),
+        listenTwice = listenTwice,
+        listenRates = listenRates,
         speechEngine = enumByName(speechEngine, defaults.speechEngine),
         phoneEngine = phoneEngine,
         cloudVoices = cloudVoices,

@@ -116,7 +116,8 @@ fun SettingsScreen(
     openPage: SettingsPage? = null,
     onOpened: () -> Unit = {},
 ) {
-    var page by rememberSaveable { mutableStateOf(openPage) }
+    // Not saveable: coming back to the Settings tab shows the overview again.
+    var page by remember { mutableStateOf(openPage) }
     LaunchedEffect(openPage) {
         if (openPage != null) {
             page = openPage

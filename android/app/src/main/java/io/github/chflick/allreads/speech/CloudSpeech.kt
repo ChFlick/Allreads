@@ -25,6 +25,8 @@ class CloudSpeech(
     private val repository: Repository,
     private val apiKeys: ApiKeyStore,
     private val speaking: MutableStateFlow<String?>,
+    /** Voice lists kept on disk, so the voice picker shows them at once; null in tests. */
+    private val lists: SpeechLists? = null,
 ) {
     private var player: MediaPlayer? = null
 
@@ -66,10 +68,19 @@ class CloudSpeech(
         if (!fresh) voiceLists[cacheKey]?.let { return it }
         // OpenRouter has no voice list: a voice id (e.g. from Fish Audio) is typed, or none.
         if (engine == SpeechEngine.OpenRouter) return emptyList()
+        val diskKey = "voices:$cacheKey"
+        if (!fresh) {
+            lists?.read(diskKey, SpeechLists.DAY_MILLIS)?.let { rows ->
+                val stored = rows.filter { it.size >= 3 }.map { SpeechVoice(it[0], it[1], offline = false, label = it[2]) }
+                voiceLists[cacheKey] = stored
+                return stored
+            }
+        }
         val voices = repository.voiceList(service, key, language).map { voice ->
             SpeechVoice(voice.id, voice.language ?: localeTag, offline = false, label = voice.name.ifBlank { voice.id })
         }
         voiceLists[cacheKey] = voices
+        lists?.write(diskKey, voices.map { listOf(it.name, it.localeTag, it.label) })
         return voices
     }
 
@@ -79,19 +90,7 @@ class CloudSpeech(
      */
     suspend fun speak(engine: SpeechEngine, settings: AppSettings, text: String, localeTag: String, rate: Float, id: String, context: String = "") {
         val request = generation.incrementAndGet()
-        val service = service(engine, settings) ?: throw VoiceNotReady("Set the speech server's address in Settings → Read aloud.")
-        val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else throw VoiceNotReady("Add a ${engine.label} key in Settings → Read aloud.")
-        val language = localeTag.substringBefore('-').lowercase()
-        val voice = settings.cloudVoices["${engine.name}:$language"]
-            ?: voices(engine, settings, localeTag).firstOrNull()?.name
-            // OpenRouter's models speak with their default voice when none is given.
-            ?: if (engine == SpeechEngine.OpenRouter) "" else throw VoiceNotReady("Choose a ${engine.label} voice in Settings → Read aloud.")
-        // A single word or short phrase (it comes with its sentence) may use its own
-        // model: ElevenLabs' Multilingual v2 cannot be told the language, Flash v2.5 can.
-        val sentenceModel = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }
-        val wordModel = settings.speechWordModels[engine.name].orEmpty().ifBlank { engine.defaultWordModel ?: sentenceModel }
-        val model = if (context.isNotBlank()) wordModel else sentenceModel
-        val input = SpeechInput(text, context, voice, model, language)
+        val (service, key, input) = request(engine, settings, text, localeTag, context)
         val path = repository.speakToFile(service, key, input)
         // Stopped, or asked for something else, while the audio was fetched: stay quiet.
         if (generation.get() != request) return
@@ -109,6 +108,38 @@ class CloudSpeech(
                 throw VoiceNotReady("the phone could not play the audio it sent (${error.message ?: unplayable.message ?: "unknown format"})")
             }
         }
+    }
+
+    /**
+     * Fetches a sentence's audio into the core's cache without playing it, so
+     * [speak] finds it there. Does not stop what is playing.
+     */
+    suspend fun prefetch(engine: SpeechEngine, settings: AppSettings, text: String, localeTag: String) {
+        val (service, key, input) = request(engine, settings, text, localeTag, context = "")
+        repository.speakToFile(service, key, input)
+    }
+
+    /** What the core needs to fetch [text]: the service, the key and the request. */
+    private suspend fun request(
+        engine: SpeechEngine,
+        settings: AppSettings,
+        text: String,
+        localeTag: String,
+        context: String,
+    ): Triple<VoiceService, String, SpeechInput> {
+        val service = service(engine, settings) ?: throw VoiceNotReady("Set the speech server's address in Settings → Read aloud.")
+        val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else throw VoiceNotReady("Add a ${engine.label} key in Settings → Read aloud.")
+        val language = localeTag.substringBefore('-').lowercase()
+        val voice = settings.cloudVoices["${engine.name}:$language"]
+            ?: voices(engine, settings, localeTag).firstOrNull()?.name
+            // OpenRouter's models speak with their default voice when none is given.
+            ?: if (engine == SpeechEngine.OpenRouter) "" else throw VoiceNotReady("Choose a ${engine.label} voice in Settings → Read aloud.")
+        // A single word or short phrase (it comes with its sentence) may use its own
+        // model: ElevenLabs' Multilingual v2 cannot be told the language, Flash v2.5 can.
+        val sentenceModel = settings.speechModels[engine.name].orEmpty().ifBlank { engine.defaultModel }
+        val wordModel = settings.speechWordModels[engine.name].orEmpty().ifBlank { engine.defaultWordModel ?: sentenceModel }
+        val model = if (context.isNotBlank()) wordModel else sentenceModel
+        return Triple(service, key, SpeechInput(text, context, voice, model, language))
     }
 
     private fun play(path: String, rate: Float, id: String) {
@@ -133,6 +164,13 @@ class CloudSpeech(
             speaking.update { current -> if (current == id) null else current }
             it.release()
             if (player === it) player = null
+        }
+        // Failing in the middle counts as done, so listening goes on to the next sentence.
+        media.setOnErrorListener { failed, _, _ ->
+            speaking.update { current -> if (current == id) null else current }
+            failed.release()
+            if (player === failed) player = null
+            true
         }
         player = media
         speaking.value = id

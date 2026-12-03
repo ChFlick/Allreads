@@ -48,13 +48,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import io.github.chflick.allreads.ui.HeadphonesIcon
+import io.github.chflick.allreads.ui.PauseIcon
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -129,13 +137,28 @@ fun ReaderScreen(
 ) {
     var showTextSettings by rememberSaveable { mutableStateOf(false) }
     var showContents by rememberSaveable { mutableStateOf(false) }
+    var showListening by rememberSaveable { mutableStateOf(false) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val speaking by viewModel.speaking.collectAsStateWithLifecycle()
+    val listening by viewModel.listening.collectAsStateWithLifecycle()
     val downloads by viewModel.dictionaryDownloads.collectAsStateWithLifecycle()
     val explainAvailable by viewModel.explainAvailable.collectAsStateWithLifecycle()
     val context = LocalContext.current
     // Speech stops when the reader closes.
-    DisposableEffect(Unit) { onDispose { viewModel.stopSpeaking() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopListening()
+            viewModel.stopSpeaking()
+        }
+    }
+    // Listening needs the screen: it pauses when the app goes to the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseListening() }
+    // Headphones unplugged, a call, another app playing: listening pauses, and goes on after a short interruption.
+    ListeningAudioFocus(
+        active = listening?.playing == true,
+        onPause = viewModel::pauseListening,
+        onResume = viewModel::resumeListening,
+    )
     // The screen stays on while a book is open.
     val view = LocalView.current
     DisposableEffect(view) {
@@ -200,6 +223,7 @@ fun ReaderScreen(
         state = state,
         settings = settings,
         speaking = speaking,
+        listening = listening,
         listState = listState,
         snackbar = snackbar,
         explainAvailable = explainAvailable,
@@ -217,6 +241,17 @@ fun ReaderScreen(
             onSpeak = viewModel::toggleSpeaking,
             onPreviousChapter = viewModel::previousChapter,
             onNextChapter = viewModel::nextChapter,
+            onListen = viewModel::listenFrom,
+            onPauseListening = viewModel::pauseListening,
+            onResumeListening = viewModel::resumeListening,
+            onSkipListening = viewModel::skipListening,
+            onStopListening = viewModel::stopListening,
+            onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
+            onSpeed = viewModel::setSpeechRate,
+            onRepeat = viewModel::repeatSentence,
+            onListeningOptions = { showListening = true },
+            onListenTwice = viewModel::setListenTwice,
+            listeningRate = viewModel::listeningRate,
         ),
     )
 
@@ -230,6 +265,24 @@ fun ReaderScreen(
             },
             onDismiss = { showContents = false },
         )
+    }
+    if (showListening) {
+        ModalBottomSheet(onDismissRequest = { showListening = false }) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 32.dp).verticalScroll(rememberScrollState())) {
+                Text(stringResource(R.string.listening), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+                ListeningOptions(
+                    settings = settings,
+                    rate = viewModel.listeningRate(settings),
+                    actions = ReaderActions(
+                        onSpeed = viewModel::setSpeechRate,
+                        onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
+                        onListenTwice = viewModel::setListenTwice,
+                    ),
+                    onPause = viewModel::setListenPause,
+                    onListenWithPhone = viewModel::setListenWithPhone,
+                )
+            }
+        }
     }
     if (showTextSettings && textSettings != null) {
         ModalBottomSheet(onDismissRequest = { showTextSettings = false }) {
@@ -284,6 +337,11 @@ private fun SentenceRow(
     onExplain: (fresh: Boolean) -> Unit,
     playing: Boolean,
     onWord: (Int) -> Unit,
+    /** Said together with the sentence above / below: the tint joins theirs instead of overlapping. */
+    /** For the sentence being listened to: true while it plays, false while paused; null otherwise. */
+    listenPlaying: Boolean? = null,
+    joinedAbove: Boolean = false,
+    joinedBelow: Boolean = false,
     onRaise: (Int) -> Unit,
     doubleTapRaises: Boolean,
     onSelectRange: (IntRange) -> Unit,
@@ -309,13 +367,15 @@ private fun SentenceRow(
         2 -> style.copy(fontSize = style.fontSize * 1.3f, fontWeight = FontWeight.SemiBold)
         else -> style.copy(fontSize = style.fontSize * 1.15f, fontWeight = FontWeight.SemiBold)
     }
-    // The sentence being read aloud is tinted; the list does not scroll.
-    val tint = if (playing) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent
+    // The sentence being read aloud: an amber bar in the margin and a faint wash behind
+    // the text only (not the buttons), quiet enough that the words' level colours stay
+    // readable; both fade from one sentence to the next.
+    val shown by animateFloatAsState(if (playing) 1f else 0f, animationSpec = tween(250), label = "sentence highlight")
+    val wash = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.07f else 0.045f)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = if (row.startsBlock) 22.dp else 0.dp)
-            .background(tint, MaterialTheme.shapes.small),
+            .padding(top = if (row.startsBlock) 22.dp else 0.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
@@ -324,6 +384,26 @@ private fun SentenceRow(
                 style = rowStyle,
                 onTextLayout = { layout = it },
                 modifier = Modifier
+                    // Drawn outside the text's bounds, so the highlight has room without moving it.
+                    .drawBehind {
+                        if (shown == 0f) return@drawBehind
+                        val padX = 8.dp.toPx()
+                        val top = if (joinedAbove) 0f else 3.dp.toPx()
+                        val bottom = if (joinedBelow) 0f else 3.dp.toPx()
+                        drawRoundRect(
+                            color = wash.copy(alpha = wash.alpha * shown),
+                            topLeft = androidx.compose.ui.geometry.Offset(-padX, -top),
+                            size = androidx.compose.ui.geometry.Size(size.width + 2 * padX, size.height + top + bottom),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
+                        )
+                        val bar = 3.dp.toPx()
+                        drawRoundRect(
+                            color = ListeningTint.copy(alpha = shown),
+                            topLeft = androidx.compose.ui.geometry.Offset(-padX - bar - 3.dp.toPx(), -top),
+                            size = androidx.compose.ui.geometry.Size(bar, size.height + top + bottom),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(bar / 2),
+                        )
+                    }
                     .drawBehind {
                         layout?.let { textLayout ->
                             selection?.let { tokens ->
@@ -422,8 +502,16 @@ private fun SentenceRow(
         }
         IconButton(onClick = onSpeak, modifier = Modifier.size(40.dp)) {
             Icon(
-                if (playing) StopIcon else Icons.Default.PlayArrow,
-                contentDescription = if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud),
+                when (listenPlaying) {
+                    true -> PauseIcon
+                    false -> Icons.Default.PlayArrow
+                    null -> if (playing) StopIcon else Icons.Default.PlayArrow
+                },
+                contentDescription = when (listenPlaying) {
+                    true -> AppText.get(R.string.pause)
+                    false -> AppText.get(R.string.play)
+                    null -> if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud)
+                },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -597,6 +685,20 @@ data class ReaderActions(
     val onSpeak: (ReaderRow) -> Unit = {},
     val onPreviousChapter: () -> Unit = {},
     val onNextChapter: () -> Unit = {},
+    /** Starts listening at a row: the first on screen, or a sentence's play button while listening. */
+    val onListen: (ReaderRow) -> Unit = {},
+    val onPauseListening: () -> Unit = {},
+    val onResumeListening: () -> Unit = {},
+    val onSkipListening: (by: Int) -> Unit = {},
+    val onStopListening: () -> Unit = {},
+    val onStopAtChapterEnd: (Boolean) -> Unit = {},
+    val onSpeed: (Float) -> Unit = {},
+    val onRepeat: () -> Unit = {},
+    /** Opens the listening options sheet. */
+    val onListeningOptions: () -> Unit = {},
+    val onListenTwice: (Boolean) -> Unit = {},
+    /** The book's listening speed. */
+    val listeningRate: (AppSettings) -> Float = { it.speechRate },
 )
 
 /** The reader without its view model, so it can be shown in previews and screenshots. */
@@ -609,11 +711,32 @@ fun ReaderContent(
     listState: LazyListState,
     snackbar: SnackbarHostState,
     actions: ReaderActions,
+    /** Listening to the book: the sentence being read; null when not listening. */
+    listening: ListeningState? = null,
     /** A key for "Explain" is saved: offer it under sentence translations. */
     explainAvailable: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val textStyle = readerTextStyle(settings)
+    // While listening, the page follows the sentence being read, until the reader scrolls away.
+    var following by remember { mutableStateOf(true) }
+    val listeningKey = listening?.key
+    LaunchedEffect(listening == null) { following = true }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) following = false }
+    }
+    LaunchedEffect(listeningKey, following, state.rows) {
+        if (listeningKey == null || !following) return@LaunchedEffect
+        val index = state.rows.indexOfFirst { it.key == listeningKey }
+        if (index < 0) return@LaunchedEffect
+        val visible = listState.layoutInfo.visibleItemsInfo
+        // Keep the sentence in the upper part of the page; scroll when it nears the bottom.
+        val shown = visible.firstOrNull { it.index == index }
+        val viewport = listState.layoutInfo.viewportEndOffset
+        if (shown == null || shown.offset + shown.size > viewport * 3 / 4 || shown.offset < 0) {
+            listState.animateScrollToItem(index, scrollOffset = -viewport / 6)
+        }
+    }
     // The top bar slides away while reading down and comes back on the way up;
     // the thin progress line under it stays.
     val barScroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -647,6 +770,13 @@ fun ReaderContent(
                         }
                     },
                     actions = {
+                        if (listening == null && state.rows.isNotEmpty()) {
+                            IconButton(onClick = {
+                                state.rows.getOrNull(listState.firstVisibleItemIndex)?.let(actions.onListen)
+                            }) {
+                                Icon(HeadphonesIcon, contentDescription = stringResource(R.string.listen_to_the_book))
+                            }
+                        }
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_2))
                         }
@@ -669,6 +799,13 @@ fun ReaderContent(
                                     },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.listening)) },
+                                onClick = {
+                                    menuOpen = false
+                                    actions.onListeningOptions()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.mark_the_rest_of_this)) },
                                 onClick = {
@@ -699,6 +836,36 @@ fun ReaderContent(
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            // Which way the voice is from the page, for the arrow on "Back to the voice".
+            val voiceAbove by remember(state.rows, listeningKey) {
+                derivedStateOf {
+                    val index = state.rows.indexOfFirst { it.key == listeningKey }
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                    when {
+                        index < 0 || visible.isEmpty() -> null
+                        index < visible.first().index -> true
+                        index > visible.last().index -> false
+                        else -> null
+                    }
+                }
+            }
+            val rate = actions.listeningRate(settings)
+            listening?.let { now ->
+                ListeningBar(
+                    listening = now,
+                    following = following,
+                    rate = rate,
+                    twice = settings.listenTwice,
+                    stopAtChapterEnd = settings.listenStopAtChapterEnd,
+                    actions = actions,
+                    onFollow = { following = true },
+                    progress = state.rows.indexOfFirst { it.key == now.key }
+                        .let { if (it < 0 || state.rows.isEmpty()) 0f else (it + 1f) / state.rows.size },
+                    voiceAbove = voiceAbove,
+                )
+            }
+        },
     ) { padding ->
         // A big chapter takes a moment to open; show that something is coming.
         if (state.rows.isEmpty() && state.book != null) {
@@ -724,14 +891,25 @@ fun ReaderContent(
                         explanation = state.explanations[row.key],
                         explainAvailable = explainAvailable,
                         onExplain = { fresh -> actions.onExplainSentence(row, fresh) },
-                        playing = speaking == row.key,
+                        playing = speaking == row.key || listening?.keys?.contains(row.key) == true,
+                        listenPlaying = listening?.takeIf { row.key in it.keys }?.playing,
+                        joinedAbove = listening?.keys?.let { row.key in it && it.first() != row.key } == true,
+                        joinedBelow = listening?.keys?.let { row.key in it && it.last() != row.key } == true,
                         onWord = { tokenIndex -> actions.onWord(row, tokenIndex) },
                         onRaise = { tokenIndex -> actions.onRaise(row, tokenIndex) },
                         doubleTapRaises = settings.doubleTapRaises,
                         onSelectRange = { range -> actions.onSelectRange(row, range) },
                         onTranslate = { actions.onTranslate(row) },
                         onRetryTranslation = { actions.onRetryTranslation(row) },
-                        onSpeak = { actions.onSpeak(row) },
+                        // While listening, a sentence's play button reads on from there.
+                        onSpeak = {
+                            when {
+                                listening == null -> actions.onSpeak(row)
+                                row.key !in listening.keys -> actions.onListen(row)
+                                listening.playing -> actions.onPauseListening()
+                                else -> actions.onResumeListening()
+                            }
+                        },
                     )
                 }
             }

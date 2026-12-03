@@ -49,6 +49,21 @@ class SpeechRouter(
         }
     }
 
+    override suspend fun speakForListening(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult {
+        if (settings.settings.value.listenWithPhone) {
+            cloud.stop()
+            return phone.speak(text, localeTag, voiceName, rate, id)
+        }
+        return speak(text, localeTag, voiceName, rate, id, context = "")
+    }
+
+    override suspend fun prefetch(text: String, localeTag: String) {
+        val current = settings.settings.value
+        if (current.speechEngine == SpeechEngine.Phone || current.listenWithPhone) return
+        runCatching { cloud.prefetch(current.speechEngine, current, text, localeTag) }
+            .onFailure { if (it is CancellationException) throw it }
+    }
+
     override fun stop() {
         cloud.stop()
         phone.stop()

@@ -58,4 +58,18 @@ interface Speech {
 
     /** The phone's installed text-to-speech engines, for Settings. */
     suspend fun phoneEngines(): List<PhoneEngine> = emptyList()
+
+    /**
+     * Speaks a sentence while listening to the book: like [speak], with the
+     * voice chosen for listening (Settings can keep listening on the phone's
+     * voice while single words use an online one).
+     */
+    suspend fun speakForListening(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult =
+        speak(text, localeTag, voiceName, rate, id)
+
+    /**
+     * Fetches the audio of a sentence that comes next while listening, so it
+     * starts without a wait. Only online voices need it; failures are ignored.
+     */
+    suspend fun prefetch(text: String, localeTag: String) = Unit
 }

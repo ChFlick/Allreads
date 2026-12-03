@@ -63,7 +63,7 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
   - **Hide the menu item** until a book list is published or installed, if the empty screen turns out to confuse.
   - **More sources:** Gutenberg (in the same list), StoryWeaver as a beginners' shelf (check its licence and downloads), Open Library covers, and "audiobook available" from LibriVox.
 - **Vocabulary check** (planned 2026-11-27, done and merged 2026-11-29; see the plan below): a short test at setup that marks the common words the reader already knows, so a first book does not show half its words as new.
-- **Listening** (2026-11-27, planned 2026-12-03; see the plan below): a listening mode that reads the whole chapter aloud, sentence after sentence, highlighting the current sentence and following it down the page, with pause and speed (read-aloud already speaks single sentences); and audio on Anki cards: a recording of the word and the sentence saved with each card through AnkiDroid's media support.
+- **Listening** (2026-11-27, planned 2026-12-03; see the plan below): a listening mode that reads the whole chapter aloud, sentence after sentence, highlighting the current sentence and following it down the page, with pause and speed (read-aloud already speaks single sentences); and audio on Anki cards: a recording of the sentence saved with each card through AnkiDroid's media support (planned 2026-12-03; see the plan below).
 - **Motivation** (2026-11-27): a reading log kept only on the phone (minutes and words read per day, a streak, books finished), next to the known-words chart; and milestones that give the count meaning, e.g. "1,000 known words: about 80 % of a typical novel", from book-list coverage.
 - **Read-along with LibriVox** (2026-11-27): LibriVox recordings name their source text, so a book from Find a book could play its audiobook while the reader follows the sentence being read.
 - **TalkBack support** (2026-11-27): make the app usable with Android's screen reader. Today the menus, buttons and lists read out, but the reader's words do not: a sentence is one drawn text, so there is nothing for TalkBack to tap, and swipes and double taps have no spoken equivalent. Plan: give each sentence row TalkBack actions ("Look up a word…" opening a list of its words, Read aloud, Translate); speak a word's level with it ("perle, level 3"); offer menu actions for the Words swipes (raise a level, forget) and for the double-tap raise; then a pass over labels, heading semantics and 48 dp touch targets, checked with TalkBack on a phone.
@@ -440,6 +440,35 @@ Steps, each with its check:
 5. **Later: screen off.** A media foreground service (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`) with a `MediaSession`, so listening goes on with the screen off and the lock screen and headphones can pause and skip.
 
 **Not in this plan:** audio on Anki cards (the other half of the roadmap item) and read-along with LibriVox recordings.
+
+### Audio on Anki cards (planned 2026-12-03, decided the same day)
+
+**Goal.** With a setting on, each Anki card carries a recording of its whole sentence, made with a chosen voice, and AnkiDroid plays it with the sentence on the question side. Comes with a second version of the note type, and a way to recreate the cards Allreads made. The other half of the roadmap's "Listening" item. On `feature/card-audio`, after listening is merged.
+
+**How AnkiDroid takes audio.** Its API (`api-v1.1.0`, already used) has `addMediaFromUri(uri, preferredName, mimeType)`: the app shares the file through a `FileProvider`, AnkiDroid copies it into its media folder and returns the field text to use, `[sound:name.mp3]`. A sound in a field is played when the side showing that field appears.
+
+**Decisions (2026-12-03):**
+1. **A new note type, "Allreads v2 (Language)",** with an **Audio** field after the existing six. The API cannot add fields to or change the templates of existing note types, so v2 is a new note type next to the old one; new cards use v2. The old "Allreads (Language)" note types stay as they are for cards not recreated.
+2. **v2's design:** the sentence card's question shows the sentence and plays **{{Audio}}** (the recording) instead of AnkiDroid's own `{{tts}}`; when a card has no recording yet, the question falls back to `{{tts}}` (`{{^Audio}}…{{/Audio}}`). The answer shows the word, meaning, translation and the rest as today; the word card (when on) plays the recording on its answer, with the sentence. The styling stays as in v1.
+3. **Settings → AnkiDroid → Card audio:**
+   - **Sentence audio on cards** (off by default).
+   - **Voice for cards:** any of the read-aloud services (ElevenLabs, Gradium, MiniMax, Cartesia, OpenRouter, a local server, or the phone's voice), with its own voice per language and model, defaulting to the read-aloud choices.
+   - **When that voice cannot record** (no key, no credits, no network): either **fall back to the phone's voice**, or **wait** (the card stays queued without being sent, and is retried on later syncs). Settings shows how many cards are waiting for audio, with "Send them without audio" for when waiting is no longer wanted.
+4. **Recorded once, then fixed:** once a card's recording is in Anki, it is never made again, even after the voice or model changes or the card's meaning or sentence is edited. Only recreating the card (below) records it anew.
+5. **Recreate the cards (advanced):** Settings → AnkiDroid → "Recreate all cards…" deletes the notes Allreads made (never notes of imported words, and never notes Allreads did not create) and sends every card again as a v2 note with audio, keeping each word's level. It asks first, says how many notes and, for an online voice, roughly how many characters. Review history in Anki is lost for those notes; the dialog says so.
+
+**Steps:**
+1. **Core: v2 note type and the audio on cards.** `note_type` gains a version: v2 with the Audio field and the templates above. Migration V24 adds `card.audio_tag` (the `[sound:…]` text, empty until recorded) and records which note type version each `anki_note` was sent with. `build_note` fills Audio for v2. A queued card with the setting on and no tag is reported as needing audio. Preferences: `anki_audio`, `anki_audio_engine`, `anki_audio_voices`, `anki_audio_models`, `anki_audio_fallback` (`Phone` or `Wait`).
+   - **Done when** core tests show the v2 note type's fields and templates, the tag in the Audio field, a card with a tag never reported as needing audio again (also after an edit), and the waiting cards counted.
+2. **FFI:** `pending_anki_notes` carries the sentence to record and whether a recording is needed; `set_card_audio(card_id, tag)`; `cards_waiting_for_audio`; `send_waiting_without_audio`; `recreate_anki_notes` (lists the notes to delete and queues every card made by Allreads).
+   - **Done when** an FFI test round-trips a tag into a v2 note's fields and recreating queues the made cards but not imported words'.
+3. **Android: recording and sending.** In `AnkiSync`, before a v2 note is sent: record the sentence with the cards' voice (online through `speak_to_file` and the speech cache; the phone's with `TextToSpeech.synthesizeToFile`), share it through a `FileProvider` with `addMediaFromUri`, save the tag, send the note. On failure: the phone's voice, or keep the card waiting, as set. Note type v2 created per language like v1.
+   - **Done when** JVM tests with a fake bridge and fake recorder show: a card sent with its sound; an edited card sent again without a new recording; a failing voice falling back to the phone's, or leaving the card queued and unsent when set to wait.
+4. **Android: recreating.** Delete the listed notes through AnkiDroid's provider, then send the queue. A confirmation dialog with the counts.
+   - **Done when** a JVM test with a fake bridge deletes only Allreads' notes and re-sends their cards as v2.
+5. **Android: Settings.** The Card audio section (switch, voice, model, voice per language, fallback choice, cards waiting with "Send them without audio") and "Recreate all cards…".
+   - **Done when** screenshots show the section and the dialog.
+6. **Docs and phone check:** `SYSTEMS.md` (AnkiDroid), `PROGRESS.md`, `DECISIONS.md` (v2 note type); on the phone: a new card plays its sentence on the question in AnkiDroid, also after syncing to AnkiWeb and on the desktop; a card without audio speaks with AnkiDroid's voice; waiting and fallback both work; recreating replaces the old notes.
 
 ### Explain with AI (planned 2026-12-01)
 

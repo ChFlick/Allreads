@@ -26,6 +26,7 @@ import io.github.chflick.allreads.R
 import io.github.chflick.allreads.data.Services
 import io.github.chflick.allreads.data.SpeechEngine
 import io.github.chflick.allreads.speech.CloudSpeech
+import io.github.chflick.allreads.speech.SpeechLists
 import io.github.chflick.allreads.ui.AppText
 import io.github.chflick.allreads.ui.describe
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,13 @@ internal fun VoiceEngineSettings(services: Services) {
     if (engine != SpeechEngine.Phone) {
         ModelChoice(services, engine)
         Text(stringResource(R.string.voice_privacy), style = MaterialTheme.typography.bodySmall)
+        // Online voices cost per character; a whole book is a lot of characters.
+        SwitchSetting(
+            title = stringResource(R.string.listen_with_phone_voice),
+            description = stringResource(R.string.listen_with_phone_voice_summary),
+            checked = settings.listenWithPhone,
+            onCheckedChange = { on -> services.settings.update { it.copy(listenWithPhone = on) } },
+        )
     }
 }
 
@@ -71,13 +79,26 @@ private fun ModelChoice(services: Services, engine: SpeechEngine) {
     val settings by services.settings.settings.collectAsStateWithLifecycle()
     val hints by services.apiKeys.voiceKeyHints.collectAsStateWithLifecycle()
     val chosen = settings.speechModels[engine.name].orEmpty()
-    val models by produceState(emptyList<uniffi.allreads_ffi.VoiceModelOption>(), engine, hints[engine], settings.localSpeechUrl) {
-        val service = CloudSpeech.serviceFor(engine, settings.localSpeechUrl) ?: return@produceState
-        val key = withContext(Dispatchers.IO) {
-            services.apiKeys.voiceKey(engine)
-                ?: if (engine == SpeechEngine.OpenRouter) services.apiKeys.aiKey(io.github.chflick.allreads.data.AiProviderChoice.OpenRouter) else null
-        } ?: if (engine == SpeechEngine.Local) "" else return@produceState
-        value = runCatching { services.repository.voiceModels(service, key) }.getOrDefault(emptyList())
+    // The list saved last time shows at once; a fresh one replaces it when it arrives.
+    val lists = remember { SpeechLists(services.cacheDir) }
+    val listKey = "models:${engine.name}:${settings.localSpeechUrl}:${hints[engine]}"
+    var loading by remember(listKey) { mutableStateOf(true) }
+    val models by produceState(
+        lists.read(listKey).orEmpty().filter { it.size >= 3 }.map { uniffi.allreads_ffi.VoiceModelOption(it[0], it[1], it[2], emptyList()) },
+        listKey,
+    ) {
+        try {
+            val service = CloudSpeech.serviceFor(engine, settings.localSpeechUrl) ?: return@produceState
+            val key = withContext(Dispatchers.IO) {
+                services.apiKeys.voiceKey(engine)
+                    ?: if (engine == SpeechEngine.OpenRouter) services.apiKeys.aiKey(io.github.chflick.allreads.data.AiProviderChoice.OpenRouter) else null
+            } ?: if (engine == SpeechEngine.Local) "" else return@produceState
+            val fresh = runCatching { services.repository.voiceModels(service, key) }.getOrNull() ?: return@produceState
+            value = fresh
+            withContext(Dispatchers.IO) { lists.write(listKey, fresh.map { listOf(it.id, it.name, it.description) }) }
+        } finally {
+            loading = false
+        }
     }
     val usual = AppText.get(R.string.voice_model_usual, engine.defaultModel.ifBlank { AppText.get(R.string.voice_model_default) })
     if (models.isNotEmpty()) {
@@ -90,6 +111,14 @@ private fun ModelChoice(services: Services, engine: SpeechEngine) {
         models.firstOrNull { it.id == chosen.ifBlank { engine.defaultModel } }?.description?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = MaterialTheme.typography.bodySmall)
         }
+    } else if (loading) {
+        // Not a text field while the list is on its way: it would be replaced in a moment.
+        SettingsDropdown(
+            label = stringResource(R.string.voice_model),
+            selected = chosen.ifBlank { usual },
+            options = listOf(AppText.get(R.string.voice_models_loading) to chosen),
+            onSelect = {},
+        )
     } else {
         var typed by remember(engine) { mutableStateOf(chosen) }
         OutlinedTextField(
