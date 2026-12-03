@@ -63,7 +63,7 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
   - **Hide the menu item** until a book list is published or installed, if the empty screen turns out to confuse.
   - **More sources:** Gutenberg (in the same list), StoryWeaver as a beginners' shelf (check its licence and downloads), Open Library covers, and "audiobook available" from LibriVox.
 - **Vocabulary check** (planned 2026-11-27, done and merged 2026-11-29; see the plan below): a short test at setup that marks the common words the reader already knows, so a first book does not show half its words as new.
-- **Listening** (2026-11-27, planned 2026-12-03; see the plan below): a listening mode that reads the whole chapter aloud, sentence after sentence, highlighting the current sentence and following it down the page, with pause and speed (read-aloud already speaks single sentences); and audio on Anki cards: a recording of the word and the sentence saved with each card through AnkiDroid's media support.
+- **Listening** (2026-11-27, planned 2026-12-03; see the plan below): a listening mode that reads the whole chapter aloud, sentence after sentence, highlighting the current sentence and following it down the page, with pause and speed (read-aloud already speaks single sentences); and audio on Anki cards: a recording of the sentence saved with each card through AnkiDroid's media support (planned 2026-12-03; see the plan below).
 - **Motivation** (2026-11-27): a reading log kept only on the phone (minutes and words read per day, a streak, books finished), next to the known-words chart; and milestones that give the count meaning, e.g. "1,000 known words: about 80 % of a typical novel", from book-list coverage.
 - **Read-along with LibriVox** (2026-11-27): LibriVox recordings name their source text, so a book from Find a book could play its audiobook while the reader follows the sentence being read.
 - **TalkBack support** (2026-11-27): make the app usable with Android's screen reader. Today the menus, buttons and lists read out, but the reader's words do not: a sentence is one drawn text, so there is nothing for TalkBack to tap, and swipes and double taps have no spoken equivalent. Plan: give each sentence row TalkBack actions ("Look up a word…" opening a list of its words, Read aloud, Translate); speak a word's level with it ("perle, level 3"); offer menu actions for the Words swipes (raise a level, forget) and for the double-tap raise; then a pass over labels, heading semantics and 48 dp touch targets, checked with TalkBack on a phone.
@@ -440,6 +440,32 @@ Steps, each with its check:
 5. **Later: screen off.** A media foreground service (`FOREGROUND_SERVICE_MEDIA_PLAYBACK`) with a `MediaSession`, so listening goes on with the screen off and the lock screen and headphones can pause and skip.
 
 **Not in this plan:** audio on Anki cards (the other half of the roadmap item) and read-along with LibriVox recordings.
+
+### Audio on Anki cards (planned 2026-12-03)
+
+**Goal.** With a setting on, each Anki card carries a recording of its whole sentence, made with the voice chosen in Settings → Read aloud, and AnkiDroid plays it when the answer (the translation) is shown. The other half of the roadmap's "Listening" item. On `feature/card-audio`, after listening is merged.
+
+**How AnkiDroid takes audio.** Its API (`api-v1.1.0`, already used) has `addMediaFromUri(uri, preferredName, mimeType)`: the app shares the file through a `FileProvider`, AnkiDroid copies it into its media folder and returns the field text to use, `[sound:name.mp3]`. A sound in a field is played when the side showing that field appears.
+
+**Decisions (proposed):**
+1. **Where the sound goes:** at the end of the **Sentence translation** field. On both card types that field is shown only on the back, so the sound plays with the answer and never on the question. The API cannot add a field or change the templates of note types that already exist, so a new "Audio" field would leave every existing note type out; this works for all of them. A card without a sentence translation gets the field anyway (the field is then just the sound).
+2. **Which voice:** the read-aloud voice, online or the phone's. Online voices use the core's speech cache (a sentence already listened to costs nothing). The phone's voice records with `TextToSpeech.synthesizeToFile` (WAV, larger).
+3. **The front's phone speech stays:** the note type's `{{tts}}` on the question is unchanged (templates of existing note types cannot be edited), so the question still speaks with AnkiDroid's voice, and the answer plays the recording. New note types could drop the question's `{{tts}}` when audio is on; to decide after a phone check.
+4. **Once per sentence:** a card remembers its sound (`card.audio_tag`) and what it was made from (`card.audio_key`: a hash of the sentence, service, voice and model). It is made again only when one of those changes, so editing a card's meaning does not cost a new recording.
+5. **Failures never block a card:** without a key, credits or network, the card is sent without sound and gets it on a later sync. Settings shows how many cards wait for audio.
+6. **Existing cards:** "Add audio to cards already in Anki" queues the cards that have none; their notes are updated in place. With an online voice, it first says how many characters that is.
+7. **Off by default.** The setting sits in Settings → AnkiDroid ("Sentence audio on cards"), naming the voice that will be used and, for online voices, the cost per card.
+
+**Steps:**
+1. **Core: the sound on the note.** Migration V24 adds `card.audio_tag` and `card.audio_key`. `build_note` appends the tag to the Sentence translation field. A card whose `audio_key` differs from the current one (or has none, while the setting is on) is reported as needing audio. Preference `anki_audio`.
+   - **Done when** core tests show the tag at the end of Sentence translation, no change to the other fields, and a key change marking the card as needing audio.
+2. **FFI:** `pending_anki_notes` carries the text to record and whether a recording is needed; `set_card_audio(card_id, key, tag)`; a call to queue the cards without audio.
+   - **Done when** an FFI test round-trips the audio tag into the note's fields.
+3. **Android: recording and sending.** In `AnkiSync`, before a note is sent: record the sentence (online through `speak_to_file`, the phone's with `synthesizeToFile`), share it with AnkiDroid through a `FileProvider` (`addMediaFromUri`), save the tag, then send the note. A failure sends the note without sound.
+   - **Done when** a JVM test with a fake bridge shows a card sent with its `[sound:…]`, sent again without recording after its meaning changes, and sent without sound when recording fails.
+4. **Android: Settings.** The switch, the voice it will use, the cost note, the cards waiting for audio, and "Add audio to cards already in Anki".
+   - **Done when** a screenshot shows the section.
+5. **Docs and phone check:** `SYSTEMS.md` (AnkiDroid), `PROGRESS.md`; on the phone: a new card plays the sentence on the answer in AnkiDroid, also after AnkiDroid syncs to AnkiWeb and on the desktop; an existing card gets its sound; the phone's voice works too.
 
 ### Explain with AI (planned 2026-12-01)
 
