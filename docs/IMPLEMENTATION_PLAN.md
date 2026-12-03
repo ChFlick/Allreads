@@ -441,31 +441,34 @@ Steps, each with its check:
 
 **Not in this plan:** audio on Anki cards (the other half of the roadmap item) and read-along with LibriVox recordings.
 
-### Audio on Anki cards (planned 2026-12-03)
+### Audio on Anki cards (planned 2026-12-03, decided the same day)
 
-**Goal.** With a setting on, each Anki card carries a recording of its whole sentence, made with the voice chosen in Settings → Read aloud, and AnkiDroid plays it when the answer (the translation) is shown. The other half of the roadmap's "Listening" item. On `feature/card-audio`, after listening is merged.
+**Goal.** With a setting on, each Anki card carries a recording of its whole sentence, made with a chosen voice, and AnkiDroid plays it with the sentence on the question side. Comes with a second version of the note type, and a way to recreate the cards Allreads made. The other half of the roadmap's "Listening" item. On `feature/card-audio`, after listening is merged.
 
 **How AnkiDroid takes audio.** Its API (`api-v1.1.0`, already used) has `addMediaFromUri(uri, preferredName, mimeType)`: the app shares the file through a `FileProvider`, AnkiDroid copies it into its media folder and returns the field text to use, `[sound:name.mp3]`. A sound in a field is played when the side showing that field appears.
 
-**Decisions (proposed):**
-1. **Where the sound goes:** at the end of the **Sentence translation** field. On both card types that field is shown only on the back, so the sound plays with the answer and never on the question. The API cannot add a field or change the templates of note types that already exist, so a new "Audio" field would leave every existing note type out; this works for all of them. A card without a sentence translation gets the field anyway (the field is then just the sound).
-2. **Which voice:** the read-aloud voice, online or the phone's. Online voices use the core's speech cache (a sentence already listened to costs nothing). The phone's voice records with `TextToSpeech.synthesizeToFile` (WAV, larger).
-3. **The front's phone speech stays:** the note type's `{{tts}}` on the question is unchanged (templates of existing note types cannot be edited), so the question still speaks with AnkiDroid's voice, and the answer plays the recording. New note types could drop the question's `{{tts}}` when audio is on; to decide after a phone check.
-4. **Once per sentence:** a card remembers its sound (`card.audio_tag`) and what it was made from (`card.audio_key`: a hash of the sentence, service, voice and model). It is made again only when one of those changes, so editing a card's meaning does not cost a new recording.
-5. **Failures never block a card:** without a key, credits or network, the card is sent without sound and gets it on a later sync. Settings shows how many cards wait for audio.
-6. **Existing cards:** "Add audio to cards already in Anki" queues the cards that have none; their notes are updated in place. With an online voice, it first says how many characters that is.
-7. **Off by default.** The setting sits in Settings → AnkiDroid ("Sentence audio on cards"), naming the voice that will be used and, for online voices, the cost per card.
+**Decisions (2026-12-03):**
+1. **A new note type, "Allreads v2 (Language)",** with an **Audio** field after the existing six. The API cannot add fields to or change the templates of existing note types, so v2 is a new note type next to the old one; new cards use v2. The old "Allreads (Language)" note types stay as they are for cards not recreated.
+2. **v2's design:** the sentence card's question shows the sentence and plays **{{Audio}}** (the recording) instead of AnkiDroid's own `{{tts}}`; when a card has no recording yet, the question falls back to `{{tts}}` (`{{^Audio}}…{{/Audio}}`). The answer shows the word, meaning, translation and the rest as today; the word card (when on) plays the recording on its answer, with the sentence. The styling stays as in v1.
+3. **Settings → AnkiDroid → Card audio:**
+   - **Sentence audio on cards** (off by default).
+   - **Voice for cards:** any of the read-aloud services (ElevenLabs, Gradium, MiniMax, Cartesia, OpenRouter, a local server, or the phone's voice), with its own voice per language and model, defaulting to the read-aloud choices.
+   - **When that voice cannot record** (no key, no credits, no network): either **fall back to the phone's voice**, or **wait** (the card stays queued without being sent, and is retried on later syncs). Settings shows how many cards are waiting for audio, with "Send them without audio" for when waiting is no longer wanted.
+4. **Recorded once, then fixed:** once a card's recording is in Anki, it is never made again, even after the voice or model changes or the card's meaning or sentence is edited. Only recreating the card (below) records it anew.
+5. **Recreate the cards (advanced):** Settings → AnkiDroid → "Recreate all cards…" deletes the notes Allreads made (never notes of imported words, and never notes Allreads did not create) and sends every card again as a v2 note with audio, keeping each word's level. It asks first, says how many notes and, for an online voice, roughly how many characters. Review history in Anki is lost for those notes; the dialog says so.
 
 **Steps:**
-1. **Core: the sound on the note.** Migration V24 adds `card.audio_tag` and `card.audio_key`. `build_note` appends the tag to the Sentence translation field. A card whose `audio_key` differs from the current one (or has none, while the setting is on) is reported as needing audio. Preference `anki_audio`.
-   - **Done when** core tests show the tag at the end of Sentence translation, no change to the other fields, and a key change marking the card as needing audio.
-2. **FFI:** `pending_anki_notes` carries the text to record and whether a recording is needed; `set_card_audio(card_id, key, tag)`; a call to queue the cards without audio.
-   - **Done when** an FFI test round-trips the audio tag into the note's fields.
-3. **Android: recording and sending.** In `AnkiSync`, before a note is sent: record the sentence (online through `speak_to_file`, the phone's with `synthesizeToFile`), share it with AnkiDroid through a `FileProvider` (`addMediaFromUri`), save the tag, then send the note. A failure sends the note without sound.
-   - **Done when** a JVM test with a fake bridge shows a card sent with its `[sound:…]`, sent again without recording after its meaning changes, and sent without sound when recording fails.
-4. **Android: Settings.** The switch, the voice it will use, the cost note, the cards waiting for audio, and "Add audio to cards already in Anki".
-   - **Done when** a screenshot shows the section.
-5. **Docs and phone check:** `SYSTEMS.md` (AnkiDroid), `PROGRESS.md`; on the phone: a new card plays the sentence on the answer in AnkiDroid, also after AnkiDroid syncs to AnkiWeb and on the desktop; an existing card gets its sound; the phone's voice works too.
+1. **Core: v2 note type and the audio on cards.** `note_type` gains a version: v2 with the Audio field and the templates above. Migration V24 adds `card.audio_tag` (the `[sound:…]` text, empty until recorded) and records which note type version each `anki_note` was sent with. `build_note` fills Audio for v2. A queued card with the setting on and no tag is reported as needing audio. Preferences: `anki_audio`, `anki_audio_engine`, `anki_audio_voices`, `anki_audio_models`, `anki_audio_fallback` (`Phone` or `Wait`).
+   - **Done when** core tests show the v2 note type's fields and templates, the tag in the Audio field, a card with a tag never reported as needing audio again (also after an edit), and the waiting cards counted.
+2. **FFI:** `pending_anki_notes` carries the sentence to record and whether a recording is needed; `set_card_audio(card_id, tag)`; `cards_waiting_for_audio`; `send_waiting_without_audio`; `recreate_anki_notes` (lists the notes to delete and queues every card made by Allreads).
+   - **Done when** an FFI test round-trips a tag into a v2 note's fields and recreating queues the made cards but not imported words'.
+3. **Android: recording and sending.** In `AnkiSync`, before a v2 note is sent: record the sentence with the cards' voice (online through `speak_to_file` and the speech cache; the phone's with `TextToSpeech.synthesizeToFile`), share it through a `FileProvider` with `addMediaFromUri`, save the tag, send the note. On failure: the phone's voice, or keep the card waiting, as set. Note type v2 created per language like v1.
+   - **Done when** JVM tests with a fake bridge and fake recorder show: a card sent with its sound; an edited card sent again without a new recording; a failing voice falling back to the phone's, or leaving the card queued and unsent when set to wait.
+4. **Android: recreating.** Delete the listed notes through AnkiDroid's provider, then send the queue. A confirmation dialog with the counts.
+   - **Done when** a JVM test with a fake bridge deletes only Allreads' notes and re-sends their cards as v2.
+5. **Android: Settings.** The Card audio section (switch, voice, model, voice per language, fallback choice, cards waiting with "Send them without audio") and "Recreate all cards…".
+   - **Done when** screenshots show the section and the dialog.
+6. **Docs and phone check:** `SYSTEMS.md` (AnkiDroid), `PROGRESS.md`, `DECISIONS.md` (v2 note type); on the phone: a new card plays its sentence on the question in AnkiDroid, also after syncing to AnkiWeb and on the desktop; a card without audio speaks with AnkiDroid's voice; waiting and fallback both work; recreating replaces the old notes.
 
 ### Explain with AI (planned 2026-12-01)
 
