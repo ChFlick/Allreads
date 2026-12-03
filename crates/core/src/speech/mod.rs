@@ -98,8 +98,14 @@ pub struct VoiceModel {
 
 /// A voice service.
 pub trait VoiceProvider {
-    /// A stable name, part of the audio cache's key.
+    /// A stable name.
     fn name(&self) -> &'static str;
+
+    /// What sets this service's audio apart in the cache: its name, plus its
+    /// address where one name covers many servers.
+    fn cache_name(&self) -> String {
+        self.name().to_string()
+    }
 
     /// Speaks the text.
     ///
@@ -318,6 +324,11 @@ mod tests {
         let raw = server.join().unwrap();
         let body = body_of(&raw[0]);
         assert_eq!(body["previous_text"], "Il mange du");
+        // Lower-casing "İ" changes its length: the split still falls around the word.
+        assert_eq!(
+            elevenlabs::around("İstanbul'da pain var.", "pain"),
+            Some(("İstanbul'da", "var."))
+        );
         assert_eq!(body["next_text"], "chaque matin.");
         assert_eq!(body["language_code"], "fr");
     }
@@ -580,5 +591,15 @@ mod tests {
         };
         assert_ne!(speak_cached(&provider, dir.path(), &other).unwrap(), first);
         assert_eq!(provider.0.get(), 2);
+        // The same text in another language ("pain", "chat") is another file too.
+        let english = SpeechRequest {
+            language: "en",
+            ..request()
+        };
+        assert_ne!(
+            speak_cached(&provider, dir.path(), &english).unwrap(),
+            first
+        );
+        assert_eq!(provider.0.get(), 3);
     }
 }

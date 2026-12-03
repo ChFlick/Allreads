@@ -28,6 +28,9 @@ class CloudSpeech(
 ) {
     private var player: MediaPlayer? = null
 
+    /** Counts requests and stops: audio fetched for an older one is not played. */
+    private val generation = java.util.concurrent.atomic.AtomicLong(0)
+
     /** Voice lists already fetched, by service and language, so the voice picker does not ask each time. */
     private val voiceLists = mutableMapOf<String, List<SpeechVoice>>()
 
@@ -57,9 +60,10 @@ class CloudSpeech(
     suspend fun voices(engine: SpeechEngine, settings: AppSettings, localeTag: String, fresh: Boolean = false): List<SpeechVoice> {
         val service = service(engine, settings) ?: return emptyList()
         val language = localeTag.substringBefore('-').lowercase()
-        val cacheKey = "${engine.name}:${settings.localSpeechUrl}:$language"
-        if (!fresh) voiceLists[cacheKey]?.let { return it }
         val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else return emptyList()
+        // Another key may be another account, with other voices.
+        val cacheKey = "${engine.name}:${settings.localSpeechUrl}:${key.hashCode()}:$language"
+        if (!fresh) voiceLists[cacheKey]?.let { return it }
         // OpenRouter has no voice list: a voice id (e.g. from Fish Audio) is typed, or none.
         if (engine == SpeechEngine.OpenRouter) return emptyList()
         val voices = repository.voiceList(service, key, language).map { voice ->
@@ -74,6 +78,7 @@ class CloudSpeech(
      * first), at [rate]. Fails with the service's error, or [VoiceNotReady].
      */
     suspend fun speak(engine: SpeechEngine, settings: AppSettings, text: String, localeTag: String, rate: Float, id: String, context: String = "") {
+        val request = generation.incrementAndGet()
         val service = service(engine, settings) ?: throw VoiceNotReady("Set the speech server's address in Settings → Read aloud.")
         val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else throw VoiceNotReady("Add a ${engine.label} key in Settings → Read aloud.")
         val language = localeTag.substringBefore('-').lowercase()
@@ -88,12 +93,15 @@ class CloudSpeech(
         val model = if (context.isNotBlank()) wordModel else sentenceModel
         val input = SpeechInput(text, context, voice, model, language)
         val path = repository.speakToFile(service, key, input)
+        // Stopped, or asked for something else, while the audio was fetched: stay quiet.
+        if (generation.get() != request) return
         try {
             withContext(Dispatchers.Main) { play(path, rate, id) }
         } catch (unplayable: java.io.IOException) {
             // The file cannot be played (one cached by an older version, say): drop it and fetch it again, once.
             runCatching { java.io.File(path).delete() }
             val again = repository.speakToFile(service, key, input)
+            if (generation.get() != request) return
             try {
                 withContext(Dispatchers.Main) { play(again, rate, id) }
             } catch (error: java.io.IOException) {
@@ -104,17 +112,23 @@ class CloudSpeech(
     }
 
     private fun play(path: String, rate: Float, id: String) {
-        stop()
+        release()
         val media = MediaPlayer()
-        media.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build(),
-        )
-        media.setDataSource(path)
-        media.prepare()
-        media.playbackParams = media.playbackParams.setSpeed(rate)
+        try {
+            media.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            media.setDataSource(path)
+            media.prepare()
+            media.playbackParams = media.playbackParams.setSpeed(rate)
+        } catch (error: Exception) {
+            // A file it cannot play: free the player before passing the error on.
+            media.release()
+            throw error
+        }
         media.setOnCompletionListener {
             speaking.update { current -> if (current == id) null else current }
             it.release()
@@ -126,6 +140,12 @@ class CloudSpeech(
     }
 
     fun stop() {
+        generation.incrementAndGet()
+        release()
+    }
+
+    /** Stops and frees the player, if one is playing. */
+    private fun release() {
         player?.let { runCatching { it.stop() }; it.release() }
         player = null
     }

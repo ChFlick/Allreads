@@ -432,7 +432,8 @@ pub struct AppPreferences {
     /// How a word's cards are listed in the Words editor: `Regular` or `Dense`.
     #[uniffi(default = "Regular")]
     pub card_layout: String,
-    /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium` or `Local`.
+    /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
+    /// `OpenRouter` or `Local`.
     #[uniffi(default = "Phone")]
     pub speech_engine: String,
     /// The phone's text-to-speech engine (its package); empty for the default.

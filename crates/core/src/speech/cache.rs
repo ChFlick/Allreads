@@ -1,4 +1,4 @@
-//! The audio cache: one file per provider, model, voice and text, named by
+//! The audio cache: one file per provider, model, voice, language and text, named by
 //! their hash, so a sentence is fetched once. Kept under a size limit, the
 //! oldest files going first.
 
@@ -19,6 +19,7 @@ fn key(provider: &str, request: &SpeechRequest) -> String {
         provider,
         request.model.trim(),
         request.voice.trim(),
+        &request.language.trim().to_lowercase(),
         request.text.trim(),
     ] {
         hash.update(part.as_bytes());
@@ -50,16 +51,13 @@ pub fn speak_cached(
     dir: &Path,
     request: &SpeechRequest,
 ) -> Result<PathBuf, SpeechError> {
-    if let Some(path) = cached_audio(dir, provider.name(), request) {
+    let name = provider.cache_name();
+    if let Some(path) = cached_audio(dir, &name, request) {
         return Ok(path);
     }
     let audio = provider.synthesize(request)?;
     fs::create_dir_all(dir).map_err(|e| SpeechError::Storage(e.to_string()))?;
-    let path = dir.join(format!(
-        "{}.{}",
-        key(provider.name(), request),
-        audio.extension
-    ));
+    let path = dir.join(format!("{}.{}", key(&name, request), audio.extension));
     // Written beside it, then renamed: a half-written file is never played.
     let partial = path.with_extension("partial");
     fs::write(&partial, &audio.bytes).map_err(|e| SpeechError::Storage(e.to_string()))?;

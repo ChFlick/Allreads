@@ -73,7 +73,8 @@ pub struct Preferences {
     pub explain_whole: bool,
     /// How a word's cards are listed in the Words editor: `Regular` (tiles) or `Dense` (rows).
     pub card_layout: String,
-    /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium` or `Local`.
+    /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
+    /// `OpenRouter` or `Local`.
     pub speech_engine: String,
     /// The phone's text-to-speech engine to use (its package); empty for the default.
     pub phone_engine: String,

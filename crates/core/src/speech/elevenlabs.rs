@@ -171,14 +171,21 @@ impl VoiceProvider for ElevenLabs {
 
 /// The parts of `context` before and after `text` (found in any case), or
 /// `None` when there is no context or the text is not in it.
-fn around<'a>(context: &'a str, text: &str) -> Option<(&'a str, &'a str)> {
+pub(crate) fn around<'a>(context: &'a str, text: &str) -> Option<(&'a str, &'a str)> {
     let context_trimmed = context.trim();
     let text = text.trim();
     if context_trimmed.is_empty() || text.is_empty() || context_trimmed == text {
         return None;
     }
-    let at = context_trimmed.to_lowercase().find(&text.to_lowercase())?;
-    // Lower-casing can change byte lengths (rarely); stay on character boundaries.
+    // Lower-casing can change byte lengths (rarely, e.g. "İ"); then an offset
+    // in the lower-cased text is not one in the original, so search as written.
+    let lower_context = context_trimmed.to_lowercase();
+    let lower_text = text.to_lowercase();
+    let at = if lower_context.len() == context_trimmed.len() && lower_text.len() == text.len() {
+        lower_context.find(&lower_text)?
+    } else {
+        context_trimmed.find(text)?
+    };
     let end = at + text.len();
     if !context_trimmed.is_char_boundary(at)
         || !context_trimmed.is_char_boundary(end)

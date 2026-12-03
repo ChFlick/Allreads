@@ -72,6 +72,12 @@ impl VoiceProvider for OpenAiSpeech {
         self.name
     }
 
+    /// Two servers may offer voices of the same name: the address keeps
+    /// their audio apart.
+    fn cache_name(&self) -> String {
+        format!("{} {}", self.name, self.base_url)
+    }
+
     fn synthesize(&self, request: &SpeechRequest) -> Result<Audio, SpeechError> {
         let usual = if self.name == "openrouter" {
             OPENROUTER_DEFAULT_MODEL
