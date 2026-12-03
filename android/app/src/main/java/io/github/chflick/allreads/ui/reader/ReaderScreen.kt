@@ -238,6 +238,9 @@ fun ReaderScreen(
             onStopListening = viewModel::stopListening,
             onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
             onSpeed = viewModel::setSpeechRate,
+            onRepeat = viewModel::repeatSentence,
+            onListenTwice = viewModel::setListenTwice,
+            listeningRate = viewModel::listeningRate,
         ),
     )
 
@@ -305,6 +308,9 @@ private fun SentenceRow(
     onExplain: (fresh: Boolean) -> Unit,
     playing: Boolean,
     onWord: (Int) -> Unit,
+    /** Said together with the sentence above / below: the tint joins theirs instead of overlapping. */
+    joinedAbove: Boolean = false,
+    joinedBelow: Boolean = false,
     onRaise: (Int) -> Unit,
     doubleTapRaises: Boolean,
     onSelectRange: (IntRange) -> Unit,
@@ -336,7 +342,20 @@ private fun SentenceRow(
         Modifier
             .fillMaxWidth()
             .padding(top = if (row.startsBlock) 22.dp else 0.dp)
-            .background(tint, MaterialTheme.shapes.small),
+            // Drawn a little outside the row, so the tint has room around the letters
+            // without moving the text.
+            .drawBehind {
+                if (tint == Color.Transparent) return@drawBehind
+                val outX = 8.dp.toPx()
+                val top = if (joinedAbove) 0f else 4.dp.toPx()
+                val bottom = if (joinedBelow) 0f else 4.dp.toPx()
+                drawRoundRect(
+                    color = tint,
+                    topLeft = androidx.compose.ui.geometry.Offset(-outX, -top),
+                    size = androidx.compose.ui.geometry.Size(size.width + outX, size.height + top + bottom),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                )
+            },
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
@@ -626,6 +645,10 @@ data class ReaderActions(
     val onStopListening: () -> Unit = {},
     val onStopAtChapterEnd: (Boolean) -> Unit = {},
     val onSpeed: (Float) -> Unit = {},
+    val onRepeat: () -> Unit = {},
+    val onListenTwice: (Boolean) -> Unit = {},
+    /** The book's listening speed. */
+    val listeningRate: (AppSettings) -> Float = { it.speechRate },
 )
 
 /** The reader without its view model, so it can be shown in previews and screenshots. */
@@ -726,11 +749,7 @@ fun ReaderContent(
                                     },
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.stop_at_the_end_of_the_chapter)) },
-                                trailingIcon = { Checkbox(checked = settings.listenStopAtChapterEnd, onCheckedChange = null) },
-                                onClick = { actions.onStopAtChapterEnd(!settings.listenStopAtChapterEnd) },
-                            )
+                            ListeningMenuSection(settings, actions)
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.mark_the_rest_of_this)) },
                                 onClick = {
@@ -762,11 +781,13 @@ fun ReaderContent(
         },
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
+            val rate = actions.listeningRate(settings)
             listening?.let { now ->
                 ListeningBar(
                     listening = now,
                     following = following,
-                    rate = settings.speechRate,
+                    rate = rate,
+                    twice = settings.listenTwice,
                     stopAtChapterEnd = settings.listenStopAtChapterEnd,
                     actions = actions,
                     onFollow = { following = true },
@@ -799,6 +820,8 @@ fun ReaderContent(
                         explainAvailable = explainAvailable,
                         onExplain = { fresh -> actions.onExplainSentence(row, fresh) },
                         playing = speaking == row.key || listening?.keys?.contains(row.key) == true,
+                        joinedAbove = listening?.keys?.let { row.key in it && it.first() != row.key } == true,
+                        joinedBelow = listening?.keys?.let { row.key in it && it.last() != row.key } == true,
                         onWord = { tokenIndex -> actions.onWord(row, tokenIndex) },
                         onRaise = { tokenIndex -> actions.onRaise(row, tokenIndex) },
                         doubleTapRaises = settings.doubleTapRaises,

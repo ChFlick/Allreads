@@ -153,7 +153,8 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /** Reads the book aloud sentence after sentence; its state is null when not listening. */
     private val listener = ListeningPlayer(services.speech, viewModelScope, object : ListenSource {
-        override fun sentences() = _state.value.rows.filter { it.sentence.isNotBlank() }.map { ListenItem(it.key, it.sentence) }
+        override fun sentences() = _state.value.rows.filter { it.sentence.isNotBlank() }
+            .map { ListenItem(it.key, it.sentence, heading = it.headingLevel != null) }
 
         override suspend fun openNextChapter(): Boolean {
             val index = _state.value.chapterIndex + 1u
@@ -165,8 +166,17 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         override fun stopAtChapterEnd() = services.settings.settings.value.listenStopAtChapterEnd
         override fun localeTag() = ttsLocale
         override fun voiceName() = _state.value.book?.let { services.settings.settings.value.voices[it.languageCode] }
-        override fun rate() = services.settings.settings.value.speechRate
+        override fun rate() = listeningRate(services.settings.settings.value)
         override fun pauseMillis() = (services.settings.settings.value.listenPause * 1000).toLong()
+        override fun twice() = services.settings.settings.value.listenTwice
+
+        override fun chapterAnnouncement(): String? {
+            val state = _state.value
+            if (state.rows.firstOrNull()?.headingLevel != null) return null
+            val number = state.chapterIndex.toInt() + 1
+            return state.chapterTitle?.takeIf { it.isNotBlank() }
+                ?: chapterWord(state.book?.languageCode.orEmpty())?.let { "$it $number" }
+        }
 
         override fun reached(key: String) {
             _state.value.rows.firstOrNull { it.key == key }?.let { savePosition(it.blockIndex) }
@@ -216,9 +226,17 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     fun setStopAtChapterEnd(stop: Boolean) = services.settings.update { it.copy(listenStopAtChapterEnd = stop) }
 
-    /** Changes the speed, for listening and read-aloud alike; the next sentence uses it. */
+    fun setListenTwice(twice: Boolean) = services.settings.update { it.copy(listenTwice = twice) }
+
+    fun repeatSentence() = listener.repeatSentence()
+
+    /** The listening speed for this book: its own once changed in the bar, else the read-aloud speed. */
+    fun listeningRate(settings: AppSettings): Float = settings.listenRates[bookId.toString()] ?: settings.speechRate
+
+    /** Changes this book's listening speed; the next sentence uses it. */
     fun setSpeechRate(rate: Float) = services.settings.update {
-        it.copy(speechRate = rate.coerceIn(AppSettings.speechRates.start, AppSettings.speechRates.endInclusive))
+        val clamped = rate.coerceIn(AppSettings.speechRates.start, AppSettings.speechRates.endInclusive)
+        it.copy(listenRates = it.listenRates + (bookId.toString() to clamped))
     }
     private var selectJob: Job? = null
 
@@ -877,4 +895,18 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 }
             }
     }
+}
+
+/** "Chapter" in a book's language, to announce a chapter without a title; null for languages not listed. */
+internal fun chapterWord(languageCode: String): String? = when (languageCode.substringBefore('-').lowercase()) {
+    "fr" -> "Chapitre"
+    "de" -> "Kapitel"
+    "es", "pt" -> "Capítulo"
+    "it" -> "Capitolo"
+    "nl" -> "Hoofdstuk"
+    "en" -> "Chapter"
+    "sv" -> "Kapitel"
+    "pl" -> "Rozdział"
+    "ru" -> "Глава"
+    else -> null
 }

@@ -13,11 +13,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** One sentence to read: its row key and its text. */
-data class ListenItem(val key: String, val text: String)
+/** One sentence to read: its row key and its text; headings are never joined with other rows. */
+data class ListenItem(val key: String, val text: String, val heading: Boolean = false)
 
 /** What is said in one go: one sentence, or a few that belong together. */
-private data class Utterance(val keys: List<String>, val text: String)
+private data class Utterance(val keys: List<String>, val text: String, val heading: Boolean = false)
 
 /** Listening, as the reader shows it; `null` in [ListeningPlayer.state] when it is off. */
 data class ListeningState(
@@ -41,20 +41,42 @@ fun spokenText(text: String): String = text
     .replace(Regex("\\s+"), " ")
     .trim()
 
+/** Longer than this, sentences are not joined, so a voice gets no huge request. */
+private const val MAX_JOINED = 400
+
+/** Shorter than this, a sentence ("Oui.", "Bien sûr !") is said together with the next one. */
+private const val SHORT_SENTENCE = 15
+
 /**
- * Joins a sentence with the ones after it that continue it: a next sentence
- * starting with a small letter, as in « — Elle est trop mignonne ! » followed
- * by « craque Louisette. », is said in one go, without a pause in between.
+ * Whether [next] goes on from [before], so both are said in one go: it starts
+ * with a small letter (« — Elle est trop mignonne ! » then « craque
+ * Louisette. »), [before] ends on a comma, colon, semicolon or dash, or an
+ * opening « is not closed yet.
+ */
+internal fun continues(before: String, next: String): Boolean {
+    val first = next.trimStart { !it.isLetterOrDigit() }.firstOrNull() ?: return false
+    if (first.isLowerCase()) return true
+    val end = before.trimEnd().lastOrNull() ?: return false
+    if (end in ",:;–—-") return true
+    return before.count { it == '«' } > before.count { it == '»' }
+}
+
+/**
+ * Groups the chapter's sentences into what is said in one go: a sentence
+ * with the ones that [continue][continues] it, and a very short one with the
+ * next, up to [MAX_JOINED] characters. Headings stay on their own.
  */
 private fun utterances(items: List<ListenItem>): List<Utterance> {
     val joined = mutableListOf<Utterance>()
     for (item in items) {
-        val first = item.text.trimStart { !it.isLetterOrDigit() }.firstOrNull()
         val last = joined.lastOrNull()
-        if (last != null && first != null && first.isLowerCase()) {
-            joined[joined.lastIndex] = Utterance(last.keys + item.key, last.text + " " + item.text)
+        val join = last != null && !last.heading && !item.heading &&
+            last.text.length + item.text.length < MAX_JOINED &&
+            (continues(last.text, item.text) || last.text.count { it.isLetter() } < SHORT_SENTENCE)
+        if (join) {
+            joined[joined.lastIndex] = Utterance(last!!.keys + item.key, last.text + " " + item.text)
         } else {
-            joined += Utterance(listOf(item.key), item.text)
+            joined += Utterance(listOf(item.key), item.text, item.heading)
         }
     }
     return joined
@@ -86,6 +108,15 @@ interface ListenSource {
 
     /** Silence between sentences, in milliseconds. */
     fun pauseMillis(): Long = 0
+
+    /** Say each sentence twice, for shadowing. */
+    fun twice(): Boolean = false
+
+    /**
+     * What to say when a new chapter starts, e.g. "Chapitre 4", or null when
+     * its first row is a heading that says it anyway.
+     */
+    fun chapterAnnouncement(): String? = null
 
     /** Listening reached [key]: the reader follows it and saves the place. */
     fun reached(key: String)
@@ -149,6 +180,12 @@ class ListeningPlayer(
         }
     }
 
+    /** Says the current sentence again from its start, and goes on from there. */
+    fun repeatSentence() {
+        val current = _state.value ?: return
+        play(current.key)
+    }
+
     fun stop() {
         job?.cancel()
         job = null
@@ -177,19 +214,26 @@ class ListeningPlayer(
                     return
                 }
                 index = 0
-                // A longer silence between chapters, so the new one is heard as new.
+                // A longer silence between chapters, so the new one is heard as new,
+                // then its name when the text does not start with it.
                 delay(CHAPTER_PAUSE_MS)
+                source.chapterAnnouncement()?.let { name ->
+                    speakAndWait(Utterance(listOf(ANNOUNCEMENT), name), next = emptyList())
+                    delay(ANNOUNCEMENT_PAUSE_MS)
+                }
                 continue
             }
             val item = items[index]
             _state.value = ListeningState(item.keys.first(), playing = true, keys = item.keys)
             source.reached(item.keys.first())
-            val result = speakAndWait(item, next = items.drop(index + 1).take(PREFETCH_AHEAD))
-            if (result != SpeakResult.Started) {
-                finish(if (result == SpeakResult.NoVoice) ListeningEnd.NoVoice else ListeningEnd.Unavailable)
-                return
+            repeat(if (source.twice() && !item.heading) 2 else 1) {
+                val result = speakAndWait(item, next = items.drop(index + 1).take(PREFETCH_AHEAD))
+                if (result != SpeakResult.Started) {
+                    finish(if (result == SpeakResult.NoVoice) ListeningEnd.NoVoice else ListeningEnd.Unavailable)
+                    return
+                }
+                delay(source.pauseMillis())
             }
-            delay(source.pauseMillis())
             index++
         }
     }
@@ -225,6 +269,10 @@ class ListeningPlayer(
         const val LISTEN_PREFIX = "listen:"
         const val START_TIMEOUT_MS = 10_000L
         const val CHAPTER_PAUSE_MS = 2_000L
+        const val ANNOUNCEMENT_PAUSE_MS = 800L
+
+        /** The key of a chapter announcement, which is no row. */
+        private const val ANNOUNCEMENT = "chapter"
 
         /** How many sentences ahead an online voice's audio is fetched. */
         const val PREFETCH_AHEAD = 2

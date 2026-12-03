@@ -11,11 +11,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.chflick.allreads.R
+import io.github.chflick.allreads.data.AppSettings
+import io.github.chflick.allreads.ui.HeadphonesIcon
 import io.github.chflick.allreads.ui.PauseIcon
 import io.github.chflick.allreads.ui.SkipNextIcon
 import io.github.chflick.allreads.ui.SkipPreviousIcon
@@ -55,6 +59,7 @@ fun ListeningBar(
     rate: Float,
     stopAtChapterEnd: Boolean,
     actions: ReaderActions,
+    twice: Boolean = false,
     onFollow: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -86,6 +91,9 @@ fun ListeningBar(
                     IconButton(onClick = { actions.onSkipListening(1) }) {
                         Icon(SkipNextIcon, contentDescription = stringResource(R.string.next_sentence))
                     }
+                    IconButton(onClick = actions.onRepeat) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.repeat_the_sentence))
+                    }
                 }
                 Row {
                     Box {
@@ -98,6 +106,11 @@ fun ListeningBar(
                                 trailingIcon = { Checkbox(checked = stopAtChapterEnd, onCheckedChange = null) },
                                 onClick = { actions.onStopAtChapterEnd(!stopAtChapterEnd) },
                             )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.say_each_sentence_twice)) },
+                                trailingIcon = { Checkbox(checked = twice, onCheckedChange = null) },
+                                onClick = { actions.onListenTwice(!twice) },
+                            )
                         }
                     }
                     IconButton(onClick = actions.onStopListening) {
@@ -107,4 +120,28 @@ fun ListeningBar(
             }
         }
     }
+}
+
+/**
+ * The listening options in the reader's ⋮ menu, under a "Listening" heading
+ * so they read as audio options; the same as in the listening bar's menu.
+ */
+@Composable
+fun ListeningMenuSection(settings: AppSettings, actions: ReaderActions) {
+    HorizontalDivider()
+    Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(HeadphonesIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
+        Text(stringResource(R.string.listening), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.stop_at_the_end_of_the_chapter)) },
+        trailingIcon = { Checkbox(checked = settings.listenStopAtChapterEnd, onCheckedChange = null) },
+        onClick = { actions.onStopAtChapterEnd(!settings.listenStopAtChapterEnd) },
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.say_each_sentence_twice)) },
+        trailingIcon = { Checkbox(checked = settings.listenTwice, onCheckedChange = null) },
+        onClick = { actions.onListenTwice(!settings.listenTwice) },
+    )
+    HorizontalDivider()
 }

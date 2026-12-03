@@ -629,4 +629,7 @@
     <string name="listen_pause_short">Short (0.3 s)</string>
     <string name="listen_pause_medium">Medium (0.6 s)</string>
     <string name="listen_pause_long">Long (1 s)</string>
+    <string name="repeat_the_sentence">Repeat the sentence</string>
+    <string name="say_each_sentence_twice">Say each sentence twice</string>
+    <string name="listening">Listening</string>
 </resources>

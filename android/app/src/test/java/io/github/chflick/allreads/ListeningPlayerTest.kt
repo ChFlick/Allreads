@@ -79,7 +79,7 @@ class ListeningPlayerTest {
         }
     }
 
-    private val twoChapters = listOf(listOf("Un.", "Deux.", "Trois."), listOf("Quatre.", "Cinq."))
+    private val twoChapters = listOf(listOf("Le premier jour arriva.", "Le deuxième jour passa.", "Le troisième jour finit."), listOf("Le quatrième jour vint.", "Le cinquième jour tomba."))
 
     private suspend fun StateFlow<*>.untilOff() = withTimeout(5_000) { first { it == null } }
 
@@ -91,9 +91,9 @@ class ListeningPlayerTest {
         player.play("0")
         delay(1)
         player.state.untilOff()
-        assertEquals(listOf("Un.", "Deux.", "Trois.", "Quatre.", "Cinq."), speech.said)
+        assertEquals(listOf("Le premier jour arriva.", "Le deuxième jour passa.", "Le troisième jour finit.", "Le quatrième jour vint.", "Le cinquième jour tomba."), speech.said)
         assertEquals(listOf(ListeningEnd.BookEnd), book.ends)
-        assertEquals(listOf("Deux.", "Trois."), speech.prefetched.take(2))
+        assertEquals(listOf("Le deuxième jour passa.", "Le troisième jour finit."), speech.prefetched.take(2))
     }
 
     @Test
@@ -104,7 +104,7 @@ class ListeningPlayerTest {
         player.play("1")
         delay(1)
         player.state.untilOff()
-        assertEquals(listOf("Deux.", "Trois."), speech.said)
+        assertEquals(listOf("Le deuxième jour passa.", "Le troisième jour finit."), speech.said)
         assertEquals(listOf(ListeningEnd.ChapterEnd), book.ends)
         assertEquals(0, book.chapter)
     }
@@ -122,7 +122,7 @@ class ListeningPlayerTest {
         player.resume()
         withTimeout(5_000) { player.state.first { it?.playing == true } }
         delay(20)
-        assertEquals(listOf("Deux.", "Deux."), speech.said)
+        assertEquals(listOf("Le deuxième jour passa.", "Le deuxième jour passa."), speech.said)
         player.stop()
         assertEquals(null, player.state.value)
     }
@@ -143,7 +143,7 @@ class ListeningPlayerTest {
         assertEquals("1", player.state.value?.key)
         player.resume()
         delay(20)
-        assertEquals("Deux.", speech.said.last())
+        assertEquals("Le deuxième jour passa.", speech.said.last())
         player.stop()
     }
 
@@ -174,5 +174,33 @@ class ListeningPlayerTest {
         assertEquals("Oui, dit-il.", spokenText("- Oui, dit-il."))
         assertEquals("Il partit, sans un mot, vers la mer.", spokenText("Il partit — sans un mot — vers la mer."))
         assertEquals("Non ! cria-t-elle.", spokenText("— Non ! — cria-t-elle."))
+    }
+
+    @Test
+    fun joinsOnMoreCuesButNotHeadings() = runBlocking {
+        val speech = FakeSpeech(this)
+        val book = Book(listOf(listOf("Il dit:", "Viens avec moi maintenant.", "Oui.", "Nous partons demain matin.", "Le soleil se leva enfin.")))
+        val player = ListeningPlayer(speech, this, book)
+        player.play("0")
+        delay(1)
+        player.state.untilOff()
+        assertEquals(listOf("Il dit: Viens avec moi maintenant.", "Oui. Nous partons demain matin.", "Le soleil se leva enfin."), speech.said)
+    }
+
+    @Test
+    fun saysEachSentenceTwiceAndAnnouncesTheNextChapter() = runBlocking {
+        val speech = FakeSpeech(this)
+        val book = object : ListenSource by Book(listOf(listOf("Le premier jour arriva."), listOf("Le deuxième jour passa."))) {
+            override fun twice() = true
+            override fun chapterAnnouncement() = "Chapitre 2"
+        }
+        val player = ListeningPlayer(speech, this, book)
+        player.play("0")
+        delay(1)
+        player.state.untilOff()
+        assertEquals(
+            listOf("Le premier jour arriva.", "Le premier jour arriva.", "Chapitre 2", "Le deuxième jour passa.", "Le deuxième jour passa."),
+            speech.said,
+        )
     }
 }
