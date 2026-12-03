@@ -539,7 +539,7 @@ mod tests {
         let card = db.add_card(id, &fields("bed", "Il dort.")).unwrap();
         assert_eq!(db.card(card).unwrap().unwrap().anki, CardAnki::Waiting);
         let queue_id = db.anki_queue().unwrap()[0].queue_id;
-        db.record_anki_push(card, queue_id, 501, 7).unwrap();
+        db.record_anki_push(card, queue_id, 501, 7, 1).unwrap();
         assert_eq!(db.card(card).unwrap().unwrap().anki, CardAnki::Sent);
         // Edited: waiting again, to update the note.
         db.update_card(card, &fields("a bed", "Il dort.")).unwrap();

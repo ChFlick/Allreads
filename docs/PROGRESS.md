@@ -130,3 +130,9 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] Second round (2026-12-03): more cues for joining sentences, the chapter announced, speed per book, ↺ and "Say each sentence twice", the listening options under a "Listening" heading in the reader's menu, a roomier highlight.
 - [ ] Step 4: phone check with the phone's voice and an online one: gaps between sentences, pause in the middle of a sentence, a word tapped while listening, rotation, going into the next chapter.
 - [ ] Step 5 (later): screen off with a media foreground service and `MediaSession`.
+
+## Audio on Anki cards (branch `feature/card-audio`, plan: IMPLEMENTATION_PLAN "Audio on Anki cards")
+
+- [x] Core and FFI: `card.audio`, `anki_note.version` (V24), note type v2 with an Audio field, cards waiting for audio, recreate notes.
+- [x] Android: recording with an online voice or the phone's (`CardAudio`), media handed to AnkiDroid, Settings section with voice, fallback (phone or wait), waiting count and "Recreate all cards…".
+- [ ] Phone check: a card with audio in AnkiDroid (front plays it, word card on the back), the wait fallback offline, recreating cards.

@@ -7,6 +7,7 @@ import io.github.chflick.allreads.data.ApiKeyStore
 import io.github.chflick.allreads.data.Repository
 import io.github.chflick.allreads.data.Services
 import io.github.chflick.allreads.speech.AndroidSpeech
+import io.github.chflick.allreads.speech.CardAudio
 import io.github.chflick.allreads.speech.CloudSpeech
 import io.github.chflick.allreads.speech.SpeechLists
 import io.github.chflick.allreads.speech.SpeechRouter
@@ -33,13 +34,15 @@ class AllreadsApplication : Application() {
         // One "speaking" state for the phone's voices and the online ones.
         val speaking = MutableStateFlow<String?>(null)
         val phone = AndroidSpeech(this, engine = { settings.settings.value.phoneEngine }, _speaking = speaking)
+        val cloud = CloudSpeech(repository, apiKeys, speaking, SpeechLists(cacheDir))
         Services(
             repository = repository,
             cacheDir = cacheDir,
             settings = settings,
             apiKeys = apiKeys,
             anki = AnkiDroidBridge(this),
-            speech = SpeechRouter(phone, CloudSpeech(repository, apiKeys, speaking, SpeechLists(cacheDir)), settings, speaking),
+            speech = SpeechRouter(phone, cloud, settings, speaking),
+            cardAudio = CardAudio(repository, settings, cloud, phone, cacheDir),
         )
     }
 }

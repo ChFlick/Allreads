@@ -1313,6 +1313,7 @@ impl App {
         &self,
         language_code: String,
         include_word_card: bool,
+        version: u8,
     ) -> Result<AnkiNoteType, AllreadsError> {
         let language =
             self.db()?
@@ -1320,7 +1321,7 @@ impl App {
                 .ok_or_else(|| AllreadsError::Missing {
                     what: format!("language {language_code}"),
                 })?;
-        Ok(allreads_core::anki::note_type(&language, include_word_card).into())
+        Ok(allreads_core::anki::note_type_version(&language, include_word_card, version).into())
     }
 
     /// Every note waiting to go to `AnkiDroid`, oldest first.
@@ -1364,10 +1365,53 @@ impl App {
         queue_id: i64,
         note_id: i64,
         deck_id: i64,
+        version: u8,
     ) -> Result<(), AllreadsError> {
         Ok(self
             .db()?
-            .record_anki_push(card_id, queue_id, note_id, deck_id)?)
+            .record_anki_push(card_id, queue_id, note_id, deck_id, version)?)
+    }
+
+    /// Saves the `[sound:…]` text `AnkiDroid` gave for a card's recording; the
+    /// card is never recorded again.
+    ///
+    /// # Errors
+    /// Returns `Missing` if the card no longer exists.
+    pub fn set_card_audio(&self, card_id: i64, audio: String) -> Result<(), AllreadsError> {
+        Ok(self.db()?.set_card_audio(card_id, &audio)?)
+    }
+
+    /// Queued cards still waiting for their recording.
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be read.
+    pub fn cards_waiting_for_audio(&self) -> Result<u32, AllreadsError> {
+        Ok(self.db()?.cards_waiting_for_audio()?)
+    }
+
+    /// Lets the cards waiting for a recording go without one.
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be written.
+    pub fn send_waiting_without_audio(&self) -> Result<(), AllreadsError> {
+        Ok(self.db()?.send_waiting_without_audio()?)
+    }
+
+    /// How many notes Allreads has in `AnkiDroid`.
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be read.
+    pub fn anki_note_count(&self) -> Result<u32, AllreadsError> {
+        Ok(self.db()?.anki_note_count()?)
+    }
+
+    /// Forgets every note Allreads sent to `AnkiDroid` and queues their cards
+    /// again as new notes with audio. Returns the note ids to delete in `AnkiDroid`.
+    ///
+    /// # Errors
+    /// Returns `Database` if the database cannot be written.
+    pub fn recreate_anki_notes(&self) -> Result<Vec<i64>, AllreadsError> {
+        Ok(self.db()?.recreate_anki_notes()?)
     }
 
     /// Note ids of forgotten words whose cards should now be suspended in
@@ -2105,7 +2149,7 @@ mod tests {
             )
             .unwrap();
         let queued = app.pending_anki_notes().unwrap();
-        app.record_anki_push(card, queued[0].queue_id, 900, 1)
+        app.record_anki_push(card, queued[0].queue_id, 900, 1, 1)
             .unwrap();
         assert!(app.pending_anki_notes().unwrap().is_empty());
 
@@ -2128,6 +2172,42 @@ mod tests {
         app.delete_card(card).unwrap();
         assert!(app.cards_for_term(word.id).unwrap().is_empty());
         assert_eq!(app.pending_anki_suspends(0).unwrap(), [900]);
+    }
+
+    #[test]
+    fn a_new_card_goes_as_version_two_with_its_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        app.save_term(TermInput {
+            first_card: Some(CardInput {
+                meaning: "bed".into(),
+                sentence: "Il dort dans son lit.".into(),
+                ..CardInput::default()
+            }),
+            ..input("lit", WordStatus::Learning { level: 2 })
+        })
+        .unwrap();
+        let note = app.pending_anki_notes().unwrap().remove(0);
+        assert_eq!((note.version, note.needs_audio), (2, true));
+        assert_eq!(note.audio_text, "Il dort dans son lit.");
+        assert_eq!(app.cards_waiting_for_audio().unwrap(), 1);
+        app.set_card_audio(note.card_id, "[sound:lit.mp3]".into())
+            .unwrap();
+        let note = app.pending_anki_notes().unwrap().remove(0);
+        assert_eq!(
+            note.fields.last().map(String::as_str),
+            Some("[sound:lit.mp3]")
+        );
+        assert!(!note.needs_audio);
+        app.record_anki_push(note.card_id, note.queue_id, 901, 1, 2)
+            .unwrap();
+
+        assert_eq!(app.recreate_anki_notes().unwrap(), [901]);
+        let again = app.pending_anki_notes().unwrap().remove(0);
+        assert_eq!((again.note_id, again.needs_audio), (None, true));
+        let v2 = app.anki_note_type("fr".into(), false, 2).unwrap();
+        assert_eq!(v2.name, "Allreads v2 (French)");
+        assert_eq!(v2.fields.last().map(String::as_str), Some("Audio"));
     }
 
     #[test]
@@ -2155,7 +2235,7 @@ mod tests {
         assert_eq!(notes[0].fields[3], "L’<b>homme</b> s’arrêta.");
         assert_eq!(notes[0].fields[5], "Le Livre — Un");
 
-        app.record_anki_push(notes[0].card_id, notes[0].queue_id, 55, 1)
+        app.record_anki_push(notes[0].card_id, notes[0].queue_id, 55, 1, 1)
             .unwrap();
         assert!(app.pending_anki_notes().unwrap().is_empty());
         // Re-saving from the Words screen keeps the sentence and leaves the card alone.
@@ -2272,11 +2352,11 @@ mod tests {
     fn anki_note_types_and_ids_are_per_language() {
         let dir = tempfile::tempdir().unwrap();
         let app = new_app(&dir);
-        let note_type = app.anki_note_type("fr".into(), true).unwrap();
+        let note_type = app.anki_note_type("fr".into(), true, 1).unwrap();
         assert_eq!(note_type.name, "Allreads (French)");
         assert_eq!(note_type.cards.len(), 2);
         assert!(matches!(
-            app.anki_note_type("xx".into(), false),
+            app.anki_note_type("xx".into(), false, 1),
             Err(AllreadsError::Missing { .. })
         ));
 

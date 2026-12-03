@@ -55,9 +55,21 @@ class Services(
     val apiKeys: ApiKeyStore,
     val anki: AnkiBridge,
     val speech: Speech,
+    /** Records cards' sentences for audio on Anki cards; null where there is no voice (previews). */
+    val cardAudio: io.github.chflick.allreads.speech.CardAudio? = null,
 ) {
     val ankiNoteTypes = AnkiNoteTypes(anki, repository)
-    val ankiSync = AnkiSync(anki, ankiNoteTypes, repository) { settings.settings.value.ankiWordCard }
+    val ankiSync = AnkiSync(
+        anki,
+        ankiNoteTypes,
+        repository,
+        includeWordCard = { settings.settings.value.ankiWordCard },
+        recorder = cardAudio,
+        audioSettings = {
+            val current = settings.settings.value
+            io.github.chflick.allreads.anki.CardAudioSettings(enabled = current.ankiAudio, wait = current.ankiAudioFallback == "Wait")
+        },
+    )
 
     // Lives as long as the process, so a sync started by a save finishes even if the screen closes.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

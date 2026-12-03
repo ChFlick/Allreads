@@ -119,6 +119,12 @@ class CloudSpeech(
         repository.speakToFile(service, key, input)
     }
 
+    /** Fetches [text]'s audio (from the cache if it is there) and returns the file, without playing it. */
+    suspend fun recordToFile(engine: SpeechEngine, settings: AppSettings, text: String, localeTag: String): String {
+        val (service, key, input) = request(engine, settings, text, localeTag, context = "")
+        return repository.speakToFile(service, key, input)
+    }
+
     /** What the core needs to fetch [text]: the service, the key and the request. */
     private suspend fun request(
         engine: SpeechEngine,

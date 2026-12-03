@@ -13,6 +13,9 @@ pub struct AnkiLink {
     pub card_id: i64,
     pub note_id: i64,
     pub deck_id: i64,
+    /// The note type version the note was sent as: 1 for "Allreads
+    /// (Language)", 2 for "Allreads v2 (Language)" with its Audio field.
+    pub version: u8,
 }
 
 /// A card waiting to be pushed to `AnkiDroid`.
@@ -24,6 +27,9 @@ pub struct QueuedCard {
     pub card_id: i64,
     pub attempts: u32,
 }
+
+/// A card's `audio` when it was sent without a recording on purpose.
+pub const NO_AUDIO: &str = "none";
 
 impl Database {
     /// Records which `AnkiDroid` note a card was pushed as. Calling again for the
@@ -52,7 +58,7 @@ impl Database {
         Ok(self
             .conn()
             .query_row(
-                "SELECT card_id, note_id, deck_id FROM anki_note WHERE card_id = ?1",
+                "SELECT card_id, note_id, deck_id, version FROM anki_note WHERE card_id = ?1",
                 [card_id],
                 link_from_row,
             )
@@ -174,15 +180,107 @@ impl Database {
         queue_id: i64,
         note_id: i64,
         deck_id: i64,
+        version: u8,
     ) -> Result<(), DbError> {
         let transaction = self.conn().unchecked_transaction()?;
         self.link_anki_note(card_id, note_id, deck_id)?;
+        transaction.execute(
+            "UPDATE anki_note SET version = ?2 WHERE card_id = ?1",
+            params![card_id, version],
+        )?;
         transaction.execute(
             "DELETE FROM anki_outbox WHERE card_id = ?1 AND id = ?2",
             [card_id, queue_id],
         )?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// The `[sound:…]` text of a card's recording in `AnkiDroid`: empty until
+    /// recorded, [`NO_AUDIO`] when it was sent without one on purpose.
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn card_audio(&self, card_id: i64) -> Result<String, DbError> {
+        Ok(self
+            .conn()
+            .query_row("SELECT audio FROM card WHERE id = ?1", [card_id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// Saves a card's recording once `AnkiDroid` has it. It is never made again
+    /// for this card, whatever changes, unless its notes are recreated.
+    /// # Errors
+    /// Returns `NotFound` if the card does not exist, and a database error if the statement fails.
+    pub fn set_card_audio(&self, card_id: i64, audio: &str) -> Result<(), DbError> {
+        let changed = self.conn().execute(
+            "UPDATE card SET audio = ?2 WHERE id = ?1",
+            params![card_id, audio],
+        )?;
+        require_one_changed(changed, || format!("card {card_id}"))
+    }
+
+    /// Queued cards still without a recording, which wait while the cards'
+    /// voice cannot record (when set to wait instead of using the phone's voice).
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn cards_waiting_for_audio(&self) -> Result<u32, DbError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM anki_outbox o JOIN card c ON c.id = o.card_id
+             WHERE c.audio = '' AND trim(c.sentence) != ''",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Lets the queued cards without a recording go without one: they are sent
+    /// with an empty Audio field, and never recorded later.
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn send_waiting_without_audio(&self) -> Result<(), DbError> {
+        self.conn().execute(
+            "UPDATE card SET audio = ?1
+             WHERE audio = '' AND id IN (SELECT card_id FROM anki_outbox)",
+            [NO_AUDIO],
+        )?;
+        Ok(())
+    }
+
+    /// How many notes Allreads has in `AnkiDroid`, for "Recreate all cards".
+    /// # Errors
+    /// Returns a database error if the statement fails.
+    pub fn anki_note_count(&self) -> Result<u32, DbError> {
+        Ok(self
+            .conn()
+            .query_row("SELECT COUNT(*) FROM anki_note", [], |row| row.get(0))?)
+    }
+
+    /// Forgets every note Allreads sent to `AnkiDroid` and queues their cards
+    /// again, without recordings, so they go as new v2 notes with audio.
+    /// Returns the note ids, which the caller deletes in `AnkiDroid`. Only
+    /// notes Allreads made are linked, so imported words' notes are never among them.
+    /// # Errors
+    /// Returns a database error if a statement fails.
+    pub fn recreate_anki_notes(&self) -> Result<Vec<i64>, DbError> {
+        let transaction = self.conn().unchecked_transaction()?;
+        let links: Vec<(i64, i64)> = {
+            let mut statement =
+                transaction.prepare("SELECT card_id, note_id FROM anki_note ORDER BY card_id")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (card_id, _) in &links {
+            self.queue_for_anki(*card_id)?;
+        }
+        transaction.execute(
+            "UPDATE card SET audio = '' WHERE id IN (SELECT card_id FROM anki_note)",
+            [],
+        )?;
+        transaction.execute("DELETE FROM anki_note", [])?;
+        transaction.commit()?;
+        Ok(links.into_iter().map(|(_, note)| note).collect())
     }
 
     /// Removes a card from the queue after it has been pushed.
@@ -201,6 +299,7 @@ fn link_from_row(row: &Row) -> rusqlite::Result<AnkiLink> {
         card_id: row.get(0)?,
         note_id: row.get(1)?,
         deck_id: row.get(2)?,
+        version: row.get(3)?,
     })
 }
 
@@ -259,7 +358,7 @@ mod tests {
         let (word, card) = word_with_card(&db, "chat");
         assert!(db.words_in_anki("fr").unwrap().is_empty());
         let queue_id = db.anki_queue().unwrap()[0].queue_id;
-        db.record_anki_push(card, queue_id, 501, 7).unwrap();
+        db.record_anki_push(card, queue_id, 501, 7, 1).unwrap();
         assert!(db.words_in_anki("fr").unwrap().contains(&word));
         // Edited: waiting again, so not counted as in AnkiDroid until sent.
         db.queue_for_anki(card).unwrap();
@@ -276,7 +375,8 @@ mod tests {
             Some(AnkiLink {
                 card_id: card,
                 note_id: 1001,
-                deck_id: 77
+                deck_id: 77,
+                version: 1,
             })
         );
     }
@@ -307,11 +407,11 @@ mod tests {
         let read = db.anki_queue().unwrap()[0].queue_id;
         // The user edits the card while the push is under way.
         db.queue_for_anki(card).unwrap();
-        db.record_anki_push(card, read, 1001, 7).unwrap();
+        db.record_anki_push(card, read, 1001, 7, 1).unwrap();
         assert_eq!(db.anki_queue().unwrap().len(), 1);
         assert_eq!(db.anki_link(card).unwrap().unwrap().note_id, 1001);
         let current = db.anki_queue().unwrap()[0].queue_id;
-        db.record_anki_push(card, current, 1001, 7).unwrap();
+        db.record_anki_push(card, current, 1001, 7, 1).unwrap();
         assert!(db.anki_queue().unwrap().is_empty());
     }
 
@@ -355,7 +455,7 @@ mod tests {
         assert_eq!(queued, [first, second]);
         // Pushing one leaves the other waiting.
         let queue_id = db.anki_queue().unwrap()[0].queue_id;
-        db.record_anki_push(first, queue_id, 1001, 7).unwrap();
+        db.record_anki_push(first, queue_id, 1001, 7, 1).unwrap();
         let left: Vec<i64> = db.anki_queue().unwrap().iter().map(|q| q.card_id).collect();
         assert_eq!(left, [second]);
     }
@@ -413,7 +513,7 @@ mod tests {
         assert_eq!(db.waiting_for_anki("fr").unwrap(), HashSet::from([term]));
         assert!(db.waiting_for_anki("de").unwrap().is_empty());
         let queued = db.anki_queue().unwrap().remove(0);
-        db.record_anki_push(card, queued.queue_id, 1001, 77)
+        db.record_anki_push(card, queued.queue_id, 1001, 77, 1)
             .unwrap();
         assert!(db.waiting_for_anki("fr").unwrap().is_empty());
     }

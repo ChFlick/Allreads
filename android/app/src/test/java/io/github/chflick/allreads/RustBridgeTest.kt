@@ -64,7 +64,7 @@ class RustBridgeTest {
             )
             val pending = app.pendingAnkiNotes()
             assertEquals(1, pending.size)
-            assertEquals("Allreads (French)", app.ankiNoteType("fr", false).name)
+            assertEquals("Allreads (French)", app.ankiNoteType("fr", false, 1u).name)
             val chapter = app.openChapter(summary.id, 0u)
             val statuses = chapter.blocks
                 .flatMap { it.tokens }

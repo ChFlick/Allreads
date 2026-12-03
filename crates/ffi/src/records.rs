@@ -446,6 +446,15 @@ pub struct AppPreferences {
     pub listen_twice: bool,
     /// Listening speed per book id.
     pub listen_rates: std::collections::HashMap<String, f32>,
+    /// Anki cards carry a recording of their sentence.
+    #[uniffi(default = false)]
+    pub anki_audio: bool,
+    /// Who records the cards; empty for the read-aloud engine.
+    #[uniffi(default = "")]
+    pub anki_audio_engine: String,
+    /// `Phone` or `Wait`, when that voice cannot record.
+    #[uniffi(default = "Phone")]
+    pub anki_audio_fallback: String,
     /// Who reads aloud: `Phone`, `ElevenLabs`, `Gradium`, `MiniMax`, `Cartesia`,
     /// `OpenRouter` or `Local`.
     #[uniffi(default = "Phone")]
@@ -498,6 +507,9 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             listen_pause: p.listen_pause,
             listen_twice: p.listen_twice,
             listen_rates: p.listen_rates.into_iter().collect(),
+            anki_audio: p.anki_audio,
+            anki_audio_engine: p.anki_audio_engine,
+            anki_audio_fallback: p.anki_audio_fallback,
             speech_engine: p.speech_engine,
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),
@@ -543,6 +555,9 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             listen_pause: p.listen_pause,
             listen_twice: p.listen_twice,
             listen_rates: p.listen_rates.into_iter().collect(),
+            anki_audio: p.anki_audio,
+            anki_audio_engine: p.anki_audio_engine,
+            anki_audio_fallback: p.anki_audio_fallback,
             speech_engine: p.speech_engine,
             phone_engine: p.phone_engine,
             cloud_voices: p.cloud_voices.into_iter().collect(),
@@ -777,6 +792,13 @@ pub struct AnkiNote {
     pub note_id: Option<i64>,
     pub fields: Vec<String>,
     pub tags: Vec<String>,
+    /// The note type version it goes as (1, or 2 with the Audio field last);
+    /// pass back to `record_anki_push`.
+    pub version: u8,
+    /// The sentence as plain text, to record.
+    pub audio_text: String,
+    /// A version 2 note whose card has no recording yet.
+    pub needs_audio: bool,
 }
 
 impl From<allreads_core::anki::AnkiNote> for AnkiNote {
@@ -789,6 +811,9 @@ impl From<allreads_core::anki::AnkiNote> for AnkiNote {
             note_id: note.note_id,
             fields: note.fields,
             tags: note.tags,
+            version: note.version,
+            audio_text: note.audio_text,
+            needs_audio: note.needs_audio,
         }
     }
 }
