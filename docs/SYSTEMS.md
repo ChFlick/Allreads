@@ -93,6 +93,8 @@ Not included: offline dictionaries and book lists (downloaded again), and the De
 | `sense` | The entry's English meanings, in order |
 | `synonym` | Words in the same language with the same meaning |
 | `form` | Inflected forms and their dictionary form: "lisait" → "lire", with grammar tags. Each reading is one row's tag set, joined by "; ". A lemma's table gives one precise reading per cell, and it wins over the form's own page, whose one reading lumps every cell together ("rigole" keeps its five readings, not "first-person … third-person"). The page's reading is used only when the table has none (participles, some plurals). The drawer (core `describe_readings`) joins readings that differ only in person ("1st/3rd sg."), then those that differ only in mood with the same persons ("present indicative & subjunctive, 1st/3rd sg."), and never joins persons across moods |
+| `reading`, `form_link` | How `form` is stored since 2026-12-05: each distinct tag text once in `reading`, and one row per form in `form_link` pointing to it. `form` is a view over the two with the old columns (an `INSTEAD OF INSERT` trigger fills both), so the app's queries did not change and files with the older `form` table still read. German repeats the same long readings across hundreds of thousands of forms; this took its file from 96 MB to 33 MB (French 45 → 30 MB) |
+| `noun` | Optional: a noun's gender and plural (see German) |
 | `frequency`, `frequency_form` | Optional: dictionary forms by frequency rank, and the forms counted under each |
 
 **Manifest** (`dictionaries.json`): `format`, then per dictionary `pair`, `language`, `url`, `built`, `download_bytes`, `installed_bytes`, `sha256`, and `frequencies` (the frequency source, if any). Book lists are listed in the same file under `catalogs`.
@@ -109,7 +111,7 @@ Not included: offline dictionaries and book lists (downloaded again), and the De
 - the common form a word is saved in ("Perle" → "perle");
 - the vocabulary check.
 
-The French dictionary is about 11 MB to download and 43 MB on the phone.
+With readings stored once, the French dictionary is about 11 MB to download and 30 MB on the phone, the German one about 12 MB and 33 MB (measured from local builds; they apply once the dictionaries are published again).
 
 ### German
 

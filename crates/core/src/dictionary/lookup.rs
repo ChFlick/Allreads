@@ -797,6 +797,53 @@ mod tests {
     }
 
     #[test]
+    fn each_reading_is_stored_once() {
+        let (dir, _) = tiny();
+        let path = dir.path().join("fr-en.sqlite");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        // "lis" has the same reading as "lit", so it adds a link but no reading.
+        conn.execute_batch(
+            "INSERT INTO form (key, lemma, pos, tags) VALUES
+                 ('lis', 'lire', 'verb', 'indicative present singular third-person');",
+        )
+        .unwrap();
+        let readings: i64 = conn
+            .query_row("SELECT count(*) FROM reading", [], |row| row.get(0))
+            .unwrap();
+        let links: i64 = conn
+            .query_row("SELECT count(*) FROM form_link", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!((readings, links), (2, 3));
+        drop(conn);
+        let dictionary = Dictionary::open(&path).unwrap();
+        assert_eq!(
+            dictionary.lookup("lis").unwrap().forms[0].tags,
+            "indicative present singular third-person"
+        );
+    }
+
+    #[test]
+    fn a_file_with_a_plain_form_table_still_reads() {
+        // Files built before 2026-12-05 have `form` as a table, not a view.
+        let (dir, _) = tiny();
+        let path = dir.path().join("fr-en.sqlite");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE old_form (key TEXT NOT NULL, lemma TEXT NOT NULL, pos TEXT NOT NULL,
+                 tags TEXT NOT NULL, PRIMARY KEY (key, lemma, pos)) WITHOUT ROWID;
+             INSERT INTO old_form SELECT key, lemma, pos, tags FROM form;
+             DROP VIEW form; DROP TABLE form_link; DROP TABLE reading;
+             ALTER TABLE old_form RENAME TO form;",
+        )
+        .unwrap();
+        drop(conn);
+        let dictionary = Dictionary::open(&path).unwrap();
+        let lisait = dictionary.lookup("lisait").unwrap();
+        assert_eq!(lisait.forms[0].lemma, "lire");
+        assert_eq!(lisait.suggested_lemma(), Some("lire"));
+    }
+
+    #[test]
     fn a_chain_of_forms_ends_at_the_verb() {
         let (dir, _) = tiny();
         let path = dir.path().join("fr-en.sqlite");
