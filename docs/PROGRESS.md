@@ -149,4 +149,4 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] 8. README, docs.
 - [x] Dictionaries published with `fr de` (2026-12-05: de-en 15.4 MB, 96 MB installed; fr-en 12.6 MB with nouns).
 - [ ] Book lists with `de`.
-- [ ] 9. Phone check with a German book: sentences, forms, a split verb, a compound, an old spelling, a card with article, listening, the vocabulary check, Find a book; then a French book again.
+- [x] 9. Phone check with a German book (checked on a phone 2026-12-05): sentences, forms, a split verb, a compound, an old spelling, a card with article, listening, the vocabulary check, Find a book; then a French book again.
