@@ -13,6 +13,7 @@ pub mod dictionary;
 pub mod epub;
 pub mod import;
 pub mod library;
+pub mod nouns;
 pub mod presets;
 pub mod reader;
 pub mod speech;

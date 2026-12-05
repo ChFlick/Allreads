@@ -250,6 +250,7 @@ class Screenshots(private val dark: Boolean) {
                         ),
                         suggestedLemma = "croire",
                         commonForm = "crois",
+                        compound = emptyList(),
                     ),
                 ),
                 onTranslate = {},
@@ -643,11 +644,12 @@ private object Samples {
         machineTranslation = "pearl",
         dictionary = DictionaryLookup(
             entries = listOf(
-                DictionaryEntry("perle", "noun", "/pɛʁl/", listOf("pearl", "bead", "gem, treasure (a person or thing of great value)"), listOf("joyau", "gemme")),
+                DictionaryEntry("perle", "noun", "/pɛʁl/", listOf("pearl", "bead", "gem, treasure (a person or thing of great value)"), listOf("joyau", "gemme"), "la perle"),
             ),
             forms = emptyList(),
             suggestedLemma = null,
             commonForm = "perle",
+            compound = emptyList(),
         ),
         phraseSuggestions = listOf(
             PhraseChoice(PhraseSuggestion(firstWord = 4u, lastWord = 5u, text = "perle rare", termKey = "perle rare", gloss = "rare gem, treasure"), 0..0),

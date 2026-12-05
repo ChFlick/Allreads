@@ -53,26 +53,32 @@ private const val SHORT_SENTENCE = 15
  * Louisette. »), [before] ends on a comma, colon, semicolon or dash, or an
  * opening « is not closed yet.
  */
-internal fun continues(before: String, next: String): Boolean {
+internal fun continues(before: String, next: String, languageCode: String = "fr"): Boolean {
     val first = next.trimStart { !it.isLetterOrDigit() }.firstOrNull() ?: return false
     if (first.isLowerCase()) return true
     val end = before.trimEnd().lastOrNull() ?: return false
     if (end in ",:;–—-") return true
-    return before.count { it == '«' } > before.count { it == '»' }
+    val (open, close) = guillemets(languageCode)
+    return before.count { it == open } > before.count { it == close }
 }
+
+/** The language's guillemets, opening then closing: German writes »so«, French « ainsi ». */
+internal fun guillemets(languageCode: String): Pair<Char, Char> =
+    if (languageCode.substringBefore('-').lowercase() in setOf("de", "da", "cs", "hr", "sl")) '»' to '«' else '«' to '»'
+
 
 /**
  * Groups the chapter's sentences into what is said in one go: a sentence
  * with the ones that [continue][continues] it, and a very short one with the
  * next, up to [MAX_JOINED] characters. Headings stay on their own.
  */
-private fun utterances(items: List<ListenItem>): List<Utterance> {
+private fun utterances(items: List<ListenItem>, languageCode: String): List<Utterance> {
     val joined = mutableListOf<Utterance>()
     for (item in items) {
         val last = joined.lastOrNull()
         val join = last != null && !last.heading && !item.heading &&
             last.text.length + item.text.length < MAX_JOINED &&
-            (continues(last.text, item.text) || last.text.count { it.isLetter() } < SHORT_SENTENCE)
+            (continues(last.text, item.text, languageCode) || last.text.count { it.isLetter() } < SHORT_SENTENCE)
         if (join) {
             joined[joined.lastIndex] = Utterance(last!!.keys + item.key, last.text + " " + item.text)
         } else {
@@ -145,7 +151,7 @@ class ListeningPlayer(
     /** Texts whose audio was asked for ahead, so each is fetched once. */
     private val prefetched = mutableSetOf<String>()
 
-    private fun chapter() = utterances(source.sentences())
+    private fun chapter() = utterances(source.sentences(), source.localeTag())
 
     /** Starts reading at the row [key] (or the first sentence when it is not in the chapter). */
     fun play(key: String) {

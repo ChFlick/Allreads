@@ -89,7 +89,7 @@ data class SelectedWord(
 data class LevelChange(val text: String, val from: WordStatus, val to: WordStatus)
 
 /** A dictionary phrase in the tapped word's sentence, and the tokens it covers in the row. */
-data class PhraseChoice(val suggestion: PhraseSuggestion, val tokens: IntRange)
+data class PhraseChoice(val suggestion: PhraseSuggestion, val tokens: IntRange, val split: Boolean = false)
 
 data class ReaderState(
     val book: BookSummary? = null,
@@ -406,6 +406,12 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         // The drawer opens: listening pauses, and stays paused when it closes.
         listener.pause()
         val token = row.content.tokens.getOrNull(tokenIndex) ?: return
+        // A saved verb in two parts ("fängt … an"): the drawer shows the whole verb.
+        row.content.splitTokens(tokenIndex)?.let {
+            val phrase = token.phrase ?: return@let
+            open(row, phrase.termKey, phrase.status, isPhrase = false) {}
+            return
+        }
         row.content.phraseRange(tokenIndex)?.let { phrase ->
             selectRange(row, phrase)
             return
@@ -492,9 +498,15 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val suggestions = runCatching {
             repository.phraseSuggestions(language, words, position.toUInt())
         }.getOrDefault(emptyList())
-        val choices = suggestions.map {
-            PhraseChoice(it, wordTokens[it.firstWord.toInt()]..wordTokens[it.lastWord.toInt()])
-        }
+        val tokens = row.content.tokens
+        // A separable verb around the word ("fängt … an" → anfangen) comes first.
+        val split = runCatching {
+            repository.splitVerbSuggestion(language, tokens.map { it.termKey }, tokens.map { it.text }, tokenIndex.toUInt())
+        }.getOrNull()
+        val choices = listOfNotNull(split?.let { PhraseChoice(it, it.firstWord.toInt()..it.lastWord.toInt(), split = true) }) +
+            suggestions.map {
+                PhraseChoice(it, wordTokens[it.firstWord.toInt()]..wordTokens[it.lastWord.toInt()])
+            }
         val text = row.content.tokens[tokenIndex].text
         _state.update { state ->
             val current = state.selected?.takeIf { it.text == text } ?: return@update state
@@ -506,6 +518,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     fun choosePhrase(choice: PhraseChoice) {
         val rowKey = _state.value.selected?.rowKey ?: return
         val row = _state.value.rows.firstOrNull { it.key == rowKey } ?: return
+        if (choice.split) {
+            open(row, choice.suggestion.text, WordStatus.New, isPhrase = false) {}
+            return
+        }
         selectRange(row, choice.tokens)
     }
 

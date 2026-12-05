@@ -36,6 +36,19 @@ pub struct LanguagePreset {
     /// `le|la|les|l'` so that "le chat" is imported as "chat". May be empty.
     #[serde(default)]
     pub articles: String,
+    /// Pipe-separated quote pairs, opening mark then closing mark, e.g. `«»`
+    /// for French or `„“|»«` for German, where » opens. May be empty.
+    #[serde(default)]
+    pub quotes: String,
+    /// Pipe-separated `old=new` spelling rules tried in order when a word is
+    /// not in the dictionary, e.g. `ß=ss|th=t` for German books printed before
+    /// 1996 ("daß", "Thür"). May be empty.
+    #[serde(default)]
+    pub old_spellings: String,
+    /// Pipe-separated particles that split off a verb and go to the end of the
+    /// clause, e.g. German `an|auf|aus` ("Er fängt morgen an" → anfangen). May be empty.
+    #[serde(default)]
+    pub separable_particles: String,
 }
 
 /// Errors from reading, parsing or checking presets.

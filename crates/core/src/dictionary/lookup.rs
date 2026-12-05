@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::{DictionaryError, FORMAT_VERSION};
 
@@ -11,6 +11,8 @@ pub struct Dictionary {
     conn: Connection,
     /// Files built before synonyms were added have no `synonym` table.
     has_synonyms: bool,
+    /// Files built before 2026-12-05 have no `noun` table (genders, plurals).
+    has_nouns: bool,
     /// Whether the file has word frequencies (the `frequency` table), read
     /// once at opening: counting a book asks for every word.
     has_frequency_table: bool,
@@ -29,6 +31,10 @@ pub struct DictionaryEntry {
     pub senses: Vec<String>,
     /// Words in the dictionary's own language with the same meaning.
     pub synonyms: Vec<String>,
+    /// A noun's gender ("m", "f", "n", or several joined by spaces), empty if unknown.
+    pub gender: String,
+    /// A noun's plural, e.g. "Häuser"; empty if unknown.
+    pub plural: String,
 }
 
 /// The word is a form of `lemma`, e.g. "lisait" of "lire" (imperfect ...).
@@ -67,6 +73,9 @@ pub struct WordKinds {
     pub lemmas: Vec<String>,
     /// The one it most likely belongs to, if any (see [`pick_dictionary_form`]).
     pub dictionary_form: Option<String>,
+    /// Some entry or dictionary form is written with a capital ("Haus",
+    /// "Essen"); for German, a word with none ("gehen") is lower-cased.
+    pub capitalised: bool,
 }
 
 impl WordKinds {
@@ -106,10 +115,17 @@ impl Lookup {
         let mut lemmas: Vec<String> = self.forms.iter().map(|f| f.lemma.clone()).collect();
         lemmas.sort();
         lemmas.dedup();
+        let capitalised = self
+            .entries
+            .iter()
+            .map(|e| e.word.as_str())
+            .chain(lemmas.iter().map(String::as_str))
+            .any(starts_upper);
         WordKinds {
             parts_of_speech: self.entries.iter().map(|e| e.pos.clone()).collect(),
             lemmas,
             dictionary_form: self.dictionary_form.clone(),
+            capitalised,
         }
     }
 
@@ -220,9 +236,17 @@ impl Dictionary {
                 |row| row.get::<_, i64>(0),
             )
             .map(|count| count > 0)?;
+        let has_nouns = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'noun'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)?;
         let dictionary = Dictionary {
             conn,
             has_synonyms,
+            has_nouns,
             has_frequency_table,
             ranks: std::cell::OnceCell::new(),
         };
@@ -241,7 +265,6 @@ impl Dictionary {
     /// # Errors
     /// Returns `Invalid` if the file has no `meta` table.
     pub fn meta(&self, key: &str) -> Result<Option<String>, DictionaryError> {
-        use rusqlite::OptionalExtension;
         self.conn
             .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
                 row.get(0)
@@ -277,7 +300,6 @@ impl Dictionary {
         keys: &[&str],
         index: usize,
     ) -> Result<Vec<PhraseHit>, DictionaryError> {
-        use rusqlite::OptionalExtension;
         let mut statement = self.conn.prepare_cached(
             "SELECT e.word, (SELECT gloss FROM sense WHERE entry_id = e.id ORDER BY position LIMIT 1)
              FROM entry e WHERE e.key = ?1 ORDER BY e.id LIMIT 1",
@@ -307,23 +329,26 @@ impl Dictionary {
     pub fn word_kinds(&self, key: &str) -> Result<WordKinds, DictionaryError> {
         let mut entries = self
             .conn
-            .prepare_cached("SELECT pos FROM entry WHERE key = ?1 ORDER BY id")?;
-        let parts_of_speech = entries
-            .query_map([key], |row| row.get(0))?
+            .prepare_cached("SELECT pos, word FROM entry WHERE key = ?1 ORDER BY id")?;
+        let rows: Vec<(String, String)> = entries
+            .query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
+        let mut capitalised = rows.iter().any(|(_, word)| starts_upper(word));
+        let parts_of_speech: Vec<String> = rows.into_iter().map(|(pos, _)| pos).collect();
         let mut forms = self
             .conn
             .prepare_cached("SELECT DISTINCT lemma FROM form WHERE key = ?1 ORDER BY lemma")?;
         let lemmas = forms
             .query_map([key], |row| row.get(0))?
             .collect::<Result<_, _>>()?;
-        let parts_of_speech: Vec<String> = parts_of_speech;
         let lemmas: Vec<String> = lemmas;
+        capitalised |= lemmas.iter().any(|l| starts_upper(l));
         let dictionary_form = self.dictionary_form(key, !parts_of_speech.is_empty(), &lemmas)?;
         Ok(WordKinds {
             parts_of_speech,
             lemmas,
             dictionary_form,
+            capitalised,
         })
     }
 
@@ -527,7 +552,6 @@ impl Dictionary {
     /// The first meaning of `lemma`, from its entry with the part of speech
     /// `pos` if it has one, without the notes in brackets ("to read").
     fn first_meaning(&self, lemma: &str, pos: &str) -> Result<Option<String>, DictionaryError> {
-        use rusqlite::OptionalExtension;
         let gloss: Option<String> = self
             .conn
             .prepare_cached(
@@ -541,6 +565,79 @@ impl Dictionary {
         Ok(gloss
             .map(|gloss| without_brackets(&gloss))
             .filter(|g| !g.is_empty()))
+    }
+
+    /// [`Dictionary::lookup`], and when it finds nothing, the first of
+    /// `modern` (see `LanguageRules::modern_spellings`) that it knows, as a
+    /// form tagged "old spelling": "daß" reads as an old spelling of "dass".
+    ///
+    /// # Errors
+    /// Returns `Sqlite` if a query fails.
+    pub fn lookup_or_modern(
+        &self,
+        key: &str,
+        modern: &[String],
+    ) -> Result<Lookup, DictionaryError> {
+        let lookup = self.lookup(key)?;
+        if !lookup.is_empty() {
+            return Ok(lookup);
+        }
+        for candidate in modern {
+            let found = self.lookup(candidate)?;
+            // A common word before a name with the same spelling ("Tal", not "Thal").
+            let entry = found
+                .entries
+                .iter()
+                .find(|e| e.pos != "name")
+                .or_else(|| found.entries.first());
+            let Some(word) = entry
+                .map(|e| e.word.clone())
+                .or_else(|| found.dictionary_form.clone())
+            else {
+                continue;
+            };
+            let pos = entry.map(|e| e.pos.clone()).unwrap_or_default();
+            let meaning = entry
+                .and_then(|e| e.senses.first())
+                .map(|g| without_brackets(g));
+            return Ok(Lookup {
+                entries: Vec::new(),
+                forms: vec![FormOf {
+                    lemma: word.clone(),
+                    pos,
+                    tags: "old spelling".into(),
+                    meaning,
+                }],
+                dictionary_form: Some(word),
+            });
+        }
+        Ok(lookup)
+    }
+
+    /// A noun's gender and plural, by the word as written ("Haus", not
+    /// "haus"), or `None` when the dictionary has no noun entry for it or no
+    /// gender data.
+    ///
+    /// # Errors
+    /// Returns `Sqlite` if a query fails.
+    pub fn noun(&self, word: &str, key: &str) -> Result<Option<(String, String)>, DictionaryError> {
+        if !self.has_nouns {
+            return Ok(None);
+        }
+        let mut statement = self.conn.prepare_cached(
+            "SELECT noun.gender, noun.plural, entry.word FROM entry JOIN noun ON noun.entry_id = entry.id
+             WHERE entry.key = ?1 AND entry.pos = 'noun' ORDER BY entry.id",
+        )?;
+        let rows: Vec<(String, String, String)> = statement
+            .query_map([key], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        // The entry spelt like the word first ("Essen" before "essen"), else any.
+        let best = rows
+            .iter()
+            .find(|(_, _, w)| w == word)
+            .or_else(|| rows.first())
+            .map(|(gender, plural, _)| (gender.clone(), plural.clone()));
+        Ok(best)
     }
 
     /// Entries and form links for a term key (as the reader's tokens carry).
@@ -562,6 +659,8 @@ impl Dictionary {
                         ipa: row.get(3)?,
                         senses: Vec::new(),
                         synonyms: Vec::new(),
+                        gender: String::new(),
+                        plural: String::new(),
                     },
                 ))
             })?;
@@ -585,6 +684,20 @@ impl Dictionary {
                 entry.synonyms = synonyms
                     .query_map([*id], |row| row.get(0))?
                     .collect::<Result<_, _>>()?;
+            }
+        }
+        if self.has_nouns {
+            let mut nouns = self
+                .conn
+                .prepare_cached("SELECT gender, plural FROM noun WHERE entry_id = ?1")?;
+            for (id, entry) in &mut entries {
+                if let Some((gender, plural)) = nouns
+                    .query_row([*id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?
+                {
+                    entry.gender = gender;
+                    entry.plural = plural;
+                }
             }
         }
         let mut forms = self.conn.prepare_cached(
@@ -620,6 +733,11 @@ impl Dictionary {
             dictionary_form,
         })
     }
+}
+
+/// True if `word` starts with a capital letter.
+fn starts_upper(word: &str) -> bool {
+    word.chars().next().is_some_and(char::is_uppercase)
 }
 
 /// `text` without its bracketed notes: "furrow (small trench)" → "furrow".
@@ -674,6 +792,53 @@ mod tests {
             dictionary.lookup("lisait").unwrap().suggested_lemma(),
             Some("lire")
         );
+    }
+
+    #[test]
+    fn each_reading_is_stored_once() {
+        let (dir, _) = tiny();
+        let path = dir.path().join("fr-en.sqlite");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        // "lis" has the same reading as "lit", so it adds a link but no reading.
+        conn.execute_batch(
+            "INSERT INTO form (key, lemma, pos, tags) VALUES
+                 ('lis', 'lire', 'verb', 'indicative present singular third-person');",
+        )
+        .unwrap();
+        let readings: i64 = conn
+            .query_row("SELECT count(*) FROM reading", [], |row| row.get(0))
+            .unwrap();
+        let links: i64 = conn
+            .query_row("SELECT count(*) FROM form_link", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!((readings, links), (2, 3));
+        drop(conn);
+        let dictionary = Dictionary::open(&path).unwrap();
+        assert_eq!(
+            dictionary.lookup("lis").unwrap().forms[0].tags,
+            "indicative present singular third-person"
+        );
+    }
+
+    #[test]
+    fn a_file_with_a_plain_form_table_still_reads() {
+        // Files built before 2026-12-05 have `form` as a table, not a view.
+        let (dir, _) = tiny();
+        let path = dir.path().join("fr-en.sqlite");
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE old_form (key TEXT NOT NULL, lemma TEXT NOT NULL, pos TEXT NOT NULL,
+                 tags TEXT NOT NULL, PRIMARY KEY (key, lemma, pos)) WITHOUT ROWID;
+             INSERT INTO old_form SELECT key, lemma, pos, tags FROM form;
+             DROP VIEW form; DROP TABLE form_link; DROP TABLE reading;
+             ALTER TABLE old_form RENAME TO form;",
+        )
+        .unwrap();
+        drop(conn);
+        let dictionary = Dictionary::open(&path).unwrap();
+        let lisait = dictionary.lookup("lisait").unwrap();
+        assert_eq!(lisait.forms[0].lemma, "lire");
+        assert_eq!(lisait.suggested_lemma(), Some("lire"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ mod install;
 mod lookup;
 mod manifest;
 
-pub use common_form::common_form;
+pub use common_form::{common_form, common_form_in};
 pub use grammar::describe_readings;
 pub use install::{file_sha256, install, installed, remove, valid_pair, InstalledDictionary};
 pub use lookup::{
@@ -25,7 +25,7 @@ pub use manifest::{parse_manifest, AvailableDictionary};
 pub const SCHEMA: &str = include_str!("schema.sql");
 
 /// Indexes for lookups by term key.
-/// (`form` needs none: its primary key starts with `key`.)
+/// (`form_link`, behind the `form` view, needs none: its primary key starts with `key`.)
 pub const INDEXES: &str = "CREATE INDEX entry_key ON entry (key);";
 
 /// Optional word-frequency tables for the vocabulary check, added by

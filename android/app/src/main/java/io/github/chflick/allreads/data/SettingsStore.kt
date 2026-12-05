@@ -156,6 +156,8 @@ data class AppSettings(
     val listenRates: Map<String, Float> = emptyMap(),
     /** Anki cards carry a recording of their sentence. */
     val ankiAudio: Boolean = false,
+    /** A noun's card shows its article and plural ("das Haus · die Häuser"). */
+    val ankiNounArticles: Boolean = true,
     /** Who records cards (a [SpeechEngine] name); empty for the read-aloud engine. */
     val ankiAudioEngine: String = "",
     /** `Phone` or `Wait`: what happens when that voice cannot record. */
@@ -308,6 +310,7 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     listenTwice = listenTwice,
     listenRates = listenRates,
     ankiAudio = ankiAudio,
+    ankiNounArticles = ankiNounArticles,
     ankiAudioEngine = ankiAudioEngine,
     ankiAudioFallback = ankiAudioFallback,
     speechEngine = speechEngine.name,
@@ -358,6 +361,7 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         listenTwice = listenTwice,
         listenRates = listenRates,
         ankiAudio = ankiAudio,
+        ankiNounArticles = ankiNounArticles,
         ankiAudioEngine = ankiAudioEngine,
         ankiAudioFallback = ankiAudioFallback,
         speechEngine = enumByName(speechEngine, defaults.speechEngine),

@@ -54,7 +54,7 @@ pub fn clean_word(raw: &str, articles: &str) -> Option<String> {
     let text = patterns.round.replace_all(&text, " ");
     // The first part with letters: a field may open with an empty line (`<div>`).
     let first = text
-        .split([',', ';', '/', '|', '\n'])
+        .split([',', ';', '/', '|', '·', '\n'])
         .find(|part| part.chars().any(char::is_alphabetic))
         .unwrap_or("");
     // Typographic apostrophes as in the presets' articles ("l’" → "l'").
@@ -413,6 +413,11 @@ mod tests {
         assert_eq!(super::clean_word("aux =", "").as_deref(), Some("aux"));
         assert_eq!(super::clean_word("chat →", "").as_deref(), Some("chat"));
         assert_eq!(super::clean_word("* lire", "").as_deref(), Some("lire"));
+        // A card sent with its article and plural comes back as the word.
+        assert_eq!(
+            super::clean_word("das Haus · die Häuser", "der|die|das").as_deref(),
+            Some("Haus")
+        );
     }
 
     #[test]

@@ -65,6 +65,19 @@ class TokenText(val tokens: List<Token>) {
         runs
     }
 
+    /**
+     * The tokens of a saved verb split in two that token `index` is part of
+     * ("fängt" and "an" of "anfangen"), or null for other tokens.
+     */
+    fun splitTokens(index: Int): List<Int>? {
+        val id = tokens.getOrNull(index)?.phrase?.id ?: return null
+        val all = tokens.indices.filter { tokens[it].phrase?.id == id }
+        if (all.size < 2) return null
+        // A phrase's words sit side by side; a split verb has other words between its parts.
+        val apart = (all.first()..all.last()).any { tokens[it].termKey != null && tokens[it].phrase?.id != id }
+        return all.takeIf { apart }
+    }
+
     /** The tokens of the saved phrase that token `index` is part of, or null if none. */
     fun phraseRange(index: Int): IntRange? {
         val id = tokens.getOrNull(index)?.phrase?.id ?: return null

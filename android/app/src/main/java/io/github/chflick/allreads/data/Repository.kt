@@ -270,6 +270,10 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
     suspend fun phraseSuggestions(languageCode: String, words: List<String>, index: UInt): List<PhraseSuggestion> =
         io { app.phraseSuggestions(languageCode, words, index) }
 
+    /** The separable verb ("anfangen") token [index] is part of, from the offline dictionary. */
+    suspend fun splitVerbSuggestion(languageCode: String, keys: List<String?>, texts: List<String>, index: UInt): PhraseSuggestion? =
+        io { app.splitVerbSuggestion(languageCode, keys, texts, index) }
+
     override suspend fun installedCatalogs(): List<InstalledCatalog> = io { app.installedCatalogs() }
 
     override suspend fun installCatalog(download: File, sha256: String, languageCode: String): InstalledCatalog =

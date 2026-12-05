@@ -15,3 +15,4 @@ translator_url = "https://translate.google.com/?ie=UTF-8&sl=fr&tl=en&text={term}
 elision_prefixes = "l=le|d=de|j=je|m=me|n=ne|s=se|t=te|c=ce|qu=que|jusqu=jusque|lorsqu=lorsque|puisqu=puisque|quoiqu=quoique"
 # Articles stripped from the start of imported words ("le chat" → "chat").
 articles = "le|la|les|l'|un|une|des|du|de la"
+quotes = "«»|“”"

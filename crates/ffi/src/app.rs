@@ -12,11 +12,13 @@ use allreads_core::db::card::CardFields;
 use allreads_core::db::term::NewTerm;
 use allreads_core::db::translation_cache::CacheKey;
 use allreads_core::db::Database;
-use allreads_core::dictionary::{self, common_form, Dictionary, DictionaryError};
+use allreads_core::dictionary::{self, common_form, common_form_in, Dictionary, DictionaryError};
 use allreads_core::library::{self, OpenedBook};
 use allreads_core::presets::builtin_presets;
 use allreads_core::reader::{parse_blocks, ParsedChapter};
+use allreads_core::text::compound::split_compound;
 use allreads_core::text::phrases::{find_phrases, WordSlot};
+use allreads_core::text::separable::{find_split_verbs, Slot};
 use allreads_core::text::{LanguageRules, PARSER_VERSION};
 use allreads_core::translate::deepl::DeepL;
 use allreads_core::translate::{TranslateError, TranslationRequest, Translator};
@@ -25,11 +27,11 @@ use allreads_core::word_tally;
 use crate::error::{poisoned, AllreadsError};
 use crate::records::{
     saturate_u32, AnkiNote, AnkiNoteType, AppPreferences, AvailableDictionary, BookDifficulty,
-    BookDifficultyOf, BookMeta, BookSummary, CardInput, Chapter, ChapterBlock, DeepLKeyStatus,
-    DictionaryLookup, FormCheck, ImportFieldGuess, ImportGroup, ImportOptions, ImportRow,
-    ImportSourceCount, ImportStatus, ImportSummary, InstalledDictionary, LanguageInfo, MarkedKnown,
-    PhraseMark, PhraseSuggestion, PreparedText, SavedCard, SavedTerm, TermInput, Token,
-    Translation, WordProgress, WordStatus,
+    BookDifficultyOf, BookMeta, BookSummary, CardInput, Chapter, ChapterBlock, CompoundPart,
+    DeepLKeyStatus, DictionaryLookup, FormCheck, ImportFieldGuess, ImportGroup, ImportOptions,
+    ImportRow, ImportSourceCount, ImportStatus, ImportSummary, InstalledDictionary, LanguageInfo,
+    MarkedKnown, PhraseMark, PhraseSuggestion, PreparedText, SavedCard, SavedTerm, TermInput,
+    Token, Translation, WordProgress, WordStatus,
 };
 
 /// How many opened books `App` keeps in memory.
@@ -925,6 +927,14 @@ impl App {
             Some((lemma.clone(), (*status).into()))
         };
         let mut next_phrase_id = 0;
+        let rules = self.rules(&row.language_code)?;
+        // A saved separable verb ("anfangen") marks both its parts in "fängt … an".
+        let lemmas_of = |key: &str| -> Vec<String> {
+            let mut found: Vec<String> = lemmas.get(key).cloned().into_iter().collect();
+            found.push(key.to_string());
+            found
+        };
+        let saved = |key: &str| statuses.contains_key(key);
         let blocks: Vec<ChapterBlock> = parsed
             .blocks
             .into_iter()
@@ -950,6 +960,36 @@ impl App {
                     for slot in &mut marks[span.first..=span.last] {
                         *slot = Some(mark.clone());
                     }
+                }
+                let mut start = 0;
+                while start < block.tokens.len() {
+                    let sentence = block.tokens[start].sentence;
+                    let end = block.tokens[start..]
+                        .iter()
+                        .position(|t| t.sentence != sentence)
+                        .map_or(block.tokens.len(), |n| start + n);
+                    let sentence_slots: Vec<Slot> = block.tokens[start..end]
+                        .iter()
+                        .map(|t| Slot {
+                            key: t.key.as_deref(),
+                            text: &t.text,
+                        })
+                        .collect();
+                    for split in find_split_verbs(&sentence_slots, &rules, &lemmas_of, &saved) {
+                        let (verb, particle) = (start + split.verb, start + split.particle);
+                        if marks[verb].is_some() || marks[particle].is_some() {
+                            continue;
+                        }
+                        let mark = PhraseMark {
+                            id: next_phrase_id,
+                            status: status_of(&split.key),
+                            term_key: split.key,
+                        };
+                        next_phrase_id += 1;
+                        marks[verb] = Some(mark.clone());
+                        marks[particle] = Some(mark);
+                    }
+                    start = end;
                 }
                 ChapterBlock {
                     heading_level: block.heading_level,
@@ -1058,6 +1098,69 @@ impl App {
             .collect())
     }
 
+    /// A separable verb that the token `index` of a sentence is part of
+    /// ("fängt" or "an" in "Er fängt morgen an" → "anfangen"), from the
+    /// offline dictionary. `keys` holds each token's term key (`None` for
+    /// spaces and punctuation) and `texts` its text, so clauses can be told
+    /// apart. `first_word` and `last_word` are the verb's and the particle's
+    /// token indexes.
+    ///
+    /// # Errors
+    /// Returns `Missing` for an unknown language, and `DictionaryInvalid` if
+    /// the installed file cannot be read.
+    pub fn split_verb_suggestion(
+        &self,
+        language_code: String,
+        keys: Vec<Option<String>>,
+        texts: Vec<String>,
+        index: u32,
+    ) -> Result<Option<PhraseSuggestion>, AllreadsError> {
+        let rules = self.rules(&language_code)?;
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        let slots: Vec<Slot> = keys
+            .iter()
+            .zip(&texts)
+            .map(|(key, text)| Slot {
+                key: key.as_deref(),
+                text,
+            })
+            .collect();
+        let found = self.with_dictionary(&language_code, |dictionary| {
+            let lemmas_of = |key: &str| -> Vec<String> {
+                let mut lemmas = dictionary
+                    .word_kinds(key)
+                    .map(|kinds| kinds.lemmas)
+                    .unwrap_or_default();
+                lemmas.push(key.to_string());
+                lemmas
+            };
+            let is_verb = |key: &str| {
+                dictionary
+                    .word_kinds(key)
+                    .is_ok_and(|kinds| kinds.parts_of_speech.iter().any(|p| p == "verb"))
+            };
+            let Some(split) = find_split_verbs(&slots, &rules, &lemmas_of, &is_verb)
+                .into_iter()
+                .find(|v| v.verb == index || v.particle == index)
+            else {
+                return Ok(None);
+            };
+            let lookup = dictionary.lookup(&split.key)?;
+            let entry = lookup.entries.iter().find(|e| e.pos == "verb");
+            Ok(Some(PhraseSuggestion {
+                first_word: saturate_u32(split.verb),
+                last_word: saturate_u32(split.particle),
+                text: entry.map_or_else(|| split.key.clone(), |e| e.word.clone()),
+                term_key: split.key.clone(),
+                gloss: entry
+                    .and_then(|e| e.senses.first())
+                    .cloned()
+                    .unwrap_or_default(),
+            }))
+        })?;
+        Ok(found.flatten())
+    }
+
     /// Saves a word (or phrase) with its status and translation. Saving a word
     /// that is already saved updates it. Call `open_chapter` again afterwards to
     /// recolour every occurrence.
@@ -1082,7 +1185,18 @@ impl App {
                 Some(key) => self.with_dictionary(&input.language_code, |d| d.word_kinds(&key))?,
                 None => None,
             };
-            common_form(input.text.trim(), kinds.as_ref(), &input.language_code)
+            // "das Lesen" inside a German sentence keeps its capital.
+            let sentence = input
+                .first_card
+                .as_ref()
+                .map(|card| card.sentence.trim())
+                .filter(|sentence| !sentence.is_empty());
+            common_form_in(
+                input.text.trim(),
+                kinds.as_ref(),
+                &input.language_code,
+                sentence,
+            )
         };
         let db = self.db()?;
         let first_card = input.first_card.map(CardFields::from);
@@ -1347,10 +1461,42 @@ impl App {
                 .unwrap_or_default();
             Some(allreads_core::anki::form_field(&readings, &form.base))
         };
-        Ok(allreads_core::anki::pending_notes(&*self.db()?, &describe)?
-            .into_iter()
-            .map(AnkiNote::from)
-            .collect())
+        // A noun shows its article and plural ("das Haus · die Häuser"), if switched on.
+        let articles = self.db()?.preferences()?.anki_noun_articles;
+        // Rules read before the queue, which holds the database lock while it runs.
+        let rules: HashMap<String, LanguageRules> = self
+            .db()?
+            .languages()?
+            .iter()
+            .filter_map(|l| Some((l.code.clone(), LanguageRules::new(l).ok()?)))
+            .collect();
+        let noun = |word: &str, language_code: &str| -> Option<(String, String)> {
+            if !articles {
+                return None;
+            }
+            let key = rules.get(language_code)?.key(word);
+            self.with_dictionary(language_code, |dict| dict.noun(word, &key))
+                .ok()
+                .flatten()
+                .flatten()
+        };
+        // A word's dictionary forms, so a split verb's parts are bold ("kam … zurück").
+        let lemmas = |key: &str, language_code: &str| -> Vec<String> {
+            self.with_dictionary(language_code, |dict| dict.word_kinds(key))
+                .ok()
+                .flatten()
+                .map(|kinds| kinds.lemmas)
+                .unwrap_or_default()
+        };
+        Ok(allreads_core::anki::pending_notes_with_dictionary(
+            &*self.db()?,
+            &describe,
+            &noun,
+            &lemmas,
+        )?
+        .into_iter()
+        .map(AnkiNote::from)
+        .collect())
     }
 
     /// Records that a note reached `AnkiDroid`, so it leaves the queue and
@@ -1553,10 +1699,43 @@ impl App {
             .ok_or_else(|| AllreadsError::Missing {
                 what: format!("language {language_code}"),
             })?;
-        let lookup = self.with_dictionary(&language_code, |dictionary| dictionary.lookup(&key))?;
-        Ok(lookup.map(|lookup| {
+        // Old books spell some words the old way ("daß"): tried when nothing is found.
+        let modern = self.rules(&language_code)?.modern_spellings(&key);
+        let splits_compounds = allreads_core::text::capitalises_nouns(&language_code);
+        let found = self.with_dictionary(&language_code, |dictionary| {
+            let lookup = dictionary.lookup_or_modern(&key, &modern)?;
+            // A compound the dictionary lacks ("Bahnhofsuhr") shows its parts.
+            let mut compound = Vec::new();
+            if lookup.is_empty() && splits_compounds {
+                let known = |part: &str| {
+                    dictionary
+                        .word_kinds(part)
+                        .is_ok_and(|kinds| kinds.is_common())
+                };
+                for part in split_compound(&key, &known).unwrap_or_default() {
+                    let found = dictionary.lookup(&part)?;
+                    let word = found
+                        .entries
+                        .iter()
+                        .find(|e| e.pos != "name")
+                        .map(|e| e.word.clone())
+                        .or_else(|| found.dictionary_form.clone())
+                        .unwrap_or_else(|| part.clone());
+                    let meaning = found
+                        .entries
+                        .iter()
+                        .find(|e| e.pos != "name")
+                        .and_then(|e| e.senses.first().cloned())
+                        .or_else(|| found.forms.first().and_then(|f| f.meaning.clone()))
+                        .unwrap_or_default();
+                    compound.push(CompoundPart { word, meaning });
+                }
+            }
+            Ok((lookup, compound))
+        })?;
+        Ok(found.map(|(lookup, compound)| {
             let common = common_form(text.trim(), Some(&lookup.kinds()), &language_code);
-            DictionaryLookup::new(lookup, common)
+            DictionaryLookup::new(lookup, common, &language_code, compound)
         }))
     }
 
@@ -2281,6 +2460,117 @@ mod tests {
         encoder.finish().unwrap();
         let sum = allreads_core::dictionary::file_sha256(&gz).unwrap();
         (gz.display().to_string(), sum)
+    }
+
+    /// A German dictionary with a separable verb, a noun and an old spelling.
+    fn german_dictionary_download(dir: &std::path::Path) -> (String, String) {
+        use std::io::Write;
+        let plain = dir.join("plain-de.sqlite");
+        let conn = rusqlite::Connection::open(&plain).unwrap();
+        conn.execute_batch(allreads_core::dictionary::SCHEMA)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO entry (id, key, word, pos, ipa) VALUES (1, 'fangen', 'fangen', 'verb', ''),
+                 (2, 'anfangen', 'anfangen', 'verb', ''), (3, 'haus', 'Haus', 'noun', ''),
+                 (4, 'dass', 'dass', 'conj', ''), (5, 'gehen', 'gehen', 'verb', '');
+             INSERT INTO sense (entry_id, position, gloss) VALUES (1, 0, 'to catch'),
+                 (2, 0, 'to begin'), (3, 0, 'house'), (4, 0, 'that'), (5, 0, 'to go');
+             INSERT INTO noun (entry_id, gender, plural) VALUES (3, 'n', 'Häuser');
+             INSERT INTO form (key, lemma, pos, tags)
+                 VALUES ('fängt', 'fangen', 'verb', 'indicative present singular third-person');
+             INSERT INTO meta (key, value) VALUES ('format', '1'), ('pair', 'de-en'), ('built', '2026-12-05');",
+        )
+        .unwrap();
+        drop(conn);
+        let gz = dir.join("de-en.sqlite.gz");
+        let mut encoder = flate2::write::GzEncoder::new(
+            fs::File::create(&gz).unwrap(),
+            flate2::Compression::fast(),
+        );
+        encoder.write_all(&fs::read(&plain).unwrap()).unwrap();
+        encoder.finish().unwrap();
+        let sum = allreads_core::dictionary::file_sha256(&gz).unwrap();
+        (gz.display().to_string(), sum)
+    }
+
+    #[test]
+    fn german_reads_split_verbs_old_spellings_and_noun_articles() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let (gz, sum) = german_dictionary_download(dir.path());
+        app.install_dictionary(gz, sum, "de-en".into()).unwrap();
+
+        // "Er fängt morgen an." as tokens.
+        let texts: Vec<String> = ["Er", " ", "fängt", " ", "morgen", " ", "an", "."]
+            .map(String::from)
+            .to_vec();
+        let keys: Vec<Option<String>> = texts
+            .iter()
+            .map(|t| t.chars().any(char::is_alphabetic).then(|| t.to_lowercase()))
+            .collect();
+        let found = app
+            .split_verb_suggestion("de".into(), keys.clone(), texts.clone(), 6)
+            .unwrap()
+            .unwrap();
+        assert_eq!((found.first_word, found.last_word), (2, 6));
+        assert_eq!(
+            (found.text.as_str(), found.gloss.as_str()),
+            ("anfangen", "to begin")
+        );
+        assert!(app
+            .split_verb_suggestion("de".into(), keys, texts, 4)
+            .unwrap()
+            .is_none());
+
+        // The drawer shows a noun's article, and a compound's parts.
+        let house = app
+            .lookup_word("de".into(), "Haus".into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(house.entries[0].noun_line, "das Haus · die Häuser");
+        let compound = app
+            .lookup_word("de".into(), "Gehhaus".into())
+            .unwrap()
+            .unwrap();
+        let parts: Vec<&str> = compound.compound.iter().map(|p| p.word.as_str()).collect();
+        assert!(parts.is_empty(), "{parts:?}");
+        let compound = app
+            .lookup_word("de".into(), "Fangenhaus".into())
+            .unwrap()
+            .unwrap();
+        let parts: Vec<&str> = compound.compound.iter().map(|p| p.word.as_str()).collect();
+        assert_eq!(parts, ["fangen", "Haus"]);
+
+        // An old spelling reads as a form of the new one.
+        let old = app.lookup_word("de".into(), "daß".into()).unwrap().unwrap();
+        assert_eq!(old.suggested_lemma.as_deref(), Some("dass"));
+
+        // "Gehen" at a sentence start is saved small; "Haus" keeps its capital.
+        let input = |text: &str| TermInput {
+            language_code: "de".into(),
+            text: text.into(),
+            status: WordStatus::Learning { level: 1 },
+            translation: String::new(),
+            lemma: None,
+            first_card: Some(CardInput {
+                meaning: String::new(),
+                sentence: format!("{text} ist gut."),
+                sentence_translation: String::new(),
+                source_book: String::new(),
+                source_chapter: String::new(),
+                notes: String::new(),
+                form: String::new(),
+            }),
+            notes: None,
+        };
+        assert_eq!(app.save_term(input("Gehen")).unwrap().display_text, "gehen");
+        assert_eq!(app.save_term(input("Haus")).unwrap().display_text, "Haus");
+
+        // The noun's card shows its article and plural.
+        let notes = app.pending_anki_notes().unwrap();
+        let words: Vec<&str> = notes.iter().map(|n| n.fields[0].as_str()).collect();
+        assert!(words.contains(&"das Haus · die Häuser"), "{words:?}");
+        assert!(words.contains(&"gehen"));
     }
 
     #[test]

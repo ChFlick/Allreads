@@ -165,6 +165,7 @@ pub fn build_note(
     queue_id: i64,
     note_id: Option<i64>,
     lemma_field: Option<String>,
+    lemmas: &LemmaLookup<'_>,
 ) -> AnkiNote {
     let fields: &CardFields = &card.fields;
     // A card made from a form ("lisait" on "lire") shows and marks the form.
@@ -182,7 +183,7 @@ pub fn build_note(
     let sentence = if fields.sentence.trim().is_empty() {
         format!("<b>{}</b>", escape_html(shown))
     } else {
-        bold_word(&fields.sentence, &key, rules)
+        bold_word(&fields.sentence, &key, rules, lemmas)
     };
     let source = match (fields.source_book.trim(), fields.source_chapter.trim()) {
         ("", _) => String::new(),
@@ -266,9 +267,94 @@ pub fn form_field(readings: &str, base: &str) -> String {
     )
 }
 
+/// Where the term stands among `tokens` (see [`whole_tokens`]), and for a
+/// separable verb not found whole ("anfangen" in "Er fängt morgen an"), its
+/// two parts: the particle at the clause end, and the word whose dictionary
+/// form (from `lemmas`, the offline dictionary) makes the verb with it. Without
+/// a dictionary answer, a word that starts like the verb counts ("fängt" for
+/// "fangen"); failing that, the particle alone is marked.
+fn marked_tokens_with(
+    tokens: &[crate::text::tokens::Token],
+    key: &str,
+    rules: Option<&LanguageRules>,
+    lemmas: &LemmaLookup<'_>,
+) -> Vec<(usize, usize)> {
+    let spans = whole_tokens(tokens, key);
+    let Some(rules) = rules.filter(|_| spans.is_empty()) else {
+        return spans;
+    };
+    let slots: Vec<crate::text::separable::Slot> = tokens
+        .iter()
+        .map(|t| crate::text::separable::Slot {
+            key: t.key.as_deref(),
+            text: &t.text,
+        })
+        .collect();
+    let stem = |word: &str| -> String {
+        word.chars()
+            .map(|c| match c {
+                'ä' => 'a',
+                'ö' => 'o',
+                'ü' => 'u',
+                other => other,
+            })
+            .take(3)
+            .collect()
+    };
+    let lemmas_of = |word: &str| -> Vec<String> {
+        let mut found = lemmas(word);
+        found.extend(
+            rules
+                .separable_particles
+                .iter()
+                .filter_map(|p| key.strip_prefix(p.as_str()))
+                .filter(|verb| verb.chars().count() >= 3 && stem(verb) == stem(word))
+                .map(str::to_string),
+        );
+        found
+    };
+    let found: Vec<(usize, usize)> =
+        crate::text::separable::find_split_verbs(&slots, rules, &lemmas_of, &|whole| whole == key)
+            .into_iter()
+            .flat_map(|v| [(v.verb, v.verb), (v.particle, v.particle)])
+            .collect();
+    if !found.is_empty() {
+        return found;
+    }
+    // The verb part was not recognised: mark the clause-final particle at least.
+    let any_verb = |word: &str| -> Vec<String> { vec![word.to_string()] };
+    crate::text::separable::find_split_verbs(&slots, rules, &any_verb, &|whole| {
+        rules
+            .separable_particles
+            .iter()
+            .any(|p| whole.starts_with(p.as_str()) && key.starts_with(p.as_str()))
+    })
+    .into_iter()
+    .filter(|v| {
+        tokens[v.particle]
+            .key
+            .as_deref()
+            .is_some_and(|p| key.starts_with(p))
+    })
+    .map(|v| (v.particle, v.particle))
+    .collect()
+}
+
+/// Finds a word's dictionary forms by term key ("kam" → "kommen"), from the
+/// offline dictionary; an empty list when there is none.
+pub type LemmaLookup<'a> = dyn Fn(&str) -> Vec<String> + 'a;
+
+/// No dictionary at hand.
+/// A word's dictionary forms by language code: (word key, language code).
+pub type LanguageLemmas<'a> = dyn Fn(&str, &str) -> Vec<String> + 'a;
+
+fn no_lemmas(_: &str) -> Vec<String> {
+    Vec::new()
+}
+
 /// The `(first, last)` token indexes of every occurrence of the term in
 /// `tokens`: a word whose key is `key`, or the run of words a phrase key matches.
-fn marked_tokens(tokens: &[crate::text::tokens::Token], key: &str) -> Vec<(usize, usize)> {
+fn whole_tokens(tokens: &[crate::text::tokens::Token], key: &str) -> Vec<(usize, usize)> {
     let slots: Vec<WordSlot> = tokens
         .iter()
         .map(|t| WordSlot {
@@ -292,9 +378,9 @@ fn marked_tokens(tokens: &[crate::text::tokens::Token], key: &str) -> Vec<(usize
 
 /// The sentence, HTML-escaped, with every occurrence of the term in bold: a
 /// word whose key is `key`, or the run of words a phrase key matches.
-fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
+fn bold_word(sentence: &str, key: &str, rules: &LanguageRules, lemmas: &LemmaLookup<'_>) -> String {
     let tokens = tokenize(sentence, rules);
-    let spans = marked_tokens(&tokens, key);
+    let spans = marked_tokens_with(&tokens, key, Some(rules), lemmas);
     let mut html = String::with_capacity(sentence.len() + 7);
     for (i, token) in tokens.iter().enumerate() {
         if spans.iter().any(|&(first, _)| first == i) {
@@ -314,6 +400,18 @@ fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
 /// or "Coq" at a sentence start are found and "a" is not found inside "La".
 #[must_use]
 pub fn word_spans(sentence: &str, text: &str, rules: &LanguageRules) -> Vec<(usize, usize)> {
+    word_spans_with(sentence, text, rules, &no_lemmas)
+}
+
+/// [`word_spans`], with the offline dictionary's forms for finding a split
+/// verb's parts ("kam … zurück" of "zurückkommen").
+#[must_use]
+pub fn word_spans_with(
+    sentence: &str,
+    text: &str,
+    rules: &LanguageRules,
+    lemmas: &LemmaLookup<'_>,
+) -> Vec<(usize, usize)> {
     let key = rules.term_key(text);
     if key.is_empty() {
         return Vec::new();
@@ -327,7 +425,7 @@ pub fn word_spans(sentence: &str, text: &str, rules: &LanguageRules) -> Vec<(usi
         at += token.text.encode_utf16().count();
     }
     starts.push(at);
-    let mut spans: Vec<(usize, usize)> = marked_tokens(&tokens, &key)
+    let mut spans: Vec<(usize, usize)> = marked_tokens_with(&tokens, &key, Some(rules), lemmas)
         .into_iter()
         .map(|(first, last)| (starts[first], starts[last + 1]))
         .collect();
@@ -375,6 +473,26 @@ pub fn pending_notes(
     db: &Database,
     describe: &dyn Fn(&FormOnCard) -> Option<String>,
 ) -> Result<Vec<AnkiNote>, DbError> {
+    pending_notes_with_dictionary(db, describe, &|_, _| None, &|_, _| Vec::new())
+}
+
+/// Finds a noun's gender and plural: word as written, language code.
+pub type NounLookup<'a> = dyn Fn(&str, &str) -> Option<(String, String)> + 'a;
+
+/// [`pending_notes`], with the offline dictionary: each noun's gender and
+/// plural from `noun` (word as written, language code), so its Word field
+/// reads "das Haus · die Häuser" (a card made from a form keeps the form),
+/// and words' dictionary forms from `lemmas`, so a split verb's parts are
+/// bold ("kam … zurück").
+///
+/// # Errors
+/// Returns a database error if reading the queue fails.
+pub fn pending_notes_with_dictionary(
+    db: &Database,
+    describe: &dyn Fn(&FormOnCard) -> Option<String>,
+    noun: &NounLookup<'_>,
+    lemmas: &LanguageLemmas<'_>,
+) -> Result<Vec<AnkiNote>, DbError> {
     // `None` marks a language that could not be loaded.
     let mut rules: HashMap<String, Option<LanguageRules>> = HashMap::new();
     let mut notes = Vec::new();
@@ -404,7 +522,16 @@ pub fn pending_notes(
             queued.queue_id,
             link.as_ref().map(|link| link.note_id),
             lemma_field,
+            &|word: &str| lemmas(word, &term.language_code),
         );
+        if card.fields.form.trim().is_empty() {
+            let word = term.display_text.trim();
+            if let Some(line) = noun(word, &term.language_code).and_then(|(gender, plural)| {
+                crate::nouns::noun_line(word, &gender, &plural, &term.language_code)
+            }) {
+                note.fields[0] = escape_html(&line);
+            }
+        }
         // A note keeps the note type it was sent as; new notes go as the current one.
         let version = link.map_or(CURRENT_VERSION, |link| link.version);
         if version >= 2 {
@@ -530,6 +657,52 @@ mod tests {
     }
 
     #[test]
+    fn a_split_verb_is_bold_in_both_parts() {
+        let rules = builtin("de");
+        assert_eq!(
+            bold_word("Er fängt morgen an.", "anfangen", &rules, &no_lemmas),
+            "Er <b>fängt</b> morgen <b>an</b>."
+        );
+        assert_eq!(
+            bold_word("Er fängt an.", "aufhören", &rules, &no_lemmas),
+            "Er fängt an."
+        );
+        // A strong verb, found through the dictionary's forms.
+        let kommen = |word: &str| -> Vec<String> {
+            if word == "kam" {
+                vec!["kommen".into()]
+            } else {
+                Vec::new()
+            }
+        };
+        assert_eq!(
+            bold_word("Sie kam spät zurück.", "zurückkommen", &rules, &kommen),
+            "Sie <b>kam</b> spät <b>zurück</b>."
+        );
+        // Without the dictionary, the particle at least.
+        assert_eq!(
+            bold_word("Sie kam spät zurück.", "zurückkommen", &rules, &no_lemmas),
+            "Sie kam spät <b>zurück</b>."
+        );
+    }
+
+    #[test]
+    fn a_noun_goes_with_its_article() {
+        let db = db();
+        save(&db, "cheval", Status::Learning(2), "Le cheval court.");
+        let notes = pending_notes_with_dictionary(
+            &db,
+            &|_| None,
+            &|word, _| (word == "cheval").then(|| ("m".to_string(), "chevaux".to_string())),
+            &|_, _| Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(notes[0].fields[0], "le cheval · les chevaux");
+        let plain = pending_notes(&db, &|_| None).unwrap();
+        assert_eq!(plain[0].fields[0], "cheval");
+    }
+
+    #[test]
     fn a_note_bolds_the_word_whatever_its_case_or_apostrophe() {
         let db = db();
         let id = save(
@@ -583,7 +756,7 @@ mod tests {
             fields,
             anki: CardAnki::default(),
         };
-        let note = build_note(&term, &card, &builtin("fr"), 1, Some(9), None);
+        let note = build_note(&term, &card, &builtin("fr"), 1, Some(9), None, &no_lemmas);
         assert_eq!(note.fields[1], "&lt;chat&gt;");
         assert_eq!(note.fields[2], "cat &amp; &quot;kitty&quot;");
         assert_eq!(note.fields[3], "Le <b>chat</b> &lt;i&gt;dort&lt;/i&gt;.");
@@ -609,7 +782,7 @@ mod tests {
             fields: CardFields::default(),
             anki: CardAnki::default(),
         };
-        let note = build_note(&term, &card, &builtin("fr"), 1, None, None);
+        let note = build_note(&term, &card, &builtin("fr"), 1, None, None, &no_lemmas);
         assert_eq!(note.fields[3], "<b>Chat</b>");
         assert_eq!(note.fields[5], "");
         assert_eq!(note.tags, ["allreads", "fr"]);
@@ -729,12 +902,13 @@ mod tests {
             bold_word(
                 "D’un Coq et d’une Pierre précieuse.",
                 "pierre précieuse",
-                &rules
+                &rules,
+                &no_lemmas
             ),
             "D’un Coq et d’une <b>Pierre précieuse</b>."
         );
         assert_eq!(
-            bold_word("Un chat, un chat.", "chat", &rules),
+            bold_word("Un chat, un chat.", "chat", &rules, &no_lemmas),
             "Un <b>chat</b>, un <b>chat</b>."
         );
     }

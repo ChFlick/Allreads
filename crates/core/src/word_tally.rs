@@ -207,6 +207,7 @@ mod tests {
     fn kinds(parts: &[&str], lemmas: &[&str]) -> WordKinds {
         let lemmas: Vec<String> = lemmas.iter().map(|l| (*l).to_string()).collect();
         WordKinds {
+            capitalised: false,
             parts_of_speech: parts.iter().map(|p| (*p).to_string()).collect(),
             dictionary_form: crate::dictionary::pick_dictionary_form(
                 "",

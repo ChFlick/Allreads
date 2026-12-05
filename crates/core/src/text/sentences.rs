@@ -9,7 +9,16 @@ const CLOSERS: &str = "]'`\"”)‘’‹›“„«»』」";
 
 /// Closing marks that may also follow after a space, as French writes `? »`.
 /// Only unambiguous closers: `«` and `"` could open the next sentence instead.
+/// A language's own quotes change this: German opens with `»` and closes with `«`.
 const SPACED_CLOSERS: &str = "»›”’)]」』";
+
+/// Whether `c` may close a sentence after a space in this language.
+fn is_spaced_closer(c: char, rules: &LanguageRules) -> bool {
+    if rules.opening_quotes.contains(&c) {
+        return false;
+    }
+    rules.closing_quotes.contains(&c) || SPACED_CLOSERS.contains(c)
+}
 
 /// Splits `text` into sentences, as byte ranges that cover the whole text.
 ///
@@ -35,7 +44,10 @@ pub fn sentence_ranges(text: &str, rules: &LanguageRules) -> Vec<Range<usize>> {
             mark_end += 1;
         }
         let mut end = mark_end;
-        while end < chars.len() && CLOSERS.contains(chars[end].1) {
+        while end < chars.len()
+            && CLOSERS.contains(chars[end].1)
+            && !rules.opening_quotes.contains(&chars[end].1)
+        {
             end += 1;
         }
         loop {
@@ -43,7 +55,7 @@ pub fn sentence_ranges(text: &str, rules: &LanguageRules) -> Vec<Range<usize>> {
             while next < chars.len() && chars[next].1.is_whitespace() {
                 next += 1;
             }
-            if next > end && next < chars.len() && SPACED_CLOSERS.contains(chars[next].1) {
+            if next > end && next < chars.len() && is_spaced_closer(chars[next].1, rules) {
                 end = next + 1;
             } else {
                 break;
@@ -179,6 +191,54 @@ mod tests {
         assert_eq!(
             sentences("Er kam am 3. Oktober. Dann ging er.", "de"),
             ["Er kam am 3. Oktober.", " Dann ging er."]
+        );
+    }
+
+    #[test]
+    fn german_abbreviations_and_dates_do_not_end_a_sentence() {
+        assert_eq!(
+            sentences(
+                "Das war z. B. im 19. Jahrhundert, vgl. S. 112. Prof. Weber kam am 1. Mai. Er blieb.",
+                "de"
+            ),
+            [
+                "Das war z. B. im 19. Jahrhundert, vgl. S. 112.",
+                " Prof. Weber kam am 1. Mai.",
+                " Er blieb."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_year_ends_a_sentence() {
+        assert_eq!(
+            sentences("Er starb 1832. Dann kam der Winter.", "de"),
+            ["Er starb 1832.", " Dann kam der Winter."]
+        );
+    }
+
+    #[test]
+    fn german_guillemets_open_the_next_sentence() {
+        assert_eq!(
+            sentences(
+                "Er ging. »Komm her!« Sie lachte. „Gut.“ Dann ging sie.",
+                "de"
+            ),
+            [
+                "Er ging.",
+                " »Komm her!«",
+                " Sie lachte.",
+                " „Gut.“",
+                " Dann ging sie."
+            ]
+        );
+    }
+
+    #[test]
+    fn french_guillemets_still_close_after_a_space() {
+        assert_eq!(
+            sentences("« Viens ! » Il partit.", "fr"),
+            ["« Viens ! »", " Il partit."]
         );
     }
 

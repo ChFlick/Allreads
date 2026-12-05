@@ -23,6 +23,15 @@ pub struct KaikkiEntry {
     /// Synonyms of the whole entry; senses can have their own too.
     #[serde(default)]
     pub synonyms: Vec<KaikkiWord>,
+    /// The headword line, e.g. "Haus n (strong, genitive Hauses, plural Häuser)".
+    #[serde(default)]
+    pub head_templates: Vec<KaikkiHead>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct KaikkiHead {
+    #[serde(default)]
+    pub expansion: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,6 +74,10 @@ pub struct Headword {
     pub glosses: Vec<String>,
     /// Synonyms in the word's own language, entry-wide first, without repeats.
     pub synonyms: Vec<String>,
+    /// A noun's gender: "m", "f", "n", or several joined by spaces ("m f"); empty if unknown.
+    pub gender: String,
+    /// A noun's plural, e.g. "Häuser"; empty if unknown.
+    pub plural: String,
 }
 
 /// At most this many synonyms are kept per headword; the drawer has little room.
@@ -177,6 +190,11 @@ pub fn convert(entry: &KaikkiEntry, rules: &LanguageRules) -> (Option<Headword>,
             synonyms.push(word.to_string());
         }
     }
+    let (gender, plural) = if entry.pos == "noun" {
+        (noun_gender(entry), noun_plural(entry))
+    } else {
+        (String::new(), String::new())
+    };
     let headword = (!glosses.is_empty() && !only_forms).then(|| Headword {
         key,
         word: entry.word.clone(),
@@ -184,8 +202,45 @@ pub fn convert(entry: &KaikkiEntry, rules: &LanguageRules) -> (Option<Headword>,
         ipa,
         glosses,
         synonyms,
+        gender,
+        plural,
     });
     (headword, links)
+}
+
+/// A noun's gender from its headword line: "Haus n (…)" gives "n", "Butter
+/// f or m (…)" gives "f m". Only the words between the headword and the
+/// first bracket are read, so genders of diminutives in the brackets are not.
+fn noun_gender(entry: &KaikkiEntry) -> String {
+    let Some(line) = entry.head_templates.first().map(|h| h.expansion.as_str()) else {
+        return String::new();
+    };
+    let Some(rest) = line.strip_prefix(entry.word.as_str()) else {
+        return String::new();
+    };
+    let head = rest.split('(').next().unwrap_or_default();
+    let mut genders: Vec<&str> = Vec::new();
+    for word in head.split(|c: char| c.is_whitespace() || c == ',') {
+        if matches!(word, "m" | "f" | "n") && !genders.contains(&word) {
+            genders.push(word);
+        }
+    }
+    genders.join(" ")
+}
+
+/// A noun's plural: the first form tagged only "plural" (or "nominative
+/// plural"), also when it is spelt like the word (German "die Löffel").
+fn noun_plural(entry: &KaikkiEntry) -> String {
+    entry
+        .forms
+        .iter()
+        .find(|f| {
+            let tags: Vec<&str> = f.tags.iter().map(String::as_str).collect();
+            tags == ["plural"] || tags == ["nominative", "plural"]
+        })
+        .map(|f| f.form.trim().to_string())
+        .filter(|p| !p.is_empty() && !p.contains(' ') && !p.contains('+'))
+        .unwrap_or_default()
 }
 
 /// Tags without the noise, sorted, and joined by spaces.
@@ -198,4 +253,30 @@ fn clean_tags(tags: &[String]) -> String {
     kept.sort_unstable();
     kept.dedup();
     kept.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn noun(json: &str) -> KaikkiEntry {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_noun_has_its_gender_and_plural() {
+        let haus = noun(
+            r#"{"word": "Haus", "pos": "noun", "lang_code": "de",
+                "head_templates": [{"expansion": "Haus n (strong, genitive Hauses, plural Häuser, diminutive Häuschen n)"}],
+                "forms": [{"form": "Hauses", "tags": ["genitive"]}, {"form": "Häuser", "tags": ["plural"]}]}"#,
+        );
+        assert_eq!(noun_gender(&haus), "n");
+        assert_eq!(noun_plural(&haus), "Häuser");
+        let butter = noun(
+            r#"{"word": "Butter", "pos": "noun", "head_templates": [{"expansion": "Butter f or m (genitive Butter)"}],
+                "forms": [{"form": "Löffel", "tags": ["nominative", "plural"]}]}"#,
+        );
+        assert_eq!(noun_gender(&butter), "f m");
+        assert_eq!(noun_plural(&butter), "Löffel");
+    }
 }

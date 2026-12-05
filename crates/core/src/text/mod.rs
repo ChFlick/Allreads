@@ -6,9 +6,11 @@
 //! scan over characters. See `NOTICE`.
 
 pub mod blocks;
+pub mod compound;
 pub mod key;
 pub mod phrases;
 pub mod sentences;
+pub mod separable;
 pub mod tokens;
 
 use regex::Regex;
@@ -47,6 +49,15 @@ pub struct LanguageRules {
     /// `l'homme`, each with the full word it stands for, if given (`le`).
     elisions: Vec<(String, Option<String>)>,
     substitutions: Vec<(String, String)>,
+    /// Old spellings tried in order when a word is not in the dictionary,
+    /// lower-case (`ß` → `ss`, `th` → `t`).
+    old_spellings: Vec<(String, String)>,
+    /// Particles of separable verbs, lower-case (German `an`, `auf`).
+    pub(crate) separable_particles: Vec<String>,
+    /// Marks that open a quote in this language, e.g. `„` and `»` in German.
+    pub(crate) opening_quotes: Vec<char>,
+    /// Marks that close a quote in this language, e.g. `“` and `«` in German.
+    pub(crate) closing_quotes: Vec<char>,
 }
 
 impl LanguageRules {
@@ -76,7 +87,19 @@ impl LanguageRules {
             )
         };
         let elisions = parse_elisions(&preset.elision_prefixes);
+        let (opening_quotes, closing_quotes) = parse_quotes(&preset.quotes);
+        let old_spellings = key::parse_substitutions(&preset.old_spellings.to_lowercase());
+        let separable_particles = preset
+            .separable_particles
+            .split('|')
+            .map(|p| p.trim().to_lowercase())
+            .filter(|p| !p.is_empty())
+            .collect();
         Ok(Self {
+            old_spellings,
+            separable_particles,
+            opening_quotes,
+            closing_quotes,
             word_run,
             exceptions,
             end_chars: preset.sentence_end_chars.chars().collect(),
@@ -102,6 +125,31 @@ impl LanguageRules {
         key::term_key(text, &self.substitutions)
     }
 
+    /// Modern spellings to try for a term key the dictionary does not know:
+    /// each old-spelling rule applied in turn, so "daß" gives "dass" and
+    /// "thür" gives "tür". Empty for languages without such rules.
+    #[must_use]
+    pub fn modern_spellings(&self, key: &str) -> Vec<String> {
+        let mut candidates: Vec<String> = Vec::new();
+        let mut current = key.to_string();
+        for (old, new) in &self.old_spellings {
+            if old.is_empty() || !current.contains(old.as_str()) {
+                continue;
+            }
+            current = current.replace(old.as_str(), new);
+            if current != key && !candidates.contains(&current) {
+                candidates.push(current.clone());
+            }
+        }
+        candidates
+    }
+
+    /// True if `key` is a particle that splits off a verb ("an" in "fängt … an").
+    #[must_use]
+    pub fn is_separable_particle(&self, key: &str) -> bool {
+        self.separable_particles.iter().any(|p| p == key)
+    }
+
     /// The term key for a word or phrase as the user saved it. A phrase is
     /// tokenized and its word keys joined (see [`phrases::join_keys`]), so it
     /// matches the reader's tokens whatever punctuation sits between its words.
@@ -116,6 +164,20 @@ impl LanguageRules {
             phrases::join_keys(&keys)
         }
     }
+}
+
+/// Reads `quotes`: pairs separated by `|`, each an opening and a closing mark.
+fn parse_quotes(text: &str) -> (Vec<char>, Vec<char>) {
+    let mut opening = Vec::new();
+    let mut closing = Vec::new();
+    for pair in text.split('|') {
+        let mut marks = pair.trim().chars();
+        if let (Some(open), Some(close)) = (marks.next(), marks.next()) {
+            opening.push(open);
+            closing.push(close);
+        }
+    }
+    (opening, closing)
 }
 
 /// Reads `elision_prefixes`: prefixes separated by `|`, each optionally
@@ -212,6 +274,24 @@ mod tests {
     /// differences: an abbreviation's dot is not part of the word (`Mr`, not
     /// `Mr.`), numbers are not words, and Hebrew words are words (the PHP
     /// parser got that wrong; Lukaisu's own tests correct it the same way).
+    #[test]
+    fn german_old_spellings_give_modern_ones() {
+        let rules = test_rules::builtin("de");
+        assert_eq!(rules.modern_spellings("daß"), ["dass"]);
+        assert_eq!(rules.modern_spellings("thür"), ["tür"]);
+        assert_eq!(rules.modern_spellings("seyn"), ["sein"]);
+        assert!(rules.modern_spellings("haus").is_empty());
+        assert!(test_rules::builtin("fr").modern_spellings("daß").is_empty());
+    }
+
+    #[test]
+    fn german_separable_particles_are_known() {
+        let rules = test_rules::builtin("de");
+        assert!(rules.is_separable_particle("an"));
+        assert!(rules.is_separable_particle("zurück"));
+        assert!(!rules.is_separable_particle("haus"));
+    }
+
     #[test]
     fn matches_lukaisu_parser_fixtures() {
         let path = concat!(

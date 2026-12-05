@@ -636,6 +636,8 @@
     <string name="speed_value">Speed %1$s</string>
     <string name="voice_models_loading">Loading the models…</string>
     <string name="listening_this_book_speed">Speed for this book</string>
+    <string name="noun_articles_on_cards">Article and plural on cards</string>
+    <string name="noun_articles_on_cards_summary">Nouns go to Anki as \"das Haus · die Häuser\" or \"la maison\", from the offline dictionary.</string>
     <string name="card_audio">Card audio</string>
     <string name="sentence_audio_on_cards">Sentence audio on cards</string>
     <string name="sentence_audio_on_cards_summary">New cards play a recording of their sentence on the question. Recorded once when the card is sent, then kept.</string>

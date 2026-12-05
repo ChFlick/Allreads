@@ -74,7 +74,7 @@ class AnkiDroidBridge(context: Context) : AnkiBridge {
         return query(search, withFields = true)
             .firstOrNull {
                 it.noteTypeId == noteTypeId &&
-                    it.fields.getOrNull(WORD_FIELD) == word &&
+                    it.fields.getOrNull(WORD_FIELD)?.let { field -> bareWord(field) == bareWord(word) } == true &&
                     it.fields.getOrNull(SENTENCE_FIELD) == sentence
             }
             ?.id
@@ -169,3 +169,16 @@ internal fun ankiSearchEscape(text: String): String = buildString {
         append(c)
     }
 }
+
+/**
+ * A Word field without its article and plural, so a note is found whether or
+ * not it was sent with them: "das Haus · die Häuser", "l'arbre (m.)" and
+ * "Haus" all give their last word ("Haus", "arbre").
+ */
+internal fun bareWord(field: String): String =
+    field.substringBefore(" · ")
+        .substringBefore(" (")
+        .trim()
+        .substringAfterLast(' ')
+        .substringAfterLast('\'')
+        .substringAfterLast('’')
