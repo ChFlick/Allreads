@@ -1066,6 +1066,23 @@ private fun OfflineDictionary(
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // "das Haus · die Häuser": the article and plural to learn with a noun.
+        lookup.entries.firstNotNullOfOrNull { it.nounLine.ifBlank { null } }?.let { line ->
+            Text(line, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+        }
+        // A compound the dictionary does not know: "Bahnhof + Uhr", with their meanings.
+        if (lookup.compound.isNotEmpty()) {
+            Text(
+                buildAnnotatedString {
+                    lookup.compound.forEachIndexed { i, part ->
+                        if (i > 0) append(" + ")
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(part.word) }
+                        if (revealed && part.meaning.isNotBlank()) append(" (${part.meaning})")
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         lookup.forms.forEach { form ->
             // "→ rigoler (verb) to laugh · present indicative & subjunctive, 1st/3rd sg."
             Text(
@@ -1084,7 +1101,7 @@ private fun OfflineDictionary(
         }
         // The first entry's part of speech and pronunciation are in the drawer's header already.
         lookup.entries.forEachIndexed { i, entry -> DictionaryEntryText(entry, revealed, showHeader = i > 0) }
-        if (lookup.entries.isEmpty() && lookup.forms.isEmpty()) {
+        if (lookup.entries.isEmpty() && lookup.forms.isEmpty() && lookup.compound.isEmpty()) {
             Text(stringResource(R.string.not_in_the_offline_dictionary), style = MaterialTheme.typography.bodySmall)
         } else if (!revealed && lookup.entries.all { it.synonyms.isEmpty() }) {
             Text(stringResource(R.string.no_synonyms_in_the_dictionary), style = MaterialTheme.typography.bodySmall)

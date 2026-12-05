@@ -113,9 +113,9 @@ pub fn noun_line(word: &str, gender: &str, plural: &str, language_code: &str) ->
         _ => format!("{} {word}", names.join("/")),
     };
     let plural = plural.trim();
-    let regular = plural == format!("{word}s") || plural == format!("{word}x");
+    // In French "les souris" says nothing a learner needs; in German "die Löffel" does.
+    let regular = plural == word || plural == format!("{word}s") || plural == format!("{word}x");
     let show_plural = !plural.is_empty()
-        && plural != word
         && !articles.plural.is_empty()
         && !(articles.irregular_plurals_only && regular);
     if show_plural {
@@ -136,6 +136,10 @@ mod tests {
             Some("das Haus · die Häuser")
         );
         assert_eq!(noun_line("Tür", "f", "", "de").as_deref(), Some("die Tür"));
+        assert_eq!(
+            noun_line("Löffel", "m", "Löffel", "de").as_deref(),
+            Some("der Löffel · die Löffel")
+        );
         assert_eq!(
             noun_line("Joghurt", "m n", "Joghurts", "de").as_deref(),
             Some("der/das Joghurt · die Joghurts")

@@ -38,6 +38,12 @@ internal fun CardAudioSection(services: Services) {
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+        SwitchSetting(
+            title = stringResource(R.string.noun_articles_on_cards),
+            description = stringResource(R.string.noun_articles_on_cards_summary),
+            checked = settings.ankiNounArticles,
+            onCheckedChange = { on -> services.settings.update { it.copy(ankiNounArticles = on) } },
+        )
         Text(stringResource(R.string.card_audio), style = MaterialTheme.typography.titleMedium)
         SwitchSetting(
             title = stringResource(R.string.sentence_audio_on_cards),

@@ -32,8 +32,8 @@ It works like LingQ or Smart Book, but it's free, open source, and keeps your da
 - **Bring your words.** Import the words you already know from an AnkiDroid deck, an `.apkg` file or a text/CSV export, with levels from your Anki reviews or one level for all.
 - **Read aloud.** Hear any sentence or word with your phone's voices, at the speed you like.
 - **Backup.** Save your words, books and settings to one file and restore it on a new phone (Settings → Backup).
-- **Offline dictionary.** Download the French → English dictionary (about 12 MB) in Settings. It's built from Wiktionary, and more languages can follow.
-- **Languages.** French, German, Spanish and English presets. The offline dictionary, the vocabulary check and Find a book are French only for now.
+- **Offline dictionary.** Download the French → English (about 12 MB) or German → English (about 15 MB) dictionary in Settings. It's built from Wiktionary, and more languages can follow.
+- **Languages.** French and German, with dictionaries, the vocabulary check and Find a book; Spanish and English presets for reading. German knows its own ways: separable verbs ("fängt … an" is *anfangen*), compounds split into their parts, old spellings ("daß"), and nouns on cards with their article and plural ("das Haus · die Häuser").
 
 ## Privacy
 

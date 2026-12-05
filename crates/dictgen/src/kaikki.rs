@@ -76,7 +76,7 @@ pub struct Headword {
     pub synonyms: Vec<String>,
     /// A noun's gender: "m", "f", "n", or several joined by spaces ("m f"); empty if unknown.
     pub gender: String,
-    /// A noun's plural, e.g. "Häuser"; empty if unknown or the same as the word.
+    /// A noun's plural, e.g. "Häuser"; empty if unknown.
     pub plural: String,
 }
 
@@ -229,7 +229,7 @@ fn noun_gender(entry: &KaikkiEntry) -> String {
 }
 
 /// A noun's plural: the first form tagged only "plural" (or "nominative
-/// plural"), if it differs from the word.
+/// plural"), also when it is spelt like the word (German "die Löffel").
 fn noun_plural(entry: &KaikkiEntry) -> String {
     entry
         .forms
@@ -239,7 +239,7 @@ fn noun_plural(entry: &KaikkiEntry) -> String {
             tags == ["plural"] || tags == ["nominative", "plural"]
         })
         .map(|f| f.form.trim().to_string())
-        .filter(|p| !p.is_empty() && *p != entry.word && !p.contains(' ') && !p.contains('+'))
+        .filter(|p| !p.is_empty() && !p.contains(' ') && !p.contains('+'))
         .unwrap_or_default()
 }
 
@@ -253,4 +253,30 @@ fn clean_tags(tags: &[String]) -> String {
     kept.sort_unstable();
     kept.dedup();
     kept.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn noun(json: &str) -> KaikkiEntry {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_noun_has_its_gender_and_plural() {
+        let haus = noun(
+            r#"{"word": "Haus", "pos": "noun", "lang_code": "de",
+                "head_templates": [{"expansion": "Haus n (strong, genitive Hauses, plural Häuser, diminutive Häuschen n)"}],
+                "forms": [{"form": "Hauses", "tags": ["genitive"]}, {"form": "Häuser", "tags": ["plural"]}]}"#,
+        );
+        assert_eq!(noun_gender(&haus), "n");
+        assert_eq!(noun_plural(&haus), "Häuser");
+        let butter = noun(
+            r#"{"word": "Butter", "pos": "noun", "head_templates": [{"expansion": "Butter f or m (genitive Butter)"}],
+                "forms": [{"form": "Löffel", "tags": ["nominative", "plural"]}]}"#,
+        );
+        assert_eq!(noun_gender(&butter), "f m");
+        assert_eq!(noun_plural(&butter), "Löffel");
+    }
 }

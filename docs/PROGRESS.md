@@ -136,3 +136,16 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] Core and FFI: `card.audio`, `anki_note.version` (V24), note type v2 with an Audio field, cards waiting for audio, recreate notes.
 - [x] Android: recording with an online voice or the phone's (`CardAudio`), media handed to AnkiDroid, Settings section with voice, fallback (phone or wait), waiting count and "Recreate all cards…".
 - [ ] Phone check: a card with audio in AnkiDroid (front plays it, word card on the back), the wait fallback offline, recreating cards.
+
+## German (branch `feature/german`, plan: IMPLEMENTATION_PLAN "German")
+
+- [x] 1. Dictionary: dictgen builds `de-en` (103,003 entries, 440,621 forms, 25,483 ranked words from FrequencyWords; 15 MB compressed); nouns with gender and plural (new optional `noun` table, also for French).
+- [x] 2. Text rules: `quotes` per language (» opens in German), German abbreviations; listening joins inside German quotes.
+- [x] 3. Case: German words written small in the dictionary are saved small.
+- [x] 4. Old spellings: `old_spellings` in the preset, tried when a word is not found.
+- [x] 5. Article and plural on cards (German, French and others), a setting under AnkiDroid, and in the drawer.
+- [x] 6. Separable verbs (reader marks, drawer suggestion, bold on cards) and compounds in the drawer. Not done: the book's difficulty counting a split verb once.
+- [x] 7. Book lists workflow takes a language; German from Project Gutenberg's catalog (2,416 texts).
+- [x] 8. README, docs.
+- [ ] Publish: run the Dictionaries workflow with `fr de` (French gets nouns too), then Book lists with `de`.
+- [ ] 9. Phone check with a German book: sentences, forms, a split verb, a compound, an old spelling, a card with article, listening, the vocabulary check, Find a book; then a French book again.

@@ -121,4 +121,20 @@ class ReaderTextTest {
         assertEquals("https://x.org/?q=un%20deux", dictionaryLink("https://x.org/?q={term}", "un deux"))
         assertNull(dictionaryLink("", "mot"))
     }
+
+    @Test
+    fun aSplitVerbIsFoundFromEitherPart() {
+        // "Er fängt morgen an." with "anfangen" saved.
+        val tokens = listOf(word("Er"), gap(" "), word("fängt").inPhrase(7u), gap(" "), word("morgen"), gap(" "), word("an").inPhrase(7u), gap("."))
+        val text = TokenText(tokens)
+        assertEquals(listOf(2, 6), text.splitTokens(2))
+        assertEquals(listOf(2, 6), text.splitTokens(6))
+        assertNull(text.splitTokens(4))
+    }
+
+    @Test
+    fun aPhraseSideBySideIsNotSplit() {
+        val tokens = listOf(word("pierre").inPhrase(1u), gap(" "), word("précieuse").inPhrase(1u))
+        assertNull(TokenText(tokens).splitTokens(0))
+    }
 }

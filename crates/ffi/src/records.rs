@@ -882,6 +882,17 @@ pub struct DictionaryEntry {
     pub senses: Vec<String>,
     /// Words in the book's language with the same meaning.
     pub synonyms: Vec<String>,
+    /// A noun with its article and plural, e.g. "das Haus · die Häuser";
+    /// empty for other words or when the dictionary has no gender.
+    pub noun_line: String,
+}
+
+/// One part of a compound the dictionary does not know, e.g. "Bahnhof" in
+/// "Bahnhofsuhr", with its first meaning.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CompoundPart {
+    pub word: String,
+    pub meaning: String,
 }
 
 /// The word is a form of `lemma`, e.g. "lisait" of "lire".
@@ -909,17 +920,32 @@ pub struct DictionaryLookup {
     /// The form to send to a translator: "coq" for a capitalised "Coq" the
     /// dictionary knows as a common word, else the word as looked up.
     pub common_form: String,
+    /// The parts of a compound the dictionary does not know ("Bahnhof",
+    /// "Uhr"); empty otherwise.
+    pub compound: Vec<CompoundPart>,
 }
 
 impl DictionaryLookup {
     /// A lookup as the word drawer shows it, with the form to translate.
-    pub(crate) fn new(lookup: allreads_core::dictionary::Lookup, common_form: String) -> Self {
+    pub(crate) fn new(
+        lookup: allreads_core::dictionary::Lookup,
+        common_form: String,
+        language_code: &str,
+        compound: Vec<CompoundPart>,
+    ) -> Self {
         let suggested_lemma = lookup.suggested_lemma().map(str::to_string);
         DictionaryLookup {
             entries: lookup
                 .entries
                 .into_iter()
                 .map(|e| DictionaryEntry {
+                    noun_line: allreads_core::nouns::noun_line(
+                        &e.word,
+                        &e.gender,
+                        &e.plural,
+                        language_code,
+                    )
+                    .unwrap_or_default(),
                     word: e.word,
                     part_of_speech: e.pos,
                     ipa: e.ipa,
@@ -940,6 +966,7 @@ impl DictionaryLookup {
                 .collect(),
             suggested_lemma,
             common_form,
+            compound,
         }
     }
 }

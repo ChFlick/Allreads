@@ -3,7 +3,10 @@ name: Book lists
 # Builds the book lists for "Find a book" and uploads them, with an updated
 # manifest, to the `dictionaries` release (next to the dictionaries).
 #
-# French: every finished text of French Wikisource, from its catalog feed.
+# One language per run:
+# - French: every finished text of French Wikisource, from its catalog feed.
+# - German: Project Gutenberg's German texts, from its catalog (German
+#   Wikisource has no export feed).
 # Each run downloads books not counted yet (newest first, one at a time,
 # until `download_hours`), counts them with the app's own counting and the
 # published dictionary, and keeps only the counts (not the books) in the
@@ -12,6 +15,11 @@ name: Book lists
 on:
   workflow_dispatch:
     inputs:
+      language:
+        description: "Language of the list"
+        type: choice
+        options: [fr, de]
+        default: fr
       download_hours:
         description: "Hours to spend downloading books not counted yet (0: only rebuild the list)"
         default: "5"
@@ -21,6 +29,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  LANG_CODE: ${{ inputs.language }}
 
 jobs:
   build:
@@ -42,18 +51,26 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: counts
-          key: book-counts-fr-${{ github.run_id }}
-          restore-keys: book-counts-fr-
+          key: book-counts-${{ inputs.language }}-${{ github.run_id }}
+          restore-keys: book-counts-${{ inputs.language }}-
 
-      - name: Get the dictionary and the feed
+      - name: Get the dictionary and the list of books
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download dictionaries --pattern fr-en.sqlite.gz --output fr-en.sqlite.gz
-          gunzip fr-en.sqlite.gz
-          curl -fsSL --retry 3 -o feed.xml "https://ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml"
-          target/release/wikisource --feed feed.xml --output books.jsonl
+          gh release download dictionaries --pattern "$LANG_CODE-en.sqlite.gz" --output dictionary.sqlite.gz
+          gunzip dictionary.sqlite.gz
+          case "$LANG_CODE" in
+            fr)
+              curl -fsSL --retry 3 -o feed.xml "https://ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml"
+              target/release/wikisource --feed feed.xml --output books.jsonl ;;
+            de)
+              curl -fsSL --retry 3 -A "AllreadsCatalogBuilder/0.1 (https://github.com/${GITHUB_REPOSITORY})" \
+                -o pg_catalog.csv.gz "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz"
+              python3 .github/scripts/gutenberg_books.py pg_catalog.csv.gz de books.jsonl ;;
+            *) echo "no book source for $LANG_CODE" >&2; exit 1 ;;
+          esac
 
       - name: Download and count books not counted yet
         env:
@@ -63,12 +80,12 @@ jobs:
           count() {
             # Counts the downloaded books into the cache, then frees the disk.
             rm -f scratch.sqlite
-            target/release/catalog --list books.jsonl --books epubs --dictionary fr-en.sqlite \
-              --language fr --counts-cache counts --output scratch.sqlite | tail -1
+            target/release/catalog --list books.jsonl --books epubs --dictionary dictionary.sqlite \
+              --language "$LANG_CODE" --counts-cache counts --output scratch.sqlite | tail -1
             rm -rf epubs scratch.sqlite
             mkdir -p epubs
           }
-          target/release/catalog --list books.jsonl --dictionary fr-en.sqlite --language fr \
+          target/release/catalog --list books.jsonl --dictionary dictionary.sqlite --language "$LANG_CODE" \
             --counts-cache counts --missing missing.txt
           mkdir -p epubs
           deadline=$(( $(date +%s) + ${HOURS%%.*} * 3600 ))
@@ -91,16 +108,16 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: counts
-          key: book-counts-fr-${{ github.run_id }}
+          key: book-counts-${{ inputs.language }}-${{ github.run_id }}
 
-      - name: Build the French book list
+      - name: Build the book list
         run: |
           set -euo pipefail
           mkdir -p out
           built="$(date -u +%Y-%m-%d)"
-          target/release/catalog --list books.jsonl --dictionary fr-en.sqlite --language fr \
-            --counts-cache counts --output out/fr.sqlite --built "$built"
-          gzip -9 --keep out/fr.sqlite
+          target/release/catalog --list books.jsonl --dictionary dictionary.sqlite --language "$LANG_CODE" \
+            --counts-cache counts --output "out/$LANG_CODE.sqlite" --built "$built"
+          gzip -9 --keep "out/$LANG_CODE.sqlite"
           echo "BUILT=$built" >> "$GITHUB_ENV"
 
       - name: Update the manifest
@@ -110,26 +127,26 @@ jobs:
           set -euo pipefail
           # The published manifest, so the dictionaries stay listed as they are.
           gh release download dictionaries --pattern dictionaries.json --output published.json
-          python3 - "$BUILT" <<'PY'
+          python3 - "$BUILT" "$LANG_CODE" <<'PY'
           import hashlib, json, os, sqlite3, sys
-          built = sys.argv[1]
+          built, code = sys.argv[1], sys.argv[2]
           base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/dictionaries"
           manifest = json.load(open("published.json"))
-          books = sqlite3.connect("out/fr.sqlite").execute("SELECT COUNT(*) FROM book").fetchone()[0]
+          books = sqlite3.connect(f"out/{code}.sqlite").execute("SELECT COUNT(*) FROM book").fetchone()[0]
           entry = {
-              "language": "fr",
-              "url": f"{base}/fr-books.sqlite.gz",
+              "language": code,
+              "url": f"{base}/{code}-books.sqlite.gz",
               "built": built,
               "books": books,
-              "download_bytes": os.path.getsize("out/fr.sqlite.gz"),
-              "installed_bytes": os.path.getsize("out/fr.sqlite"),
-              "sha256": hashlib.sha256(open("out/fr.sqlite.gz", "rb").read()).hexdigest(),
+              "download_bytes": os.path.getsize(f"out/{code}.sqlite.gz"),
+              "installed_bytes": os.path.getsize(f"out/{code}.sqlite"),
+              "sha256": hashlib.sha256(open(f"out/{code}.sqlite.gz", "rb").read()).hexdigest(),
           }
-          others = [c for c in manifest.get("catalogs", []) if c.get("language") != "fr"]
+          others = [c for c in manifest.get("catalogs", []) if c.get("language") != code]
           manifest["catalogs"] = others + [entry]
           json.dump(manifest, open("out/dictionaries.json", "w"), indent=2)
           PY
-          mv out/fr.sqlite.gz out/fr-books.sqlite.gz
+          mv "out/$LANG_CODE.sqlite.gz" "out/$LANG_CODE-books.sqlite.gz"
           cat out/dictionaries.json
 
       - name: Publish to the dictionaries release
@@ -146,5 +163,5 @@ jobs:
             return 1
           }
           # The list first, then the manifest that points at it.
-          upload out/fr-books.sqlite.gz
+          upload "out/$LANG_CODE-books.sqlite.gz"
           upload out/dictionaries.json

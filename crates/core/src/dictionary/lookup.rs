@@ -567,6 +567,55 @@ impl Dictionary {
             .filter(|g| !g.is_empty()))
     }
 
+    /// [`Dictionary::lookup`], and when it finds nothing, the first of
+    /// `modern` (see `LanguageRules::modern_spellings`) that it knows, as a
+    /// form tagged "old spelling": "daß" reads as an old spelling of "dass".
+    ///
+    /// # Errors
+    /// Returns `Sqlite` if a query fails.
+    pub fn lookup_or_modern(
+        &self,
+        key: &str,
+        modern: &[String],
+    ) -> Result<Lookup, DictionaryError> {
+        let lookup = self.lookup(key)?;
+        if !lookup.is_empty() {
+            return Ok(lookup);
+        }
+        for candidate in modern {
+            let found = self.lookup(candidate)?;
+            let Some(word) = found
+                .entries
+                .first()
+                .map(|e| e.word.clone())
+                .or_else(|| found.dictionary_form.clone())
+            else {
+                continue;
+            };
+            let pos = found
+                .entries
+                .first()
+                .map(|e| e.pos.clone())
+                .unwrap_or_default();
+            let meaning = found
+                .entries
+                .first()
+                .and_then(|e| e.senses.first())
+                .map(|g| without_brackets(g));
+            return Ok(Lookup {
+                entries: Vec::new(),
+                forms: vec![FormOf {
+                    lemma: word.clone(),
+                    pos,
+                    tags: "old spelling".into(),
+                    meaning,
+                }],
+                dictionary_form: Some(word),
+            });
+        }
+        Ok(lookup)
+    }
+
     /// A noun's gender and plural, by the word as written ("Haus", not
     /// "haus"), or `None` when the dictionary has no noun entry for it or no
     /// gender data.

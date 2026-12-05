@@ -212,3 +212,7 @@ Read aloud can use natural voices: online (ElevenLabs, Gradium) and local. Like 
 ## 2026-12-03: card audio through a second note type
 
 AnkiDroid's API cannot add a field to an existing note type, so sentence audio comes with a new note type "Allreads v2 (Language)" with an Audio field. Each sent note remembers its version; old notes keep working, and the reader can recreate all of Allreads' notes as v2. A recording, once in Anki, is never replaced, even when the voice changes. When the voice fails, the reader chooses between the phone's voice and waiting.
+
+## 2026-12-05: German, with split verbs built in now
+
+German comes with its own rules rather than a bare preset. Separable verbs are built in from the start, because a word in two places changes how tokens map to saved words; they reuse the reader's phrase marks (one id on both tokens), so no new FFI type was needed. Detection is conservative (the particle must end the clause, the joined verb must be known or saved). Cards show a noun's article and plural by default, for French as well, from a new optional table in the dictionary file (no format bump: older files have none and show no article). German Wikisource has no export feed, so the German book list comes from Project Gutenberg's catalog.

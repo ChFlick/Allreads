@@ -266,9 +266,56 @@ pub fn form_field(readings: &str, base: &str) -> String {
     )
 }
 
+/// Where the term stands among `tokens` (see [`whole_tokens`]), and for a
+/// separable verb not found whole ("anfangen" in "Er fängt morgen an"), its
+/// two parts: the particle at the clause end,
+/// and a word whose start looks like the verb's ("fängt" for "fangen").
+fn marked_tokens_with(
+    tokens: &[crate::text::tokens::Token],
+    key: &str,
+    rules: Option<&LanguageRules>,
+) -> Vec<(usize, usize)> {
+    let spans = whole_tokens(tokens, key);
+    let Some(rules) = rules.filter(|_| spans.is_empty()) else {
+        return spans;
+    };
+    let slots: Vec<crate::text::separable::Slot> = tokens
+        .iter()
+        .map(|t| crate::text::separable::Slot {
+            key: t.key.as_deref(),
+            text: &t.text,
+        })
+        .collect();
+    let stem = |word: &str| -> String {
+        word.chars()
+            .map(|c| match c {
+                'ä' => 'a',
+                'ö' => 'o',
+                'ü' => 'u',
+                other => other,
+            })
+            .take(3)
+            .collect()
+    };
+    // Without a dictionary here, a word counts as the verb when it starts like it.
+    let lemmas_of = |word: &str| -> Vec<String> {
+        rules
+            .separable_particles
+            .iter()
+            .filter_map(|p| key.strip_prefix(p.as_str()))
+            .filter(|verb| verb.chars().count() >= 3 && stem(verb) == stem(word))
+            .map(str::to_string)
+            .collect()
+    };
+    crate::text::separable::find_split_verbs(&slots, rules, &lemmas_of, &|whole| whole == key)
+        .into_iter()
+        .flat_map(|v| [(v.verb, v.verb), (v.particle, v.particle)])
+        .collect()
+}
+
 /// The `(first, last)` token indexes of every occurrence of the term in
 /// `tokens`: a word whose key is `key`, or the run of words a phrase key matches.
-fn marked_tokens(tokens: &[crate::text::tokens::Token], key: &str) -> Vec<(usize, usize)> {
+fn whole_tokens(tokens: &[crate::text::tokens::Token], key: &str) -> Vec<(usize, usize)> {
     let slots: Vec<WordSlot> = tokens
         .iter()
         .map(|t| WordSlot {
@@ -294,7 +341,7 @@ fn marked_tokens(tokens: &[crate::text::tokens::Token], key: &str) -> Vec<(usize
 /// word whose key is `key`, or the run of words a phrase key matches.
 fn bold_word(sentence: &str, key: &str, rules: &LanguageRules) -> String {
     let tokens = tokenize(sentence, rules);
-    let spans = marked_tokens(&tokens, key);
+    let spans = marked_tokens_with(&tokens, key, Some(rules));
     let mut html = String::with_capacity(sentence.len() + 7);
     for (i, token) in tokens.iter().enumerate() {
         if spans.iter().any(|&(first, _)| first == i) {
@@ -327,7 +374,7 @@ pub fn word_spans(sentence: &str, text: &str, rules: &LanguageRules) -> Vec<(usi
         at += token.text.encode_utf16().count();
     }
     starts.push(at);
-    let mut spans: Vec<(usize, usize)> = marked_tokens(&tokens, &key)
+    let mut spans: Vec<(usize, usize)> = marked_tokens_with(&tokens, &key, Some(rules))
         .into_iter()
         .map(|(first, last)| (starts[first], starts[last + 1]))
         .collect();
@@ -552,6 +599,19 @@ mod tests {
         let names: Vec<&str> = note_type.cards.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Sentence", "Word"]);
         assert!(note_type.cards[1].front.contains("{{tts fr_FR:Word}}"));
+    }
+
+    #[test]
+    fn a_split_verb_is_bold_in_both_parts() {
+        let rules = builtin("de");
+        assert_eq!(
+            bold_word("Er fängt morgen an.", "anfangen", &rules),
+            "Er <b>fängt</b> morgen <b>an</b>."
+        );
+        assert_eq!(
+            bold_word("Er fängt an.", "aufhören", &rules),
+            "Er fängt an."
+        );
     }
 
     #[test]
