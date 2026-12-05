@@ -147,5 +147,6 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] 6. Separable verbs (reader marks, drawer suggestion, bold on cards) and compounds in the drawer. Not done: the book's difficulty counting a split verb once.
 - [x] 7. Book lists workflow takes a language; German from Project Gutenberg's catalog (2,416 texts).
 - [x] 8. README, docs.
-- [ ] Publish: run the Dictionaries workflow with `fr de` (French gets nouns too), then Book lists with `de`.
+- [x] Dictionaries published with `fr de` (2026-12-05: de-en 15.4 MB, 96 MB installed; fr-en 12.6 MB with nouns).
+- [ ] Book lists with `de`.
 - [ ] 9. Phone check with a German book: sentences, forms, a split verb, a compound, an old spelling, a card with article, listening, the vocabulary check, Find a book; then a French book again.
