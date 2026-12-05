@@ -48,7 +48,7 @@ First run of the CI APK on Christoph's phone. Working: all screens, EPUB import.
 - [x] 25. Read-aloud (2026-11-25: a `Speech` interface with Android TTS behind it; a play button per sentence row (its row tinted while it speaks, no auto-scroll) and in the word drawer; Settings has a speed slider, "Speak words when tapped" and a voice picker per library language with a test button; a missing voice offers the TTS settings; JVM tests for choosing a voice. Checked on a phone 2026-11-25)
 - [-] 26. Library, stats and backup (deferred past v1, backup included, 2026-11-25; see the roadmap)
 - [ ] 26a. Make the repository presentable (2026-11-25: README with features, privacy, install, how it works, credits and screenshots; screenshots rendered on the JVM by Paparazzi 1.3.5 from sample data, light and dark, in `docs/screenshots`; Library, Words, Reader and the word drawer split into view-model-free content composables; CONTRIBUTING.md, SECURITY.md and issue templates; GitHub description and topics. Pending: Christoph's look at the GitHub page)
-- [ ] 27. Release
+- [x] 27. Release (v1.0.0 published on GitHub Releases on 2026-12-01)
 
 ## Find a book (branch `feature/find-books`, plan: IMPLEMENTATION_PLAN "Find a book")
 
