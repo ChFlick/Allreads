@@ -584,22 +584,20 @@ impl Dictionary {
         }
         for candidate in modern {
             let found = self.lookup(candidate)?;
-            let Some(word) = found
+            // A common word before a name with the same spelling ("Tal", not "Thal").
+            let entry = found
                 .entries
-                .first()
+                .iter()
+                .find(|e| e.pos != "name")
+                .or_else(|| found.entries.first());
+            let Some(word) = entry
                 .map(|e| e.word.clone())
                 .or_else(|| found.dictionary_form.clone())
             else {
                 continue;
             };
-            let pos = found
-                .entries
-                .first()
-                .map(|e| e.pos.clone())
-                .unwrap_or_default();
-            let meaning = found
-                .entries
-                .first()
+            let pos = entry.map(|e| e.pos.clone()).unwrap_or_default();
+            let meaning = entry
                 .and_then(|e| e.senses.first())
                 .map(|g| without_brackets(g));
             return Ok(Lookup {

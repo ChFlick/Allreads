@@ -12,7 +12,7 @@ use allreads_core::db::card::CardFields;
 use allreads_core::db::term::NewTerm;
 use allreads_core::db::translation_cache::CacheKey;
 use allreads_core::db::Database;
-use allreads_core::dictionary::{self, common_form, Dictionary, DictionaryError};
+use allreads_core::dictionary::{self, common_form, common_form_in, Dictionary, DictionaryError};
 use allreads_core::library::{self, OpenedBook};
 use allreads_core::presets::builtin_presets;
 use allreads_core::reader::{parse_blocks, ParsedChapter};
@@ -1185,7 +1185,18 @@ impl App {
                 Some(key) => self.with_dictionary(&input.language_code, |d| d.word_kinds(&key))?,
                 None => None,
             };
-            common_form(input.text.trim(), kinds.as_ref(), &input.language_code)
+            // "das Lesen" inside a German sentence keeps its capital.
+            let sentence = input
+                .first_card
+                .as_ref()
+                .map(|card| card.sentence.trim())
+                .filter(|sentence| !sentence.is_empty());
+            common_form_in(
+                input.text.trim(),
+                kinds.as_ref(),
+                &input.language_code,
+                sentence,
+            )
         };
         let db = self.db()?;
         let first_card = input.first_card.map(CardFields::from);
@@ -1469,12 +1480,23 @@ impl App {
                 .flatten()
                 .flatten()
         };
-        Ok(
-            allreads_core::anki::pending_notes_with_nouns(&*self.db()?, &describe, &noun)?
-                .into_iter()
-                .map(AnkiNote::from)
-                .collect(),
-        )
+        // A word's dictionary forms, so a split verb's parts are bold ("kam … zurück").
+        let lemmas = |key: &str, language_code: &str| -> Vec<String> {
+            self.with_dictionary(language_code, |dict| dict.word_kinds(key))
+                .ok()
+                .flatten()
+                .map(|kinds| kinds.lemmas)
+                .unwrap_or_default()
+        };
+        Ok(allreads_core::anki::pending_notes_with_dictionary(
+            &*self.db()?,
+            &describe,
+            &noun,
+            &lemmas,
+        )?
+        .into_iter()
+        .map(AnkiNote::from)
+        .collect())
     }
 
     /// Records that a note reached `AnkiDroid`, so it leaves the queue and

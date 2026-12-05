@@ -31,6 +31,27 @@ pub fn common_form(text: &str, kinds: Option<&WordKinds>, language_code: &str) -
     }
 }
 
+/// [`common_form`], for a word met in `sentence`: in a language that
+/// capitalises nouns, a capital inside a sentence marks a noun or a name
+/// ("das Lesen"), so only a word at the sentence start is lower-cased.
+#[must_use]
+pub fn common_form_in(
+    text: &str,
+    kinds: Option<&WordKinds>,
+    language_code: &str,
+    sentence: Option<&str>,
+) -> String {
+    let inside = sentence.is_some_and(|sentence| {
+        let start = sentence.trim_start_matches(|c: char| !c.is_alphanumeric());
+        !start.is_empty() && !start.starts_with(text)
+    });
+    if capitalises_nouns(language_code) && inside {
+        text.to_string()
+    } else {
+        common_form(text, kinds, language_code)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +127,27 @@ mod tests {
             common_form("chat", Some(&kinds(&["noun"], &[])), "fr"),
             "chat"
         );
+    }
+
+    #[test]
+    fn a_german_capital_inside_a_sentence_stays() {
+        let verb = WordKinds {
+            parts_of_speech: vec!["verb".into()],
+            ..WordKinds::default()
+        };
+        assert_eq!(
+            common_form_in(
+                "Lesen",
+                Some(&verb),
+                "de",
+                Some("Das Lesen fällt ihm schwer.")
+            ),
+            "Lesen"
+        );
+        assert_eq!(
+            common_form_in("Lesen", Some(&verb), "de", Some("„Lesen wir weiter!“")),
+            "lesen"
+        );
+        assert_eq!(common_form_in("Lesen", Some(&verb), "de", None), "lesen");
     }
 }

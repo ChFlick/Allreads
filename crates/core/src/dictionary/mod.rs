@@ -11,7 +11,7 @@ mod install;
 mod lookup;
 mod manifest;
 
-pub use common_form::common_form;
+pub use common_form::{common_form, common_form_in};
 pub use grammar::describe_readings;
 pub use install::{file_sha256, install, installed, remove, valid_pair, InstalledDictionary};
 pub use lookup::{

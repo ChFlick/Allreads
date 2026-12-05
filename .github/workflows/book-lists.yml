@@ -92,7 +92,9 @@ jobs:
           fetched=0
           while read -r id url; do
             [ "$(date +%s)" -lt "$deadline" ] || break
-            # Wikisource builds each EPUB on request; one at a time, with a pause.
+            # Gutenberg asks bulk downloads to use a mirror; the list keeps www for the app's Get.
+            url="${url/https:\/\/www.gutenberg.org\/cache\/epub\//https://gutenberg.pglaf.org/cache/epub/}"
+            # One at a time, with a pause: Wikisource builds each EPUB on request.
             curl -fsSL --retry 2 -m 300 -A "AllreadsCatalogBuilder/0.1 (https://github.com/${GITHUB_REPOSITORY})" \
               -o "epubs/$id.epub" "$url" || { echo "failed: $id" >&2; rm -f "epubs/$id.epub"; }
             fetched=$((fetched + 1))

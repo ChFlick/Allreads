@@ -130,7 +130,9 @@ impl App {
                 };
                 let marks = rules
                     .as_ref()
-                    .map(|rules| spans(&card.fields.sentence, &word, rules))
+                    .map(|rules| {
+                        self.spans(&term.language_code, &card.fields.sentence, &word, rules)
+                    })
                     .unwrap_or_default();
                 let notes_here = notes_card == Some(card.id);
                 SavedCard {
@@ -157,7 +159,7 @@ impl App {
         text: String,
     ) -> Result<Vec<TextSpan>, AllreadsError> {
         let rules = self.rules(&language_code)?;
-        Ok(spans(&sentence, &text, &rules))
+        Ok(self.spans(&language_code, &sentence, &text, &rules))
     }
 
     /// A word's cards as met in `sentence`: oldest first, each with its word
@@ -174,14 +176,31 @@ impl App {
     }
 }
 
-fn spans(sentence: &str, word: &str, rules: &allreads_core::text::LanguageRules) -> Vec<TextSpan> {
-    anki::word_spans(sentence, word, rules)
-        .into_iter()
-        .map(|(start, end)| TextSpan {
-            start: u32::try_from(start).unwrap_or(u32::MAX),
-            end: u32::try_from(end).unwrap_or(u32::MAX),
-        })
-        .collect()
+impl App {
+    /// Where `word` stands in `sentence`, a split verb's parts found through
+    /// the dictionary's forms ("kam … zurück").
+    fn spans(
+        &self,
+        language_code: &str,
+        sentence: &str,
+        word: &str,
+        rules: &allreads_core::text::LanguageRules,
+    ) -> Vec<TextSpan> {
+        let lemmas = |key: &str| -> Vec<String> {
+            self.with_dictionary(language_code, |dict| dict.word_kinds(key))
+                .ok()
+                .flatten()
+                .map(|kinds| kinds.lemmas)
+                .unwrap_or_default()
+        };
+        anki::word_spans_with(sentence, word, rules, &lemmas)
+            .into_iter()
+            .map(|(start, end)| TextSpan {
+                start: u32::try_from(start).unwrap_or(u32::MAX),
+                end: u32::try_from(end).unwrap_or(u32::MAX),
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
