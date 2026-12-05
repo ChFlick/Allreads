@@ -115,6 +115,12 @@ impl<'conn> Writer<'conn> {
         for (position, word) in (0_i64..).zip(&headword.synonyms) {
             insert.execute(params![id, position, word])?;
         }
+        if !headword.gender.is_empty() || !headword.plural.is_empty() {
+            self.tx.execute(
+                "INSERT INTO noun (entry_id, gender, plural) VALUES (?1, ?2, ?3)",
+                params![id, headword.gender, headword.plural],
+            )?;
+        }
         self.counts.entries += 1;
         Ok(())
     }

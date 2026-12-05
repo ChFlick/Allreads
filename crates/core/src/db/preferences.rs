@@ -85,6 +85,8 @@ pub struct Preferences {
     pub listen_rates: BTreeMap<String, f32>,
     /// Anki cards carry a recording of their sentence.
     pub anki_audio: bool,
+    /// A noun's card shows its article and plural ("das Haus · die Häuser").
+    pub anki_noun_articles: bool,
     /// Who records the cards' sentences (a `speech_engine` value); empty for the read-aloud engine.
     pub anki_audio_engine: String,
     /// When that voice cannot record: `Phone` (use the phone's voice) or `Wait` (keep the card queued).
@@ -141,6 +143,7 @@ impl Default for Preferences {
             listen_twice: false,
             listen_rates: BTreeMap::new(),
             anki_audio: false,
+            anki_noun_articles: true,
             anki_audio_engine: String::new(),
             anki_audio_fallback: "Phone".into(),
             speech_engine: "Phone".into(),

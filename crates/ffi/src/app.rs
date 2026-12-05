@@ -1347,10 +1347,31 @@ impl App {
                 .unwrap_or_default();
             Some(allreads_core::anki::form_field(&readings, &form.base))
         };
-        Ok(allreads_core::anki::pending_notes(&*self.db()?, &describe)?
-            .into_iter()
-            .map(AnkiNote::from)
-            .collect())
+        // A noun shows its article and plural ("das Haus · die Häuser"), if switched on.
+        let articles = self.db()?.preferences()?.anki_noun_articles;
+        // Rules read before the queue, which holds the database lock while it runs.
+        let rules: HashMap<String, LanguageRules> = self
+            .db()?
+            .languages()?
+            .iter()
+            .filter_map(|l| Some((l.code.clone(), LanguageRules::new(l).ok()?)))
+            .collect();
+        let noun = |word: &str, language_code: &str| -> Option<(String, String)> {
+            if !articles {
+                return None;
+            }
+            let key = rules.get(language_code)?.key(word);
+            self.with_dictionary(language_code, |dict| dict.noun(word, &key))
+                .ok()
+                .flatten()
+                .flatten()
+        };
+        Ok(
+            allreads_core::anki::pending_notes_with_nouns(&*self.db()?, &describe, &noun)?
+                .into_iter()
+                .map(AnkiNote::from)
+                .collect(),
+        )
     }
 
     /// Records that a note reached `AnkiDroid`, so it leaves the queue and

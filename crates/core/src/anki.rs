@@ -375,6 +375,23 @@ pub fn pending_notes(
     db: &Database,
     describe: &dyn Fn(&FormOnCard) -> Option<String>,
 ) -> Result<Vec<AnkiNote>, DbError> {
+    pending_notes_with_nouns(db, describe, &|_, _| None)
+}
+
+/// Finds a noun's gender and plural: word as written, language code.
+pub type NounLookup<'a> = dyn Fn(&str, &str) -> Option<(String, String)> + 'a;
+
+/// [`pending_notes`], with each noun's gender and plural from `noun` (word as
+/// written, language code), so its Word field reads "das Haus · die Häuser".
+/// A card made from a form keeps the form as it is.
+///
+/// # Errors
+/// Returns a database error if reading the queue fails.
+pub fn pending_notes_with_nouns(
+    db: &Database,
+    describe: &dyn Fn(&FormOnCard) -> Option<String>,
+    noun: &NounLookup<'_>,
+) -> Result<Vec<AnkiNote>, DbError> {
     // `None` marks a language that could not be loaded.
     let mut rules: HashMap<String, Option<LanguageRules>> = HashMap::new();
     let mut notes = Vec::new();
@@ -405,6 +422,14 @@ pub fn pending_notes(
             link.as_ref().map(|link| link.note_id),
             lemma_field,
         );
+        if card.fields.form.trim().is_empty() {
+            let word = term.display_text.trim();
+            if let Some(line) = noun(word, &term.language_code).and_then(|(gender, plural)| {
+                crate::nouns::noun_line(word, &gender, &plural, &term.language_code)
+            }) {
+                note.fields[0] = escape_html(&line);
+            }
+        }
         // A note keeps the note type it was sent as; new notes go as the current one.
         let version = link.map_or(CURRENT_VERSION, |link| link.version);
         if version >= 2 {
@@ -527,6 +552,19 @@ mod tests {
         let names: Vec<&str> = note_type.cards.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Sentence", "Word"]);
         assert!(note_type.cards[1].front.contains("{{tts fr_FR:Word}}"));
+    }
+
+    #[test]
+    fn a_noun_goes_with_its_article() {
+        let db = db();
+        save(&db, "cheval", Status::Learning(2), "Le cheval court.");
+        let notes = pending_notes_with_nouns(&db, &|_| None, &|word, _| {
+            (word == "cheval").then(|| ("m".to_string(), "chevaux".to_string()))
+        })
+        .unwrap();
+        assert_eq!(notes[0].fields[0], "le cheval · les chevaux");
+        let plain = pending_notes(&db, &|_| None).unwrap();
+        assert_eq!(plain[0].fields[0], "cheval");
     }
 
     #[test]

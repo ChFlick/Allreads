@@ -170,6 +170,13 @@ class ListeningPlayerTest {
     }
 
     @Test
+    fun germanQuotesOpenWithTheRightGuillemet() {
+        assertEquals(true, io.github.chflick.allreads.ui.reader.continues("»Komm her, sagte er.", "Dann lachte er.", "de-DE"))
+        assertEquals(false, io.github.chflick.allreads.ui.reader.continues("»Komm her!«", "Dann lachte er.", "de-DE"))
+        assertEquals(true, io.github.chflick.allreads.ui.reader.continues("« Viens, dit-il.", "Puis il rit.", "fr-FR"))
+    }
+
+    @Test
     fun dashesAreNotReadOut() {
         assertEquals("Oui, dit-il.", spokenText("- Oui, dit-il."))
         assertEquals("Il partit, sans un mot, vers la mer.", spokenText("Il partit — sans un mot — vers la mer."))

@@ -7,7 +7,7 @@ use crate::presets::LanguagePreset;
 
 const COLUMNS: &str = "code, name, word_characters, sentence_end_chars, sentence_exceptions, \
      character_substitutions, rtl, remove_spaces, split_each_char, tts_locale, \
-     dictionary_url, translator_url, elision_prefixes, articles";
+     dictionary_url, translator_url, elision_prefixes, articles, quotes, old_spellings, separable_particles";
 
 impl Database {
     /// Inserts a language, or replaces the settings of one with the same code.
@@ -40,8 +40,8 @@ impl Database {
             "INSERT INTO language (code, name, word_characters, sentence_end_chars,
                  sentence_exceptions, character_substitutions, rtl, remove_spaces,
                  split_each_char, tts_locale, dictionary_url, translator_url, elision_prefixes,
-                 articles)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 articles, quotes, old_spellings, separable_particles)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT (code) DO UPDATE SET
                  name = excluded.name,
                  word_characters = excluded.word_characters,
@@ -55,7 +55,10 @@ impl Database {
                  dictionary_url = excluded.dictionary_url,
                  translator_url = excluded.translator_url,
                  elision_prefixes = excluded.elision_prefixes,
-                 articles = excluded.articles",
+                 articles = excluded.articles,
+                 quotes = excluded.quotes,
+                 old_spellings = excluded.old_spellings,
+                 separable_particles = excluded.separable_particles",
             params![
                 language.code,
                 language.name,
@@ -71,6 +74,9 @@ impl Database {
                 language.translator_url,
                 language.elision_prefixes,
                 language.articles,
+                language.quotes,
+                language.old_spellings,
+                language.separable_particles,
             ],
         )?;
         if old_elisions.is_some_and(|old| old != language.elision_prefixes) {
@@ -192,6 +198,9 @@ fn language_from_row(row: &Row) -> rusqlite::Result<LanguagePreset> {
         translator_url: row.get(11)?,
         elision_prefixes: row.get(12)?,
         articles: row.get(13)?,
+        quotes: row.get(14)?,
+        old_spellings: row.get(15)?,
+        separable_particles: row.get(16)?,
     })
 }
 

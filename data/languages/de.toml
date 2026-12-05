@@ -4,7 +4,8 @@ code = "de"
 # The full Latin range, so loanwords like "Café" or "naïv" stay whole.
 word_characters = "a-zA-ZÀ-ÖØ-öø-ȳẞ"
 sentence_end_chars = ".!?:;"
-sentence_exceptions = "[A-Z].|Dr."
+# Abbreviations whose dot ends no sentence; consonant-only ones (z., Nr., bzw.) never do.
+sentence_exceptions = "[A-Z].|Dr.|Prof.|ca.|Ca.|evtl.|ggf.|inkl.|bspw.|geb.|gest.|Abs.|Bd.|Tel.|Mio.|Mrd.|Std.|Min.|Okt.|Jan.|Feb.|Aug.|Sept.|Nov.|Dez.|usf.|Anm.|Hrsg.|Aufl."
 character_substitutions = "´='|`='|’='|‘='|...=…|..=‥"
 rtl = false
 remove_spaces = false
@@ -14,3 +15,9 @@ dictionary_url = "http://de-en.syn.dict.cc/?s={term}"
 translator_url = "https://translate.google.com/?ie=UTF-8&sl=de&tl=en&text={term}"
 # Articles stripped from the start of imported words ("le chat" → "chat").
 articles = "der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines"
+# Germans open with „ or », and close with “ or «.
+quotes = "„“|»«|‚‘|›‹"
+# Spellings from before the 1996 reform, tried in order when a word is not in the dictionary.
+old_spellings = "ß=ss|th=t|Th=T|seyn=sein|ey=ei|niß=nis"
+# Particles of separable verbs: "Er fängt morgen an" is a form of "anfangen".
+separable_particles = "ab|an|auf|aus|bei|dar|durch|ein|empor|entgegen|fest|fort|heim|her|herab|heran|herauf|heraus|herbei|herein|herum|herunter|hervor|hin|hinab|hinauf|hinaus|hinein|hinunter|hinweg|los|mit|nach|nieder|vor|voran|voraus|vorbei|vorüber|weg|weiter|wieder|zu|zurecht|zurück|zusammen|statt|teil|kennen|spazieren|fern|frei|hoch|vorwärts"

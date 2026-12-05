@@ -48,3 +48,12 @@ CREATE TABLE form (
     tags  TEXT NOT NULL,
     PRIMARY KEY (key, lemma, pos)
 ) WITHOUT ROWID;
+
+-- A noun's gender ("m", "f", "n", or several joined by spaces) and plural,
+-- for showing "das Haus, die Häuser" on cards. Optional like `synonym`:
+-- files built before 2026-12-05 have none.
+CREATE TABLE noun (
+    entry_id INTEGER PRIMARY KEY REFERENCES entry (id),
+    gender   TEXT NOT NULL,
+    plural   TEXT NOT NULL
+);

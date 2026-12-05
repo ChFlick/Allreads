@@ -47,6 +47,10 @@ pub struct LanguageRules {
     /// `l'homme`, each with the full word it stands for, if given (`le`).
     elisions: Vec<(String, Option<String>)>,
     substitutions: Vec<(String, String)>,
+    /// Marks that open a quote in this language, e.g. `„` and `»` in German.
+    pub(crate) opening_quotes: Vec<char>,
+    /// Marks that close a quote in this language, e.g. `“` and `«` in German.
+    pub(crate) closing_quotes: Vec<char>,
 }
 
 impl LanguageRules {
@@ -76,7 +80,10 @@ impl LanguageRules {
             )
         };
         let elisions = parse_elisions(&preset.elision_prefixes);
+        let (opening_quotes, closing_quotes) = parse_quotes(&preset.quotes);
         Ok(Self {
+            opening_quotes,
+            closing_quotes,
             word_run,
             exceptions,
             end_chars: preset.sentence_end_chars.chars().collect(),
@@ -116,6 +123,20 @@ impl LanguageRules {
             phrases::join_keys(&keys)
         }
     }
+}
+
+/// Reads `quotes`: pairs separated by `|`, each an opening and a closing mark.
+fn parse_quotes(text: &str) -> (Vec<char>, Vec<char>) {
+    let mut opening = Vec::new();
+    let mut closing = Vec::new();
+    for pair in text.split('|') {
+        let mut marks = pair.trim().chars();
+        if let (Some(open), Some(close)) = (marks.next(), marks.next()) {
+            opening.push(open);
+            closing.push(close);
+        }
+    }
+    (opening, closing)
 }
 
 /// Reads `elision_prefixes`: prefixes separated by `|`, each optionally

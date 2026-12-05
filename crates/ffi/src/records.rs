@@ -449,6 +449,8 @@ pub struct AppPreferences {
     /// Anki cards carry a recording of their sentence.
     #[uniffi(default = false)]
     pub anki_audio: bool,
+    /// A noun's card shows its article and plural ("das Haus · die Häuser").
+    pub anki_noun_articles: bool,
     /// Who records the cards; empty for the read-aloud engine.
     #[uniffi(default = "")]
     pub anki_audio_engine: String,
@@ -508,6 +510,7 @@ impl From<allreads_core::db::preferences::Preferences> for AppPreferences {
             listen_twice: p.listen_twice,
             listen_rates: p.listen_rates.into_iter().collect(),
             anki_audio: p.anki_audio,
+            anki_noun_articles: p.anki_noun_articles,
             anki_audio_engine: p.anki_audio_engine,
             anki_audio_fallback: p.anki_audio_fallback,
             speech_engine: p.speech_engine,
@@ -556,6 +559,7 @@ impl From<AppPreferences> for allreads_core::db::preferences::Preferences {
             listen_twice: p.listen_twice,
             listen_rates: p.listen_rates.into_iter().collect(),
             anki_audio: p.anki_audio,
+            anki_noun_articles: p.anki_noun_articles,
             anki_audio_engine: p.anki_audio_engine,
             anki_audio_fallback: p.anki_audio_fallback,
             speech_engine: p.speech_engine,
