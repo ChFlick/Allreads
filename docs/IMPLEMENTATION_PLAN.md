@@ -441,6 +441,24 @@ Steps, each with its check:
 
 **Not in this plan:** audio on Anki cards (the other half of the roadmap item) and read-along with LibriVox recordings.
 
+### German (planned 2026-12-05)
+
+Goal: a German book reads as well as a French one: words split and coloured right, an offline dictionary with forms, the vocabulary check, good Anki cards, listening, and a German book list. Many parts already know German: the preset `data/languages/de.toml`, capitalised nouns kept (`capitalises_nouns`), names for Explain and MiniMax, "Kapitel" for chapter announcements, gender labels in the dictionary.
+
+**Done when:** a German Wikisource book imported on a phone splits its sentences right, shows dictionary entries for inflected forms ("Häuser" → Haus), saves "Haus" and "gehen" in their proper case, sends a card with its article, and reads aloud with a German voice; the vocabulary check works for German; the Book lists workflow publishes `de-books.sqlite.gz`.
+
+1. **Dictionary and frequencies.** Run the Dictionaries workflow with `fr de`; check the German extract builds (it is large), its size, form → lemma links for plurals, conjugations and declined adjectives, and FrequencyWords' German list for the vocabulary check (names and capitalised nouns: the check must not drop nouns as names). Fix dictgen where German breaks it. Rust tests on a small German extract.
+2. **Text rules.** German sentence splitting: ordinals and dates ("am 3. Mai", "der 2. Teil"), abbreviations ("z. B.", "u. a.", "usw.", "bzw.", "Nr.", "S.", "St."), quotes „…“ and »…« (German uses » to open, so listening's "open «" join must read the language's quote pair). Tests from self-written sentences, no copyrighted text.
+3. **Case of saved words.** Today German keeps every capital, so "Gehen" at a sentence start is saved capitalised. Lower-case it when the dictionary knows the word only as a non-noun; keep nouns and names. Same for the vocabulary check and word tallies.
+4. **Old spelling.** Public-domain books use pre-1996 spelling ("daß", "muß", "Thür", "seyn"). Look up a word not found under a modern spelling (ß → ss after a short vowel, "th" → "t"), and say so in the drawer ("old spelling of dass"). Check how much Wiktionary covers already first.
+5. **Anki cards for German.** Nouns go to Anki with their article ("das Haus", from the dictionary's gender), and the plural if the dictionary has it; a setting in case someone does not want it. The article list in the preset already strips articles on import.
+6. **Separable verbs and compounds** (may be split off). "Er fängt morgen an": when the clause ends in a particle that forms a verb with the tapped word, suggest "anfangen" as the dictionary form. An unknown compound ("Bahnhofsuhr") shows its known parts in the drawer. Both as suggestions only, never automatic.
+7. **German book list.** Make the Book lists workflow take a language: German Wikisource's OPDS feed (`ws-export.wmcloud.org/opds/de/…`), its own counts cache, `de-books.sqlite.gz` in the manifest. Gutenberg's German books later, with the roadmap's "more sources".
+8. **Small things in the app.** A German sample sentence for the voice test in Settings → Read aloud; check "Already know some German?", the screenshots and README ("French for now"); German voices for ElevenLabs, Gradium and Cartesia.
+9. **Phone check** with a German book end to end, then merge.
+
+Not in scope: the app's own interface in German (a separate localisation step), Fraktur scans (Wikisource books are transcribed).
+
 ### Audio on Anki cards (planned 2026-12-03, decided the same day)
 
 **Goal.** With a setting on, each Anki card carries a recording of its whole sentence, made with a chosen voice, and AnkiDroid plays it with the sentence on the question side. Comes with a second version of the note type, and a way to recreate the cards Allreads made. The other half of the roadmap's "Listening" item. On `feature/card-audio`, after listening is merged.
