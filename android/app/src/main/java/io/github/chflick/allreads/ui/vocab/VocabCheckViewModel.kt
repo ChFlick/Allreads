@@ -10,6 +10,7 @@ import io.github.chflick.allreads.data.SettingsStore
 import io.github.chflick.allreads.ui.describe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +30,19 @@ sealed interface VocabCheckState {
 
     /** A word to answer, and how far along the check is (0 to 1). */
     data class Asking(val word: String, val progress: Float, val canGoBack: Boolean = false) : VocabCheckState
+
+    /**
+     * A meaning question: the word, four choices and which is right. Once
+     * the reader picks, `picked` is their choice (-1 for "I don't know") and
+     * the right one shows for a moment.
+     */
+    data class Meaning(
+        val word: String,
+        val choices: List<String>,
+        val right: Int,
+        val progress: Float,
+        val picked: Int? = null,
+    ) : VocabCheckState
 
     /** The result; `chosen` is the index of the selected choice. */
     data class Result(val result: VocabResult, val chosen: Int = 0, val applying: Boolean = false) : VocabCheckState
@@ -95,7 +109,7 @@ class VocabCheckViewModel(
                 }
                 val started = repository.startVocabularyCheck(language)
                 session = started
-                quiz = VocabQuiz(started)
+                quiz = VocabQuiz(started) { repository.vocabularyMeaningQuestions(it) }
                 askNext()
             }.onFailure { fail(it) }
         }
@@ -108,6 +122,21 @@ class VocabCheckViewModel(
         job = viewModelScope.launch {
             runCatching {
                 quiz.answer(yes)
+                askNext()
+            }.onFailure { fail(it) }
+        }
+    }
+
+    /** Picks a meaning (`choice`, or null for "I don't know"), shows the right one for a moment, then goes on. */
+    fun pickMeaning(choice: Int?) {
+        val quiz = quiz ?: return
+        val current = _state.value as? VocabCheckState.Meaning ?: return
+        if (current.picked != null || job?.isActive == true) return
+        _state.value = current.copy(picked = choice ?: -1)
+        job = viewModelScope.launch {
+            runCatching {
+                delay(if (choice == current.right) RIGHT_SHOWN_MS else WRONG_SHOWN_MS)
+                quiz.answerMeaning(choice)
                 askNext()
             }.onFailure { fail(it) }
         }
@@ -162,9 +191,12 @@ class VocabCheckViewModel(
     private suspend fun askNext() {
         val quiz = quiz ?: return
         val word = quiz.current()
+        val meaning = if (word == null) quiz.currentMeaning() else null
+        val progress = (quiz.answered.toFloat() / VocabQuiz.TYPICAL_LENGTH).coerceAtMost(0.95f)
         _state.value = if (word != null) {
-            val progress = (quiz.answered.toFloat() / VocabQuiz.TYPICAL_LENGTH).coerceAtMost(0.95f)
             VocabCheckState.Asking(word.word, progress, quiz.canGoBack)
+        } else if (meaning != null) {
+            VocabCheckState.Meaning(meaning.word, meaning.choices, meaning.right.toInt(), progress)
         } else {
             // A finished check counts as done, whatever the reader marks.
             val language = languageCode
@@ -189,5 +221,11 @@ class VocabCheckViewModel(
                 .onSuccess { _state.value = VocabCheckState.Done(it.words.toInt(), it.formsAdded.toInt()) }
                 .onFailure { _state.value = VocabCheckState.Failed(describe(it)) }
         }
+    }
+
+    private companion object {
+        /** How long the right meaning shows after a right pick, and after a wrong one (longer, to read it). */
+        const val RIGHT_SHOWN_MS = 600L
+        const val WRONG_SHOWN_MS = 1_400L
     }
 }

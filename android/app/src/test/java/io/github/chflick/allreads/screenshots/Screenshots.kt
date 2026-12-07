@@ -489,6 +489,20 @@ class Screenshots(private val dark: Boolean) {
     }
 
     @Test
+    fun vocabMeaning() = shot {
+        VocabCheckContent(
+            VocabCheckState.Meaning(
+                word = "chuchoter",
+                choices = listOf("to shout", "to whisper", "to wander", "to sweep"),
+                right = 1,
+                progress = 0.9f,
+                picked = 1,
+            ),
+            language = "French",
+        )
+    }
+
+    @Test
     fun vocabResult() = shot {
         VocabCheckContent(
             VocabCheckState.Result(

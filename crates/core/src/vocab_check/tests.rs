@@ -1,3 +1,4 @@
+use super::meanings::usable;
 use super::*;
 
 /// 30,000 stand-in dictionary forms, most common first: words of two to
@@ -66,6 +67,9 @@ fn rank_of(word: &str) -> usize {
 struct Learner {
     known: f64,
     over_claim: f64,
+    /// Says "yes" to this share of the real words they do not know but have
+    /// seen (up to three times their level), without knowing the meaning.
+    recognises: f64,
     rng: Rng,
     knows: std::collections::HashMap<usize, bool>,
 }
@@ -75,8 +79,17 @@ impl Learner {
         Self {
             known: known as f64,
             over_claim,
+            recognises: 0.0,
             rng: Rng::new(seed.wrapping_mul(7919)),
             knows: std::collections::HashMap::new(),
+        }
+    }
+
+    /// A reader who honestly recognises words they cannot explain.
+    fn recognising(known: usize, recognises: f64, seed: u64) -> Self {
+        Self {
+            recognises,
+            ..Self::new(known, 0.0, seed)
         }
     }
 
@@ -89,8 +102,36 @@ impl Learner {
     fn answer(&mut self, word: &CheckWord) -> bool {
         match word.rank {
             Some(rank) if self.knows(rank) => !self.rng.chance(0.03),
+            // Only a recognising reader rolls for it, so the others' answers stay as they were.
+            Some(rank)
+                if self.recognises > 0.0
+                    && (rank as f64) < self.known * 3.0
+                    && self.rng.chance(self.recognises) =>
+            {
+                true
+            }
             _ => self.rng.chance(self.over_claim),
         }
+    }
+
+    /// Picks the right meaning of a word they know (mostly), else a random one.
+    fn picks_right(&mut self, question: &MeaningQuestion) -> bool {
+        if self.knows(question.rank) {
+            !self.rng.chance(0.05)
+        } else {
+            self.rng.below(4) == 0
+        }
+    }
+
+    /// Takes the whole check, the meaning questions included.
+    fn take_with_meanings(&mut self, check: VocabCheck) -> (VocabCheck, usize) {
+        let (mut check, mut asked) = self.take(check);
+        for question in check.meaning_questions(&stand_in_meaning) {
+            asked += 1;
+            let right = self.picks_right(&question);
+            check.answer_meaning(question.rank, right);
+        }
+        (check, asked)
     }
 
     /// Takes the whole check and returns it finished.
@@ -108,6 +149,16 @@ impl Learner {
             }
         }
     }
+}
+
+/// A stand-in dictionary: three parts of speech in turn, and a meaning
+/// made from the word, so no two words share a meaning word.
+fn stand_in_meaning(word: &str) -> Option<WordMeaning> {
+    let rank = rank_of(word);
+    Some(WordMeaning {
+        part_of_speech: ["noun", "verb", "adj"][rank % 3].into(),
+        meanings: vec![format!("{word}x (a stand-in)"), format!("{word}y")],
+    })
 }
 
 /// The share of marked words the learner really knows.
@@ -422,4 +473,144 @@ fn a_reader_who_knows_none_of_the_first_band_gets_nothing_marked() {
     let result = check.result();
     assert!(result.reliable);
     assert!(result.choices.is_empty(), "{:?}", result.choices);
+}
+
+#[test]
+fn meanings_are_shortened_for_choices() {
+    assert_eq!(
+        short_meaning("footprint (impression of the foot in a soft substance)"),
+        "footprint"
+    );
+    assert_eq!(short_meaning("grandchild; grandson"), "grandchild");
+    assert_eq!(
+        short_meaning("while, whilst, as (at the same time as), during"),
+        "while, whilst, as"
+    );
+    assert_eq!(short_meaning("(transitive) to reach [a goal]"), "to reach");
+    assert_eq!(short_meaning("(archaic)"), "");
+    assert_eq!(usable("misspelling of Sra."), None);
+    assert_eq!(usable("plural of casa"), None);
+    assert_eq!(usable("alternative form of Sra."), None);
+    // Real meanings that only look like pointers.
+    assert_eq!(usable("alternative"), Some("alternative".into()));
+    assert_eq!(usable("abbreviation"), Some("abbreviation".into()));
+    assert_eq!(
+        usable("the platform of a station"),
+        Some("the platform of a station".into())
+    );
+    assert_eq!(usable("(figuratively) dream"), Some("dream".into()));
+}
+
+#[test]
+fn meaning_questions_ask_yes_words_near_the_cut_off_with_four_choices() {
+    let mut learner = Learner::new(3_000, 0.0, 11);
+    let (mut check, _) = learner.take(VocabCheck::new(ranked(), &|_| false, 11));
+    let yes: std::collections::HashSet<usize> = check
+        .answers
+        .iter()
+        .filter(|(_, yes)| *yes)
+        .map(|(rank, _)| *rank)
+        .collect();
+    let questions = check.meaning_questions(&stand_in_meaning);
+    assert_eq!(questions.len(), MEANING_QUESTIONS);
+    for question in &questions {
+        assert!(yes.contains(&question.rank), "{question:?}");
+        assert!(question.rank >= BANDS[0].1, "{question:?}");
+        assert_eq!(question.word, word_at(question.rank));
+        assert_eq!(question.choices.len(), 4);
+        assert_eq!(
+            question.choices[question.right],
+            format!("{}x", question.word)
+        );
+        let distinct: std::collections::HashSet<&String> = question.choices.iter().collect();
+        assert_eq!(distinct.len(), 4, "{question:?}");
+        // Wrong choices are meanings of words with the same part of speech.
+        for choice in &question.choices {
+            let other = choice.strip_suffix('x').unwrap();
+            assert_eq!(rank_of(other) % 3, question.rank % 3, "{question:?}");
+        }
+    }
+    // Without meanings in the dictionary, none are asked.
+    assert!(check.meaning_questions(&|_| None).is_empty());
+}
+
+#[test]
+fn a_wrong_meaning_is_never_marked_and_a_right_one_always_is() {
+    let mut learner = Learner::new(3_000, 0.0, 12);
+    let (mut check, _) = learner.take(VocabCheck::new(ranked(), &|_| false, 12));
+    let questions = check.meaning_questions(&stand_in_meaning);
+    let (wrong, right) = (questions[0].rank, questions[1].rank);
+    check.answer_meaning(wrong, false);
+    check.answer_meaning(right, true);
+    for choice in &check.result().choices {
+        let marked = check.words_to_mark(choice);
+        assert!(!marked.contains(&word_at(wrong)));
+        assert!(marked.contains(&word_at(right)));
+    }
+}
+
+#[test]
+fn meaning_questions_catch_readers_who_only_recognise_words() {
+    // Readers who say "yes" to 60 % of the words they have only seen.
+    let mut gain = 0.0;
+    for known in [1_000, 3_000, 8_000] {
+        let runs: u64 = 40;
+        let (mut without, mut with) = (0.0, 0.0);
+        for seed in 0..runs {
+            let mut learner = Learner::recognising(known, 0.6, seed);
+            let (check, _) = learner.take(VocabCheck::new(ranked(), &|_| false, seed));
+            without += check
+                .result()
+                .choices
+                .first()
+                .map_or(1.0, |safe| true_accuracy(&check, safe, &mut learner));
+            let mut learner = Learner::recognising(known, 0.6, seed);
+            let (check, questions) =
+                learner.take_with_meanings(VocabCheck::new(ranked(), &|_| false, seed));
+            assert!(questions <= 110, "{questions} questions");
+            with += check
+                .result()
+                .choices
+                .first()
+                .map_or(1.0, |safe| true_accuracy(&check, safe, &mut learner));
+        }
+        let (without, with) = (without / runs as f64, with / runs as f64);
+        assert!(
+            with >= without,
+            "knows {known}: {without:.3} without, {with:.3} with meanings"
+        );
+        gain += with - without;
+    }
+    // About a third fewer wrong marks on average (0.92-0.96 right without).
+    assert!(gain / 3.0 >= 0.01, "{:.3} better on average", gain / 3.0);
+}
+
+#[test]
+fn meaning_questions_keep_careful_readers_right_and_their_marks() {
+    for known in [1_000, 3_000, 8_000] {
+        let runs: u64 = 40;
+        let (mut accuracy, mut marked_without, mut marked_with) = (0.0, 0.0, 0.0);
+        for seed in 0..runs {
+            let mut learner = Learner::new(known, 0.0, seed);
+            let (check, _) = learner.take(VocabCheck::new(ranked(), &|_| false, seed));
+            marked_without += check.result().choices.first().map_or(0, |c| c.words) as f64;
+            let mut learner = Learner::new(known, 0.0, seed);
+            let (check, _) =
+                learner.take_with_meanings(VocabCheck::new(ranked(), &|_| false, seed));
+            let result = check.result();
+            if let Some(safe) = result.choices.first() {
+                accuracy += true_accuracy(&check, safe, &mut learner);
+                marked_with += safe.words as f64;
+            } else {
+                accuracy += 1.0;
+            }
+        }
+        let accuracy = accuracy / runs as f64;
+        assert!(accuracy >= 0.97, "knows {known}: {accuracy:.3}");
+        // A slip on a meaning costs a careful reader a few marks, not many.
+        assert!(
+            marked_with >= marked_without * 0.9,
+            "knows {known}: marks {marked_with:.0} with meanings, {marked_without:.0} without"
+        );
+    }
 }

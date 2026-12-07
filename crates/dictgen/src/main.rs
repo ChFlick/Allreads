@@ -7,6 +7,13 @@
 //! ```
 //!
 //! Without `--input`, the word frequencies are added to the dictionary at `--output`.
+//! Several `--frequencies`/`--frequency-source` pairs are averaged, e.g. film
+//! subtitles and a folder of books:
+//!
+//! ```text
+//!     --frequencies de_50k.txt --frequency-source frequencywords \
+//!     --frequencies books-de/ --frequency-source gutenberg
+//! ```
 //!
 //! Definitions in the language itself, from kaikki.org's French Wiktionary extract:
 //!
@@ -16,9 +23,10 @@
 //!     --known-from fr-en.sqlite
 //! ```
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use allreads_dictgen::frequency::FrequencySource;
 use clap::Parser;
 
 /// Builds an Allreads dictionary from a kaikki.org Wiktionary extract.
@@ -50,17 +58,18 @@ struct Args {
     /// The build date stored in the file, e.g. `2026-11-25`.
     #[arg(long, default_value = "unknown")]
     built: String,
-    /// A word-frequency list for the vocabulary check.
+    /// A word-frequency list for the vocabulary check (for `gutenberg`, a
+    /// folder of EPUB files). Repeat with `--frequency-source` to average several.
     #[arg(long, requires = "frequency_source")]
-    frequencies: Option<PathBuf>,
-    /// Its format: `lexique` or `frequencywords`.
+    frequencies: Vec<PathBuf>,
+    /// Its format: `lexique`, `frequencywords` or `gutenberg`, one per `--frequencies`.
     #[arg(long, requires = "frequencies")]
-    frequency_source: Option<String>,
+    frequency_source: Vec<String>,
 }
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    if args.input.is_none() && args.frequencies.is_none() {
+    if args.input.is_none() && args.frequencies.is_empty() {
         eprintln!("dictgen: give --input to build a dictionary, --frequencies to add word frequencies, or both");
         return ExitCode::FAILURE;
     }
@@ -110,23 +119,35 @@ fn main() -> ExitCode {
             }
         }
     }
-    if let (Some(list), Some(name)) = (&args.frequencies, &args.frequency_source) {
-        let Some(source) = allreads_dictgen::frequency::source_named(name) else {
-            eprintln!("dictgen: unknown frequency source {name:?} (lexique, frequencywords)");
+    if !args.frequencies.is_empty() {
+        if args.frequencies.len() != args.frequency_source.len() {
+            eprintln!("dictgen: give one --frequency-source for each --frequencies");
             return ExitCode::FAILURE;
-        };
-        match allreads_dictgen::frequency::add_frequencies(
-            &args.output,
-            source.as_ref(),
-            list,
-            &args.language,
-        ) {
+        }
+        let mut sources = Vec::new();
+        for name in &args.frequency_source {
+            let Some(source) = allreads_dictgen::frequency::source_named(name, &args.language)
+            else {
+                eprintln!(
+                    "dictgen: unknown frequency source {name:?} (lexique, frequencywords, gutenberg)"
+                );
+                return ExitCode::FAILURE;
+            };
+            sources.push(source);
+        }
+        let pairs: Vec<(&dyn FrequencySource, &Path)> = sources
+            .iter()
+            .zip(&args.frequencies)
+            .map(|(source, path)| (source.as_ref(), path.as_path()))
+            .collect();
+        let names: Vec<String> = sources.iter().map(|s| s.name()).collect();
+        match allreads_dictgen::frequency::add_frequencies(&args.output, &pairs, &args.language) {
             Ok(summary) => println!(
                 "{}: {} ranked words with {} forms from {} ({} left out)",
                 args.output.display(),
                 summary.ranked,
                 summary.forms,
-                source.name(),
+                names.join(" + "),
                 summary.skipped
             ),
             Err(message) => {

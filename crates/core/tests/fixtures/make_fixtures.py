@@ -168,7 +168,8 @@ def stand_in_words(count):
 
 def write_frequency_dictionary(name, words=3000):
     """A French dictionary (the app's format) of made-up words ranked by
-    frequency; the most common has the extra form "extraform"."""
+    frequency, each meaning "<word>ish"; the most common has the extra form
+    "extraform"."""
     path = HERE / name
     path.unlink(missing_ok=True)
     schema = (HERE / "../../src/dictionary/schema.sql").read_text(encoding="utf-8")
@@ -180,6 +181,11 @@ def write_frequency_dictionary(name, words=3000):
     )
     for rank, key in enumerate(stand_in_words(words)):
         conn.execute("INSERT INTO entry (key, word, pos, ipa) VALUES (?, ?, 'noun', '')", (key, key))
+        # A meaning of its own for each word, for the meaning questions.
+        conn.execute(
+            "INSERT INTO sense (entry_id, position, gloss) VALUES (last_insert_rowid(), 0, ?)",
+            (f"{key}ish (a stand-in)",),
+        )
         conn.execute("INSERT INTO frequency (rank, key, per_million) VALUES (?, ?, ?)", (rank, key, 1000.0 / (rank + 1)))
         conn.execute("INSERT INTO frequency_form (rank, key) VALUES (?, ?)", (rank, key))
     conn.execute("INSERT INTO frequency_form (rank, key) VALUES (0, 'extraform')")

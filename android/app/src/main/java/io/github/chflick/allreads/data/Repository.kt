@@ -27,6 +27,7 @@ import uniffi.allreads_ffi.CatalogWord
 import uniffi.allreads_ffi.InstalledCatalog
 import uniffi.allreads_ffi.VocabApplied
 import uniffi.allreads_ffi.VocabCheckSession
+import uniffi.allreads_ffi.VocabMeaningQuestion
 import uniffi.allreads_ffi.VocabStats
 import uniffi.allreads_ffi.DictionaryLookup
 import uniffi.allreads_ffi.InstalledDictionary
@@ -300,6 +301,10 @@ class Repository(val dataDir: File) : NoteTypeStore, SyncStore, DictionaryFiles,
 
     suspend fun startVocabularyCheck(languageCode: String): VocabCheckSession =
         io { app.startVocabularyCheck(languageCode) }
+
+    /** The meaning questions to ask after the yes/no words; empty to go straight to the result. */
+    suspend fun vocabularyMeaningQuestions(session: VocabCheckSession): List<VocabMeaningQuestion> =
+        io { app.vocabularyMeaningQuestions(session) }
 
     /** Marks the words of a check's choice known; returns how many were added. */
     suspend fun applyVocabularyCheck(session: VocabCheckSession, choice: Int): VocabApplied =

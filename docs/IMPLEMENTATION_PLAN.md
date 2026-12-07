@@ -306,6 +306,25 @@ Steps, each with its check:
 4. **App: the check.** A card on first run and an entry in Settings, the test screen, the result with its count, and undo. **Done when** screenshots show the screens and a JVM test runs a check against the real core.
 5. **Phone check.**
 
+### Vocabulary check: meanings and book frequencies (planned 2026-12-07)
+
+**Why.** Made-up words catch guessing, but not a reader who honestly recognises a word without knowing what it means, the most common error in yes/no tests. And German and Spanish are ranked by film subtitles only, which pushes spoken words up ("corten", cut!, at rank 4,000 in Spanish; "definitivamente" at 1,200) and literary ones down, so the cut-off is off for a reader of novels.
+
+**1. Meaning questions.** After the yes/no rounds, 6 words answered "yes" are asked again, from the band where the chance of knowing a word falls below 95 % (where a "yes" to a word only recognised does the most harm), then outwards, rarer bands first. They are asked: "What does *huella* mean?" with 4 choices and "I don't know".
+- The right choice is the word's first meaning, shortened (no brackets, up to the first ";", at most three comma parts). Wrong choices are first meanings of other ranked words with the same part of speech, from the same or a neighbouring band, sharing no content word with any of the word's meanings or with each other.
+- **Scoring only lowers.** A word answered wrong (or "I don't know") counts as "no" and is never marked; one answered right is marked even past the cut-off. From the share answered right (with 2 right answers added, so one slip weighs less), corrected for the 1-in-4 chance of a lucky pick, comes the chance that a "yes" is real in the asked bands and every rarer band; each such band's share is the lower of that estimate and today's (the made-up-word correction). Bands more common than the asked ones are left as they are.
+- A word without a usable meaning, or without three wrong choices, is not asked; with fewer than 3 askable words the step is skipped.
+- After a pick the right choice shows for a moment, then the next question; no going back.
+- **Core:** `VocabCheck::meaning_questions(meaning)` (the caller gives each word's part of speech and meanings, so the core stays free of the dictionary) and `answer_meaning`. **FFI:** `App::vocabulary_meaning_questions(session)` reads the dictionary; `VocabCheckSession::answer_meanings`. **App:** a `Meaning` state in the check after the last yes/no word.
+- **Done when** simulated readers who say "yes" to 60 % of the real words they only recognise (but to no made-up word) get about a third fewer wrong marks (92–96 % right today, at least one point better on average and never worse); careful readers still get at least 97 % right and keep at least 90 % of their marks; and a check on a phone asks the meaning questions and shows the result.
+- Measured while planning: asking the first edge band's words first wasted the questions on bands the reader knows fully; 8 questions did worse than 6 (they spread over more bands); 2 added right answers balanced careful readers' marks against catching recognisers.
+
+**2. Book frequencies for German and Spanish.** A new frequency source, `books`: a folder of EPUBs, counted with the app's own rules. Each book counts equally (its per-million shares are averaged over the books), and a word must appear in at least two books, so one novel's names and pet words do not rise.
+- dictgen takes several `--frequencies`/`--frequency-source` pairs and averages them, as Lexique averages its book and film counts. The stored source name joins them ("FrequencyWords + Project Gutenberg").
+- The Dictionaries workflow downloads 300 Gutenberg books in the language (spread evenly over the catalog, from the mirror, a pause between downloads) for every language but French, which keeps Lexique.
+- Found while measuring: Gutenberg's English header and licence share chapters with the text, so only the text between the "*** START OF" and "*** END OF" lines counts; and 7 of the 300 Spanish books were readers with English notes ("to" rose to rank 342), so books with 1 % or more "the", "and", "of" are left out.
+- **Done when** the Spanish ranks built here move subtitle words down and book words up (checked on a list of examples), the vocabulary check tests still pass, and the workflow publishes German and Spanish with both sources.
+
 ### Find a book (planned 2026-11-27)
 
 **Why.** Finding something to read at the right level is the hardest part of learning by reading. Allreads already knows every word's status and can count a book's new words, but only for books already imported.

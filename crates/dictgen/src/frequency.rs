@@ -5,13 +5,17 @@
 //! [`add_frequencies`] turns those records into the same tables whatever the
 //! source, in a dictionary that is already built, so the app never depends on
 //! the provider. Adding a provider means one more `FrequencySource`.
+//! Several sources can be mixed: their frequencies are averaged.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
+use allreads_core::library::OpenedBook;
+use allreads_core::text::blocks::Block;
 use allreads_core::text::LanguageRules;
+use allreads_core::word_tally::{count_chapters, BookWord};
 use rusqlite::{params, Connection};
 
 /// How many dictionary forms are kept, most common first: well past the
@@ -41,12 +45,17 @@ pub trait FrequencySource {
     fn read(&self, path: &Path) -> Result<Vec<FrequencyRecord>, String>;
 }
 
-/// The source named on the command line: `lexique` or `frequencywords`.
+/// The source named on the command line: `lexique`, `frequencywords` or
+/// `gutenberg` (books in `language`).
 #[must_use]
-pub fn source_named(name: &str) -> Option<Box<dyn FrequencySource>> {
+pub fn source_named(name: &str, language: &str) -> Option<Box<dyn FrequencySource>> {
     match name.to_lowercase().as_str() {
         "lexique" => Some(Box::new(Lexique)),
         "frequencywords" => Some(Box::new(FrequencyWords)),
+        "gutenberg" => Some(Box::new(Books {
+            language: language.to_string(),
+            min_book_words: MIN_BOOK_WORDS,
+        })),
         _ => None,
     }
 }
@@ -136,6 +145,159 @@ impl FrequencySource for FrequencyWords {
     }
 }
 
+/// Books: a folder of EPUB files (Project Gutenberg's, in the Dictionaries
+/// workflow), counted with the app's own rules. Each book counts the same,
+/// whatever its length: a word's frequency is its share of each book's
+/// words, averaged over the books. A word must be in at least
+/// [`MIN_BOOKS`] books, so one novel's names and pet words do not rise.
+/// Names (capitalised inside sentences) are left out, and so is Project
+/// Gutenberg's English header and licence (see [`gutenberg_text`]). So are
+/// readers for English speakers, whose notes are in English: books where
+/// "the", "and" and "of" make up [`MAX_ENGLISH_SHARE`] of the words.
+pub struct Books {
+    pub language: String,
+    /// Shorter books are left out: a poem or a letter would count as much
+    /// as a novel ([`MIN_BOOK_WORDS`] by default).
+    pub min_book_words: u64,
+}
+
+/// A word must be in at least this many books to be ranked from books.
+pub const MIN_BOOKS: usize = 2;
+
+/// A book in another language with this share of "the", "and" and "of" is
+/// mostly English notes (a reader for students), and left out. Spanish
+/// novels have next to none; Gutenberg's Spanish readers have 4–10 %.
+pub const MAX_ENGLISH_SHARE: f64 = 0.01;
+
+/// Books shorter than this many words are left out by default.
+pub const MIN_BOOK_WORDS: u64 = 5_000;
+
+impl FrequencySource for Books {
+    fn name(&self) -> String {
+        "Project Gutenberg books (public domain)".into()
+    }
+
+    fn read(&self, path: &Path) -> Result<Vec<FrequencyRecord>, String> {
+        let preset = allreads_core::presets::builtin_presets()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|p| p.code == self.language)
+            .ok_or_else(|| format!("no built-in preset for language {}", self.language))?;
+        let rules = LanguageRules::new(&preset)?;
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "epub"))
+            .collect();
+        files.sort();
+        // Each word's shares (per million) summed over the books, and in how many books.
+        let mut shares: HashMap<String, (f64, usize)> = HashMap::new();
+        let mut books = 0_usize;
+        for file in &files {
+            let counted = OpenedBook::open(file)
+                .map_err(|e| e.to_string())
+                .and_then(|book| {
+                    let count = book.chapter_titles().map_err(|e| e.to_string())?.len();
+                    let mut chapters = Vec::with_capacity(count);
+                    for index in 0..count {
+                        chapters.push(book.chapter_blocks(index).map_err(|e| e.to_string())?);
+                    }
+                    count_chapters(&gutenberg_text(chapters), &rules, &self.language, None)
+                        .map_err(|e| e.to_string())
+                });
+            let words = match counted {
+                Ok(words) => words,
+                Err(reason) => {
+                    // One unreadable book is not worth failing the build for.
+                    eprintln!("{}: skipped ({reason})", file.display());
+                    continue;
+                }
+            };
+            let total: u64 = words
+                .values()
+                .filter(|w| !w.is_name)
+                .map(|w| u64::from(w.count))
+                .sum();
+            if total < self.min_book_words.max(1) {
+                continue;
+            }
+            if self.language != "en" && mostly_english_notes(&words, total) {
+                eprintln!("{}: skipped (English notes)", file.display());
+                continue;
+            }
+            books += 1;
+            for (key, word) in words.into_iter().filter(|(_, w)| !w.is_name) {
+                let share = f64::from(word.count) / total as f64 * 1_000_000.0;
+                let entry = shares.entry(key).or_default();
+                entry.0 += share;
+                entry.1 += 1;
+            }
+        }
+        if books == 0 {
+            return Err(format!("{}: no readable books", path.display()));
+        }
+        let mut records: Vec<FrequencyRecord> = shares
+            .into_iter()
+            .filter(|(_, (_, in_books))| *in_books >= MIN_BOOKS)
+            .map(|(form, (sum, _))| FrequencyRecord {
+                form,
+                per_million: sum / books as f64,
+                lemma: None,
+            })
+            .collect();
+        // The same books give the same file.
+        records.sort_by(|a, b| a.form.cmp(&b.form));
+        Ok(records)
+    }
+}
+
+/// Whether a book of `total` words has as many "the", "and" and "of" as a
+/// reader with English notes (see [`MAX_ENGLISH_SHARE`]).
+fn mostly_english_notes(words: &HashMap<String, BookWord>, total: u64) -> bool {
+    let english: u64 = ["the", "and", "of"]
+        .iter()
+        .filter_map(|w| words.get(*w))
+        .map(|w| u64::from(w.count))
+        .sum();
+    total > 0 && english as f64 >= total as f64 * MAX_ENGLISH_SHARE
+}
+
+/// A Project Gutenberg book without its English header and licence: only the
+/// blocks between the "*** START OF THE PROJECT GUTENBERG EBOOK …" and
+/// "*** END OF …" lines, which share chapters with the book's text. A book
+/// without those lines is kept whole.
+#[must_use]
+pub fn gutenberg_text(chapters: Vec<Vec<Block>>) -> Vec<Vec<Block>> {
+    let marks = |block: &Block, what: &str| {
+        let text = block.text().to_uppercase();
+        text.contains("***") && text.contains(what) && text.contains("PROJECT GUTENBERG")
+    };
+    let has_start = chapters.iter().flatten().any(|b| marks(b, "START OF"));
+    let mut inside = !has_start;
+    let mut kept = Vec::with_capacity(chapters.len());
+    for chapter in chapters {
+        let mut blocks = Vec::new();
+        for block in chapter {
+            if !inside {
+                inside = marks(&block, "START OF");
+            } else if marks(&block, "END OF") {
+                // Everything after the end line is the licence.
+                if !blocks.is_empty() {
+                    kept.push(blocks);
+                }
+                return kept;
+            } else {
+                blocks.push(block);
+            }
+        }
+        if !blocks.is_empty() {
+            kept.push(blocks);
+        }
+    }
+    kept
+}
+
 /// What [`add_frequencies`] did, for the log.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FrequencySummary {
@@ -147,9 +309,10 @@ pub struct FrequencySummary {
     pub skipped: usize,
 }
 
-/// Adds `source`'s frequencies from `input` to the built dictionary at
-/// `dictionary`: its dictionary forms ranked by how common they are (the
-/// frequencies of their forms added up), and the forms counted under each.
+/// Adds the frequencies of `sources` (each with its input file or folder) to
+/// the built dictionary at `dictionary`: its dictionary forms ranked by how
+/// common they are (the frequencies of their forms added up, averaged over
+/// the sources), and the forms counted under each.
 /// Only words the dictionary knows are kept, which also leaves out names and
 /// typos; forms with no dictionary form from the source get one from the
 /// dictionary's "form of" links.
@@ -159,8 +322,7 @@ pub struct FrequencySummary {
 /// or written.
 pub fn add_frequencies(
     dictionary: &Path,
-    source: &dyn FrequencySource,
-    input: &Path,
+    sources: &[(&dyn FrequencySource, &Path)],
     language: &str,
 ) -> Result<FrequencySummary, String> {
     let preset = allreads_core::presets::builtin_presets()
@@ -169,7 +331,24 @@ pub fn add_frequencies(
         .find(|p| p.code == language)
         .ok_or_else(|| format!("no built-in preset for language {language}"))?;
     let rules = LanguageRules::new(&preset)?;
-    let records = source.read(input)?;
+    if sources.is_empty() {
+        return Err("no frequency source".into());
+    }
+    // Every source's records, each scaled so the sources are averaged (as
+    // Lexique averages its book and film counts).
+    let mut records = Vec::new();
+    for (source, input) in sources {
+        let weight = 1.0 / sources.len() as f64;
+        records.extend(source.read(input)?.into_iter().map(|mut record| {
+            record.per_million *= weight;
+            record
+        }));
+    }
+    let name = sources
+        .iter()
+        .map(|(source, _)| source.name())
+        .collect::<Vec<_>>()
+        .join(" + ");
 
     let mut conn = Connection::open(dictionary).map_err(|e| e.to_string())?;
     let entries = keys(&conn, "SELECT DISTINCT key FROM entry")?;
@@ -268,7 +447,7 @@ pub fn add_frequencies(
         }
         tx.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES ('frequency_source', ?1)",
-            [source.name()],
+            [&name],
         )
         .map_err(|e| e.to_string())?;
     }

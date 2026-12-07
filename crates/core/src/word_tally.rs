@@ -7,6 +7,7 @@ use crate::book::BookError;
 use crate::dictionary::{DictionaryError, WordKinds};
 use crate::library::OpenedBook;
 use crate::reader::{parse_blocks, ParsedChapter};
+use crate::text::blocks::Block;
 use crate::text::{capitalises_nouns, LanguageRules, PARSER_VERSION};
 
 /// Bumped when the counting rules change, so books are counted again.
@@ -60,9 +61,29 @@ pub fn count_book(
     language_code: &str,
     lookup: Lookup,
 ) -> Result<HashMap<String, BookWord>, CountError> {
+    // Chapter by chapter, so only one chapter's text is in memory at a time.
     let mut tally = Tally::new(language_code);
     for index in 0..chapters {
         tally.add_chapter(&parse_blocks(&book.chapter_blocks(index)?, rules));
+    }
+    Ok(tally.finish(lookup, rules)?)
+}
+
+/// Counts the words of chapters given as their blocks, as [`count_book`]
+/// does; for a caller that leaves some text out first (the dictionary
+/// builder drops Project Gutenberg's licence).
+///
+/// # Errors
+/// Returns `Dictionary` on the first failed lookup.
+pub fn count_chapters(
+    chapters: &[Vec<Block>],
+    rules: &LanguageRules,
+    language_code: &str,
+    lookup: Lookup,
+) -> Result<HashMap<String, BookWord>, CountError> {
+    let mut tally = Tally::new(language_code);
+    for blocks in chapters {
+        tally.add_chapter(&parse_blocks(blocks, rules));
     }
     Ok(tally.finish(lookup, rules)?)
 }
