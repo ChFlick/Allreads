@@ -4,25 +4,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.VocabAnswer
 import uniffi.allreads_ffi.VocabCheckSession
+import uniffi.allreads_ffi.VocabMeaningAnswer
+import uniffi.allreads_ffi.VocabMeaningQuestion
 import uniffi.allreads_ffi.VocabResult
 import uniffi.allreads_ffi.VocabWord
 
 /**
  * Asks a vocabulary check one word at a time. The core hands out a band of
  * words at once; this keeps them in order and sends the band's answers back
- * in one call before asking for the next band. Plain Kotlin, so JVM tests
- * can run a whole check against the real core.
+ * in one call before asking for the next band. Once the yes/no words are
+ * done, it asks the meaning questions `meaningQuestions` gives (from the
+ * dictionary). Plain Kotlin, so JVM tests can run a whole check against the
+ * real core.
  */
-class VocabQuiz(private val session: VocabCheckSession) {
+class VocabQuiz(
+    private val session: VocabCheckSession,
+    private val meaningQuestions: suspend (VocabCheckSession) -> List<VocabMeaningQuestion> = { emptyList() },
+) {
     private val waiting = ArrayDeque<VocabWord>()
     private val answers = mutableListOf<VocabAnswer>()
+    /** Meaning questions still to ask; null until the yes/no words are done. */
+    private var meanings: ArrayDeque<VocabMeaningQuestion>? = null
+    private val meaningAnswers = mutableListOf<VocabMeaningAnswer>()
 
     /** Words answered so far. */
     var answered: Int = 0
         private set
 
-    /** The word to ask now, or null when the check is over. */
+    /** The word to ask now, or null when the yes/no words are over. */
     suspend fun current(): VocabWord? {
+        if (meanings != null) return null
         if (waiting.isEmpty()) {
             send()
             waiting.addAll(withContext(Dispatchers.IO) { session.nextWords() })
@@ -30,8 +41,24 @@ class VocabQuiz(private val session: VocabCheckSession) {
         return waiting.firstOrNull()
     }
 
-    /** True when the last answer can be taken back (it is still in this band). */
-    val canGoBack: Boolean get() = answers.isNotEmpty()
+    /** The meaning question to ask now, once [current] is null; null when the check is over. */
+    suspend fun currentMeaning(): VocabMeaningQuestion? {
+        val asking = meanings ?: run {
+            send()
+            ArrayDeque(meaningQuestions(session)).also { meanings = it }
+        }
+        return asking.firstOrNull()
+    }
+
+    /** Answers the current meaning question with the index of a choice, or null for "I don't know". */
+    fun answerMeaning(choice: Int?) {
+        val question = meanings?.removeFirstOrNull() ?: return
+        meaningAnswers += VocabMeaningAnswer(question.rank, choice == question.right.toInt())
+        answered++
+    }
+
+    /** True when the last answer can be taken back (a yes/no word still in this band). */
+    val canGoBack: Boolean get() = answers.isNotEmpty() && meanings == null
 
     /** Takes back the last answer, so its word is asked again (a mis-tap). */
     fun goBack() {
@@ -49,6 +76,11 @@ class VocabQuiz(private val session: VocabCheckSession) {
 
     suspend fun result(): VocabResult {
         send()
+        if (meaningAnswers.isNotEmpty()) {
+            val batch = meaningAnswers.toList()
+            meaningAnswers.clear()
+            withContext(Dispatchers.IO) { session.answerMeanings(batch) }
+        }
         return withContext(Dispatchers.IO) { session.result() }
     }
 
@@ -61,8 +93,8 @@ class VocabQuiz(private val session: VocabCheckSession) {
     }
 
     companion object {
-        /** About how many words a check asks, for the progress bar. */
-        const val TYPICAL_LENGTH = 65
+        /** About how many words a check asks, meaning questions included, for the progress bar. */
+        const val TYPICAL_LENGTH = 71
     }
 }
 

@@ -76,4 +76,32 @@ class VocabQuizTest {
         quiz.answer(false)
         assertEquals(second, quiz.current())
     }
+
+    @Test
+    fun meaningQuestionsFollowTheYesNoWordsAndCountInTheResult() = runBlocking {
+        val data = temp.newFolder("data")
+        File(fixtures, "frequencies.sqlite").copyTo(File(data, "dictionaries/fr-en.sqlite"))
+        val repository = Repository(data)
+        val quiz = VocabQuiz(repository.startVocabularyCheck("fr")) { repository.vocabularyMeaningQuestions(it) }
+        while (true) {
+            val word = quiz.current() ?: break
+            quiz.answer(word.rank?.let { it < 1_500u } ?: false)
+        }
+        val yesNo = quiz.answered
+        // Words answered "yes", each with its own meaning ("<word>ish") among four.
+        var meanings = 0
+        while (true) {
+            val question = quiz.currentMeaning() ?: break
+            assertTrue("$question", question.rank < 1_500u)
+            assertEquals(4, question.choices.size)
+            assertEquals("${question.word}ish", question.choices[question.right.toInt()])
+            assertFalse(quiz.canGoBack)
+            // One "I don't know", the rest right.
+            quiz.answerMeaning(if (meanings == 0) null else question.right.toInt())
+            meanings++
+        }
+        assertEquals(6, meanings)
+        assertEquals(yesNo + 6, quiz.answered)
+        assertTrue(quiz.result().reliable)
+    }
 }

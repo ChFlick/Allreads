@@ -10,14 +10,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -58,6 +61,7 @@ fun VocabCheckScreen(viewModel: VocabCheckViewModel, onClose: () -> Unit) {
         state = state,
         language = languageName(viewModel.languageCode),
         onAnswer = viewModel::answer,
+        onPickMeaning = viewModel::pickMeaning,
         onBack = viewModel::back,
         onDownload = viewModel::downloadDictionary,
         onChoose = viewModel::choose,
@@ -74,6 +78,7 @@ fun VocabCheckContent(
     state: VocabCheckState,
     language: String,
     onAnswer: (Boolean) -> Unit = {},
+    onPickMeaning: (Int?) -> Unit = {},
     onBack: () -> Unit = {},
     onDownload: () -> Unit = {},
     onChoose: (Int) -> Unit = {},
@@ -93,9 +98,14 @@ fun VocabCheckContent(
                         }
                     },
                 )
-                if (state is VocabCheckState.Asking) {
+                val progress = when (state) {
+                    is VocabCheckState.Asking -> state.progress
+                    is VocabCheckState.Meaning -> state.progress
+                    else -> null
+                }
+                if (progress != null) {
                     LinearProgressIndicator(
-                        progress = { state.progress },
+                        progress = { progress },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(4.dp),
                         drawStopIndicator = {},
                     )
@@ -148,6 +158,7 @@ fun VocabCheckContent(
                         }
                     }
                     is VocabCheckState.Asking -> Question(state.word, language, state.canGoBack, onAnswer, onBack)
+                    is VocabCheckState.Meaning -> MeaningQuestion(state, onPickMeaning)
                     is VocabCheckState.Result -> ResultView(state, language, onChoose, onApply, onRetake, onClose)
                     is VocabCheckState.Failed -> Column(
                         Modifier.fillMaxSize().padding(24.dp),
@@ -197,6 +208,62 @@ private fun Question(word: String, language: String, canGoBack: Boolean, onAnswe
         TextButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.padding(top = 4.dp)) {
             Text(stringResource(R.string.back_to_previous_word))
         }
+    }
+}
+
+/**
+ * "What does it mean?" with four choices and "I don't know". After a pick the
+ * right choice turns green (and a wrong pick red) for a moment.
+ */
+@Composable
+private fun MeaningQuestion(state: VocabCheckState.Meaning, onPick: (Int?) -> Unit) {
+    val answered = state.picked != null
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            stringResource(R.string.what_does_this_word_mean),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Text(state.word, fontFamily = Literata, fontSize = 36.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 16.dp))
+        state.choices.forEachIndexed { index, choice ->
+            val isRight = answered && index == state.right
+            val isWrongPick = answered && index == state.picked && index != state.right
+            val colors = when {
+                isRight -> ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    disabledContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    disabledContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                isWrongPick -> ButtonDefaults.outlinedButtonColors(
+                    disabledContainerColor = MaterialTheme.colorScheme.errorContainer,
+                    disabledContentColor = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                else -> ButtonDefaults.outlinedButtonColors()
+            }
+            OutlinedButton(
+                onClick = { onPick(index) },
+                enabled = !answered,
+                colors = colors,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) {
+                Text(choice, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                if (isRight) Icon(Icons.Default.Check, contentDescription = stringResource(R.string.right_meaning))
+            }
+        }
+        TextButton(onClick = { onPick(null) }, enabled = !answered) {
+            Text(stringResource(R.string.i_dont_know))
+        }
+        Text(
+            stringResource(R.string.meaning_questions_explained),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

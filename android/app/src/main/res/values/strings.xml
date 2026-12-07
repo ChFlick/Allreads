@@ -375,6 +375,10 @@
     <string name="other_word_frequencies_cc_by_sa">word frequencies for other languages · CC BY-SA 4.0</string>
     <string name="vocabulary_check">Vocabulary check</string>
     <string name="do_you_know_this_word">Do you know this %1$s word?</string>
+    <string name="what_does_this_word_mean">What does it mean?</string>
+    <string name="i_dont_know">I don’t know</string>
+    <string name="right_meaning">Right meaning</string>
+    <string name="meaning_questions_explained">A few of the words you know, to check that “yes” means you know the meaning. A wrong pick only marks fewer words.</string>
     <string name="only_yes_if_you_know_the_meaning">Only say yes if you know what it means. Some words are made up, to catch guesses.</string>
     <string name="yes">Yes</string>
     <string name="no">No</string>

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use allreads_core::vocab_check::{CheckWord, MarkChoice, VocabCheck};
+use allreads_core::vocab_check::{CheckWord, MarkChoice, VocabCheck, WordMeaning};
 
 use crate::app::App;
 use crate::error::{poisoned, AllreadsError};
@@ -22,6 +22,27 @@ pub struct VocabWord {
 pub struct VocabAnswer {
     pub word: VocabWord,
     pub yes: bool,
+}
+
+/// "What does *huella* mean?": a word the reader said they know, with four
+/// meanings to choose from. Asked after the yes/no words.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VocabMeaningQuestion {
+    pub word: String,
+    /// Pass it back with the answer.
+    pub rank: u32,
+    /// Four short meanings, the right one among them.
+    pub choices: Vec<String>,
+    /// Which of `choices` is right.
+    pub right: u32,
+}
+
+/// The reader's answer to a meaning question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct VocabMeaningAnswer {
+    pub rank: u32,
+    /// Picked the right meaning ("I don't know" is not right).
+    pub right: bool,
 }
 
 /// What applying a check did.
@@ -100,6 +121,15 @@ impl VocabCheckSession {
         Ok(())
     }
 
+    /// Records the answers to the meaning questions.
+    pub fn answer_meanings(&self, answers: Vec<VocabMeaningAnswer>) -> Result<(), AllreadsError> {
+        let mut check = self.check.lock().map_err(|_| poisoned())?;
+        for answer in answers {
+            check.answer_meaning(answer.rank as usize, answer.right);
+        }
+        Ok(())
+    }
+
     /// What the answers so far say.
     pub fn result(&self) -> Result<VocabResult, AllreadsError> {
         let result = self.check.lock().map_err(|_| poisoned())?.result();
@@ -170,6 +200,53 @@ impl App {
             check: Mutex::new(check),
             forms,
         }))
+    }
+
+    /// The meaning questions to ask once `next_words` is empty: a few words
+    /// answered "yes", with four meanings each from the dictionary. Empty
+    /// when too few words have usable meanings, or the dictionary is gone;
+    /// then go straight to the result.
+    ///
+    /// # Errors
+    /// Returns `Database` if the dictionary cannot be read.
+    pub fn vocabulary_meaning_questions(
+        &self,
+        session: Arc<VocabCheckSession>,
+    ) -> Result<Vec<VocabMeaningQuestion>, AllreadsError> {
+        let mut check = session.check.lock().map_err(|_| poisoned())?;
+        let questions = self.with_dictionary(&session.language_code, |dictionary| {
+            // The first entry that is not a name, with its meanings. A word
+            // that is two kinds of word ("placer": to please, and pleasure)
+            // is not asked, as the reader may know the other one; nor is a
+            // word that cannot be read.
+            let meaning = |word: &str| {
+                let lookup = dictionary.lookup(word).ok()?;
+                let entries: Vec<_> = lookup
+                    .entries
+                    .into_iter()
+                    .filter(|e| e.pos != "name" && !e.senses.is_empty())
+                    .collect();
+                let entry = entries.first()?;
+                if entries.iter().any(|e| e.pos != entry.pos) {
+                    return None;
+                }
+                Some(WordMeaning {
+                    part_of_speech: entry.pos.clone(),
+                    meanings: entries.iter().flat_map(|e| e.senses.clone()).collect(),
+                })
+            };
+            Ok(check.meaning_questions(&meaning))
+        })?;
+        Ok(questions
+            .unwrap_or_default()
+            .into_iter()
+            .map(|q| VocabMeaningQuestion {
+                word: q.word,
+                rank: u32::try_from(q.rank).unwrap_or(u32::MAX),
+                choices: q.choices,
+                right: u32::try_from(q.right).unwrap_or(0),
+            })
+            .collect())
     }
 
     /// Marks the words of the session's choice number `choice` (0 is the safe
@@ -303,6 +380,12 @@ mod tests {
                 [&key],
             )
             .unwrap();
+            // A meaning of its own for each word ("babou" means "babou-ish").
+            conn.execute(
+                "INSERT INTO sense (entry_id, position, gloss) VALUES (last_insert_rowid(), 0, ?1)",
+                [format!("{key}ish (a stand-in)")],
+            )
+            .unwrap();
             conn.execute(
                 "INSERT INTO frequency (rank, key, per_million) VALUES (?1, ?2, 1.0)",
                 rusqlite::params![rank, key],
@@ -354,6 +437,25 @@ mod tests {
             session.answer_all(answers).unwrap();
         }
         assert!(asked > 20, "{asked}");
+        // Then meaning questions about words answered "yes", from the dictionary.
+        let questions = app.vocabulary_meaning_questions(session.clone()).unwrap();
+        assert_eq!(questions.len(), 6);
+        for question in &questions {
+            assert!(question.rank < 1_500, "{question:?}");
+            assert_eq!(question.choices.len(), 4);
+            assert_eq!(
+                question.choices[question.right as usize],
+                format!("{}ish", question.word)
+            );
+        }
+        let answers = questions
+            .iter()
+            .map(|q| VocabMeaningAnswer {
+                rank: q.rank,
+                right: true,
+            })
+            .collect();
+        session.answer_meanings(answers).unwrap();
         let result = session.result().unwrap();
         assert!(result.reliable);
         let safe = &result.choices[0];

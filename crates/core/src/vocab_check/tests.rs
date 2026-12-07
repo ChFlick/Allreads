@@ -1,3 +1,4 @@
+use super::meanings::usable;
 use super::*;
 
 /// 30,000 stand-in dictionary forms, most common first: words of two to
@@ -487,6 +488,9 @@ fn meanings_are_shortened_for_choices() {
     );
     assert_eq!(short_meaning("(transitive) to reach [a goal]"), "to reach");
     assert_eq!(short_meaning("(archaic)"), "");
+    assert_eq!(usable("misspelling of Sra."), None);
+    assert_eq!(usable("plural of casa"), None);
+    assert_eq!(usable("(figuratively) dream"), Some("dream".into()));
 }
 
 #[test]

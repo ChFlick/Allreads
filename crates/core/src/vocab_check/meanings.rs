@@ -22,6 +22,20 @@ pub struct MeaningQuestion {
     pub right: usize,
 }
 
+/// Meanings that only point at another word ("misspelling of Sra."), no use as a choice.
+const POINTERS: [&str; 10] = [
+    "misspelling",
+    "abbreviation",
+    "alternative",
+    "spelling of",
+    "form of",
+    "plural of",
+    "initialism",
+    "acronym",
+    "short for",
+    "synonym of",
+];
+
 /// How many words near a question's word are looked up for wrong choices.
 const DISTRACTOR_TRIES: usize = 80;
 
@@ -119,10 +133,7 @@ impl VocabCheck {
     ) -> Option<MeaningQuestion> {
         let word = self.ranked.get(rank)?.clone();
         let own = meaning(&word)?;
-        let right = short_meaning(own.meanings.first()?);
-        if right.is_empty() {
-            return None;
-        }
+        let right = usable(own.meanings.first()?)?;
         // Every meaning of the word, so no wrong choice is one of them.
         let mut taken: Vec<String> = own.meanings.iter().flat_map(|m| content_words(m)).collect();
         let mut wrong: Vec<String> = Vec::new();
@@ -146,11 +157,11 @@ impl VocabCheck {
             if theirs.part_of_speech != own.part_of_speech {
                 continue;
             }
-            let Some(choice) = theirs.meanings.first().map(|m| short_meaning(m)) else {
+            let Some(choice) = theirs.meanings.first().and_then(|m| usable(m)) else {
                 continue;
             };
             let words = content_words(&choice);
-            if choice.is_empty() || words.is_empty() || words.iter().any(|w| taken.contains(w)) {
+            if words.is_empty() || words.iter().any(|w| taken.contains(w)) {
                 continue;
             }
             taken.extend(words);
@@ -168,6 +179,16 @@ impl VocabCheck {
             right: at,
         })
     }
+}
+
+/// The short form of a meaning, if it makes a choice: not empty, and not
+/// only a pointer to another word.
+pub(super) fn usable(meaning: &str) -> Option<String> {
+    let lower = meaning.to_lowercase();
+    if POINTERS.iter().any(|p| lower.contains(p)) {
+        return None;
+    }
+    Some(short_meaning(meaning)).filter(|m| !m.is_empty())
 }
 
 /// A meaning short enough for a choice: without remarks in brackets, up to
