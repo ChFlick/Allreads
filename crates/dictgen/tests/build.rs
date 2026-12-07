@@ -11,7 +11,15 @@ fn fixture() -> PathBuf {
 fn built() -> (tempfile::TempDir, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("fr-en.sqlite");
-    let counts = allreads_dictgen::build(&fixture(), &output, "fr", "fr-en", "2026-11-25").unwrap();
+    let counts = allreads_dictgen::build(
+        &fixture(),
+        &output,
+        "fr",
+        "fr-en",
+        "2026-11-25",
+        &allreads_dictgen::Kind::Dictionary,
+    )
+    .unwrap();
     // lit (noun), lire and rigoler (verbs), l'homme, bon ben; the form-of entries and the German one are not headwords.
     assert_eq!(counts.entries, 5);
     let conn = Connection::open(&output).unwrap();
@@ -148,8 +156,15 @@ fn a_broken_line_names_its_number() {
         "{\"word\": \"a\", \"lang_code\": \"fr\"}\nnot json\n",
     )
     .unwrap();
-    let error = allreads_dictgen::build(&input, &dir.path().join("out.sqlite"), "fr", "fr-en", "x")
-        .unwrap_err();
+    let error = allreads_dictgen::build(
+        &input,
+        &dir.path().join("out.sqlite"),
+        "fr",
+        "fr-en",
+        "x",
+        &allreads_dictgen::Kind::Dictionary,
+    )
+    .unwrap_err();
     assert!(error.starts_with("line 2:"), "{error}");
 }
 
@@ -164,8 +179,60 @@ fn a_gzipped_extract_is_read_too() {
     );
     gz.write_all(&std::fs::read(fixture()).unwrap()).unwrap();
     gz.finish().unwrap();
-    let counts =
-        allreads_dictgen::build(&input, &dir.path().join("out.sqlite"), "fr", "fr-en", "x")
-            .unwrap();
+    let counts = allreads_dictgen::build(
+        &input,
+        &dir.path().join("out.sqlite"),
+        "fr",
+        "fr-en",
+        "x",
+        &allreads_dictgen::Kind::Dictionary,
+    )
+    .unwrap();
     assert_eq!(counts.entries, 5);
+}
+
+#[test]
+fn definitions_keep_words_the_dictionary_to_english_knows() {
+    let (dir, _conn) = built();
+    let edition = dir.path().join("frwiktionary.jsonl");
+    std::fs::write(
+        &edition,
+        [
+            r#"{"title": "quelqu'un", "redirect": "quelqu’un", "pos": "hard-redirect"}"#,
+            r#"{"word": "lit", "pos": "noun", "lang_code": "fr", "senses": [{"glosses": ["Meuble sur lequel on se couche."]}]}"#,
+            r#"{"word": "lire", "pos": "verb", "lang_code": "fr", "senses": [{"glosses": ["Deviner."], "raw_tags": ["Figuré"]}]}"#,
+            r#"{"word": "lisait", "pos": "verb", "lang_code": "fr", "senses": [{"glosses": ["Imparfait de lire."], "tags": ["form-of"], "form_of": [{"word": "lire"}]}]}"#,
+            r#"{"word": "palimpseste", "pos": "noun", "lang_code": "fr", "senses": [{"glosses": ["Parchemin réécrit."]}]}"#,
+            r#"{"word": "Paris", "pos": "name", "lang_code": "fr", "senses": [{"glosses": ["Capitale de la France."]}]}"#,
+            r#"{"word": "lit", "pos": "noun", "lang_code": "en", "senses": [{"glosses": ["Allumé."]}]}"#,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let known = allreads_dictgen::known_words(&dir.path().join("fr-en.sqlite"), "fr").unwrap();
+    let output = dir.path().join("fr-fr.sqlite");
+    let counts = allreads_dictgen::build(
+        &edition,
+        &output,
+        "fr",
+        "fr-fr",
+        "2026-12-07 10:00",
+        &allreads_dictgen::Kind::Definitions {
+            known: Some(&known),
+        },
+    )
+    .unwrap();
+    // lit and lire: not the form, the unknown word, the name or the English entry.
+    assert_eq!((counts.entries, counts.forms), (2, 0));
+    let conn = Connection::open(&output).unwrap();
+    let gloss = "SELECT s.gloss FROM entry e JOIN sense s ON s.entry_id = e.id WHERE e.key = ?1";
+    assert_eq!(rows(&conn, gloss, "lire"), ["(Figuré) Deviner."]);
+    assert_eq!(
+        rows(&conn, gloss, "lit"),
+        ["Meuble sur lequel on se couche."]
+    );
+    assert_eq!(
+        rows(&conn, "SELECT value FROM meta WHERE key = ?1", "pair"),
+        ["fr-fr"]
+    );
 }

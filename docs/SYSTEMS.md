@@ -97,7 +97,7 @@ Not included: offline dictionaries and book lists (downloaded again), and the De
 | `noun` | Optional: a noun's gender and plural (see German) |
 | `frequency`, `frequency_form` | Optional: dictionary forms by frequency rank, and the forms counted under each |
 
-**Manifest** (`dictionaries.json`): `format`, then per dictionary `pair`, `language`, `url`, `built`, `download_bytes`, `installed_bytes`, `sha256`, and `frequencies` (the frequency source, if any). Book lists are listed in the same file under `catalogs`.
+**Manifest** (`dictionaries.json`): `format`, then per dictionary (and per definitions file, `fr-fr`) `pair`, `language`, `url`, `built`, `download_bytes`, `installed_bytes`, `sha256`, and `frequencies` (the frequency source, if any). Book lists are listed in the same file under `catalogs`.
 
 **The list in the app** (`Dictionaries`; all downloads go through `HttpFetcher`, which uses OkHttp so that IPv4 and IPv6 are tried at once): fetched as the app starts, when Settings opens, when a tapped word has no dictionary, and for the library's cards. One fetch runs at a time and callers waiting for it share its result; a failed fetch is tried again after 1 and 3 seconds, and only then shows an error (with Try again in Settings). The last fetched list is saved (`dictionaries.json` in the app's cache) and shown at once on the next start while the fresh one loads, as the first request on a phone can take a long time. A download offered from the saved list fetches the fresh list first, so a rebuilt dictionary's new checksum is used.
 
@@ -112,6 +112,13 @@ Not included: offline dictionaries and book lists (downloaded again), and the De
 - the vocabulary check.
 
 With readings stored once, the French dictionary is about 11 MB to download and 30 MB on the phone, the German one about 12 MB and 33 MB (measured from local builds; they apply once the dictionaries are published again).
+
+**Definitions in the book's language** (`fr-fr`, since 2026-12-07): a second, optional download per language with real definitions in the language itself ("lit: Meuble sur lequel on se couche pour dormir…"), from that language's own Wiktionary edition (kaikki.org's `frwiktionary` raw extract). Same file format as a dictionary, but only `entry` and `sense`: no forms, synonyms, nouns or frequencies, as the `-en` dictionary has those.
+- **Built** by the Dictionaries workflow for the codes in its `definitions` input: `dictgen --definitions --known-from fr-en.sqlite`. Senses that only say "form of X" are left out (and entries with nothing else), names too, and every word the `-en` dictionary doesn't know as a headword or dictionary form, since the app reaches definitions through it. Each sense keeps its labels in front: "(Figuré) Deviner.". French: 98,000 entries, 22 MB on the phone, 6.3 MB to download (without the known-words filter it was 98 MB).
+- **Lookup:** `lookup_word` looks the word up in `fr-en` as before, then reads `fr-fr` for the word's own key and its dictionary forms' (at most three), so "lisait" shows the definitions of "lire". Without `fr-fr` installed, `definitions` is empty.
+- **Drawer:** with translations hidden (Settings → "meanings in the book's language"), the definitions come first and open; otherwise a "Definitions in the book's language" link under the English meanings opens them. Two senses each, then "more".
+- **In the app's lists** the definitions are a pair of their own ("French definitions (in French)") in Settings → Dictionaries. Everything that means "the dictionary for French" (the drawer's download offer, the library card, the vocabulary check) matches `fr-en` exactly, not any `fr-` file.
+- Cards keep the meaning chosen; definitions are not put on cards.
 
 ### German
 

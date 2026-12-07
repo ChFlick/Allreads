@@ -7,6 +7,14 @@
 //! ```
 //!
 //! Without `--input`, the word frequencies are added to the dictionary at `--output`.
+//!
+//! Definitions in the language itself, from kaikki.org's French Wiktionary extract:
+//!
+//! ```text
+//! cargo run --release -p allreads-dictgen -- --definitions \
+//!     --input raw-wiktextract-data.jsonl.gz --language fr --output fr-fr.sqlite \
+//!     --known-from fr-en.sqlite
+//! ```
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -27,9 +35,18 @@ struct Args {
     /// Where to write the SQLite file (replaced if it exists).
     #[arg(long)]
     output: PathBuf,
-    /// The pair stored in the file, e.g. `fr-en`. Defaults to `<language>-en`.
+    /// The pair stored in the file, e.g. `fr-en`. Defaults to `<language>-en`,
+    /// or `<language>-<language>` with `--definitions`.
     #[arg(long)]
     pair: Option<String>,
+    /// Build a definitions file from the Wiktionary edition in the language
+    /// itself (kaikki.org's `<language>wiktionary` raw extract).
+    #[arg(long, conflicts_with_all = ["frequencies", "frequency_source"])]
+    definitions: bool,
+    /// With `--definitions`: keep only words this dictionary to English
+    /// knows (its headwords and dictionary forms).
+    #[arg(long, requires = "definitions")]
+    known_from: Option<PathBuf>,
     /// The build date stored in the file, e.g. `2026-11-25`.
     #[arg(long, default_value = "unknown")]
     built: String,
@@ -48,11 +65,38 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     if let Some(input) = &args.input {
-        let pair = args
-            .pair
-            .clone()
-            .unwrap_or_else(|| format!("{}-en", args.language));
-        match allreads_dictgen::build(input, &args.output, &args.language, &pair, &args.built) {
+        let pair = args.pair.clone().unwrap_or_else(|| {
+            if args.definitions {
+                format!("{0}-{0}", args.language)
+            } else {
+                format!("{}-en", args.language)
+            }
+        });
+        let known = match &args.known_from {
+            Some(path) => match allreads_dictgen::known_words(path, &args.language) {
+                Ok(known) => Some(known),
+                Err(message) => {
+                    eprintln!("dictgen: {message}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            None => None,
+        };
+        let kind = if args.definitions {
+            allreads_dictgen::Kind::Definitions {
+                known: known.as_ref(),
+            }
+        } else {
+            allreads_dictgen::Kind::Dictionary
+        };
+        match allreads_dictgen::build(
+            input,
+            &args.output,
+            &args.language,
+            &pair,
+            &args.built,
+            &kind,
+        ) {
             Ok(counts) => println!(
                 "{}: {} entries, {} senses, {} forms",
                 args.output.display(),

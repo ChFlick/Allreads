@@ -3,7 +3,9 @@ name: Dictionaries
 # Builds the offline dictionaries from kaikki.org's Wiktionary extracts, adds
 # word frequencies for the vocabulary check (Lexique 3 for French,
 # FrequencyWords for other languages), and uploads them, with a manifest the
-# app reads, to the `dictionaries` release.
+# app reads, to the `dictionaries` release. With `definitions`, it also builds
+# definitions in the language itself (`fr-fr`) from that language's own
+# Wiktionary edition, kept to the words its dictionary to English knows.
 # Run by hand from the Actions tab; Wiktionary changes slowly.
 on:
   workflow_dispatch:
@@ -11,6 +13,9 @@ on:
       languages:
         description: "Space-separated language codes with a kaikki.org extract and a preset"
         default: "fr"
+      definitions:
+        description: "Space-separated language codes to build definitions in the language itself for (fr de es)"
+        default: ""
 
 permissions:
   contents: write
@@ -35,6 +40,7 @@ jobs:
       - name: Build the dictionaries
         env:
           LANGUAGES: ${{ inputs.languages }}
+          DEFINITIONS: ${{ inputs.definitions }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -65,6 +71,25 @@ jobs:
             # A 32 MiB window: the phone's decoder allocates it in full, and the files are smaller.
             xz -T0 --lzma2=preset=9e,dict=32MiB --keep "out/$code-en.sqlite"
           done
+          for code in $DEFINITIONS; do
+            # The words to keep come from the dictionary to English: this run's, or the published one.
+            known="out/$code-en.sqlite"
+            if [ ! -f "$known" ]; then
+              known="published-$code-en.sqlite"
+              if gh release download dictionaries --pattern "$code-en.sqlite.xz" --output "$known.xz"; then
+                xz -d "$known.xz"
+              else
+                gh release download dictionaries --pattern "$code-en.sqlite.gz" --output "$known.gz"
+                gunzip "$known.gz"
+              fi
+            fi
+            curl -fsSL --retry 3 -o "edition-$code.jsonl.gz" \
+              "https://kaikki.org/${code}wiktionary/raw-wiktextract-data.jsonl.gz"
+            target/release/allreads-dictgen --definitions --input "edition-$code.jsonl.gz" --language "$code" \
+              --output "out/$code-$code.sqlite" --built "$built" --known-from "$known"
+            xz -T0 --lzma2=preset=9e,dict=32MiB --keep "out/$code-$code.sqlite"
+            rm -f "edition-$code.jsonl.gz"
+          done
           # Keep the book lists ("catalogs") and the other languages' dictionaries
           # the published manifest already lists.
           # Only a first run (no release yet) starts empty; a failed download stops
@@ -74,26 +99,31 @@ jobs:
           else
             echo '{}' > published.json
           fi
-          python3 - "$built" $LANGUAGES <<'PY'
-          import hashlib, json, os, sys
-          built, codes = sys.argv[1], sys.argv[2:]
+          python3 - "$built" <<'PY'
+          import glob, hashlib, json, os, sys
+          built = sys.argv[1]
           base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/dictionaries"
           entries = []
-          for code in codes:
-              xz = f"out/{code}-en.sqlite.xz"
-              entries.append({
-                  "pair": f"{code}-en",
+          # Every file this run built: dictionaries to English and definitions (fr-fr).
+          for xz in sorted(glob.glob("out/*.sqlite.xz")):
+              pair = os.path.basename(xz).removesuffix(".sqlite.xz")
+              code, target = pair.split("-")
+              entry = {
+                  "pair": pair,
                   "language": code,
-                  "url": f"{base}/{code}-en.sqlite.xz",
+                  "url": f"{base}/{pair}.sqlite.xz",
                   "built": built,
                   "download_bytes": os.path.getsize(xz),
-                  "installed_bytes": os.path.getsize(f"out/{code}-en.sqlite"),
+                  "installed_bytes": os.path.getsize(f"out/{pair}.sqlite"),
                   "sha256": hashlib.sha256(open(xz, "rb").read()).hexdigest(),
+              }
+              if target == "en":
                   # The word-frequency source added by dictgen, for the vocabulary check.
-                  "frequencies": "Lexique 3" if code == "fr" else "FrequencyWords",
-              })
+                  entry["frequencies"] = "Lexique 3" if code == "fr" else "FrequencyWords"
+              entries.append(entry)
           published = json.load(open("published.json"))
-          others = [d for d in published.get("dictionaries", []) if d.get("language") not in codes]
+          built_pairs = {e["pair"] for e in entries}
+          others = [d for d in published.get("dictionaries", []) if d.get("pair") not in built_pairs]
           entries = sorted(others + entries, key=lambda d: d["pair"])
           catalogs = published.get("catalogs", [])
           json.dump({"format": 1, "dictionaries": entries, "catalogs": catalogs}, open("out/dictionaries.json", "w"), indent=2)
@@ -119,7 +149,7 @@ jobs:
             done
             return 1
           }
-          gh release edit dictionaries --notes "Offline dictionaries for Allreads, downloaded from the app's Settings. Built from Wiktionary data via kaikki.org; word frequencies from Lexique 3 (New, Pallier et al.) for French and FrequencyWords (Hermit Dave, from OpenSubtitles 2018) for other languages. All licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
+          gh release edit dictionaries --notes "Offline dictionaries for Allreads, downloaded from the app's Settings. Built from Wiktionary data via kaikki.org (the English Wiktionary, and for definitions in the language itself that language's own Wiktionary); word frequencies from Lexique 3 (New, Pallier et al.) for French and FrequencyWords (Hermit Dave, from OpenSubtitles 2018) for other languages. All licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
           for file in out/*.sqlite.xz; do upload "$file"; done
           upload out/dictionaries.json
           # The gzip files the manifest no longer points at (before 2026-12-07).

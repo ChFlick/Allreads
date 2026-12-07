@@ -40,6 +40,7 @@ import io.github.chflick.allreads.ui.megabytes
 import io.github.chflick.allreads.ui.SourceBadge
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.PaddingValues
+import uniffi.allreads_ffi.Definition
 import uniffi.allreads_ffi.DictionaryEntry
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
@@ -74,6 +75,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -1099,12 +1101,53 @@ private fun OfflineDictionary(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        // With translations hidden, definitions in the book's language come first, open.
+        // The open state lives here, so revealing the translation doesn't fold them away.
+        val definitionsOpen = remember(lookup) { mutableStateOf(!revealed) }
+        if (!revealed) BookLanguageDefinitions(lookup.definitions, definitionsOpen)
         // The first entry's part of speech and pronunciation are in the drawer's header already.
         lookup.entries.forEachIndexed { i, entry -> DictionaryEntryText(entry, revealed, showHeader = i > 0) }
-        if (lookup.entries.isEmpty() && lookup.forms.isEmpty() && lookup.compound.isEmpty()) {
+        if (revealed) BookLanguageDefinitions(lookup.definitions, definitionsOpen)
+        if (lookup.entries.isEmpty() && lookup.forms.isEmpty() && lookup.compound.isEmpty() && lookup.definitions.isEmpty()) {
             Text(stringResource(R.string.not_in_the_offline_dictionary), style = MaterialTheme.typography.bodySmall)
-        } else if (!revealed && lookup.entries.all { it.synonyms.isEmpty() }) {
+        } else if (!revealed && lookup.definitions.isEmpty() && lookup.entries.all { it.synonyms.isEmpty() }) {
             Text(stringResource(R.string.no_synonyms_in_the_dictionary), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/**
+ * Definitions in the book's language ("lire (verb): Parcourir des yeux ce qui
+ * est écrit."), from the separate definitions download. Open from the start
+ * when translations are hidden; otherwise one tap below the English meanings.
+ * [open] is kept by the caller, so it survives moving below the meanings.
+ */
+@Composable
+private fun BookLanguageDefinitions(definitions: List<Definition>, open: MutableState<Boolean>) {
+    if (definitions.isEmpty()) return
+    if (!open.value) {
+        TextButton(onClick = { open.value = true }, contentPadding = PaddingValues(0.dp)) {
+            Text(stringResource(R.string.show_definitions_in_the_book_language))
+        }
+        return
+    }
+    definitions.forEach { definition ->
+        var all by remember(definition) { mutableStateOf(false) }
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(definition.word) }
+                if (definition.partOfSpeech.isNotBlank()) append(" (${definition.partOfSpeech})")
+            },
+            style = MaterialTheme.typography.labelLarge,
+        )
+        val shown = if (all) definition.senses else definition.senses.take(2)
+        shown.forEachIndexed { index, sense ->
+            Text(stringResource(R.string.text_4, index + 1, sense), style = MaterialTheme.typography.bodyMedium)
+        }
+        if (!all && definition.senses.size > 2) {
+            TextButton(onClick = { all = true }, contentPadding = PaddingValues(0.dp)) {
+                Text(stringResource(R.string.more, definition.senses.size - 2))
+            }
         }
     }
 }

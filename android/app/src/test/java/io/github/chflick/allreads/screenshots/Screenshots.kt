@@ -62,6 +62,7 @@ import uniffi.allreads_ffi.BookDifficulty
 import uniffi.allreads_ffi.DayCount
 import uniffi.allreads_ffi.WordProgress
 import uniffi.allreads_ffi.ChapterBlock
+import uniffi.allreads_ffi.Definition
 import uniffi.allreads_ffi.DictionaryEntry
 import uniffi.allreads_ffi.DictionaryLookup
 import uniffi.allreads_ffi.DictionaryForm
@@ -251,6 +252,7 @@ class Screenshots(private val dark: Boolean) {
                         suggestedLemma = "croire",
                         commonForm = "crois",
                         compound = emptyList(),
+                        definitions = emptyList(),
                     ),
                 ),
                 onTranslate = {},
@@ -290,6 +292,24 @@ class Screenshots(private val dark: Boolean) {
                     }
                 }
             }
+        }
+    }
+
+    /** Translations hidden: definitions in the book's language first, synonyms below. */
+    @Test
+    fun wordDrawerDefinitions() = shot {
+        Column(Modifier.padding(top = 20.dp)) {
+            WordSheetContent(
+                word = Samples.pierre.copy(machineTranslation = null),
+                onTranslate = {},
+                speakingWord = false,
+                onSpeak = {},
+                onDownloadDictionary = {},
+                dictionaryDownload = null,
+                onChoosePhrase = {},
+                onSave = {},
+                hideTranslations = true,
+            )
         }
     }
 
@@ -650,6 +670,16 @@ private object Samples {
             suggestedLemma = null,
             commonForm = "perle",
             compound = emptyList(),
+            definitions = listOf(
+                Definition(
+                    "perle", "noun",
+                    listOf(
+                        "Globule d’un blanc argentin, à reflets irisés, qui se forme dans certaines coquilles.",
+                        "(Figuré) Personne ou chose excellente en son genre.",
+                        "Petite boule percée d’un trou, qu’on enfile.",
+                    ),
+                ),
+            ),
         ),
         phraseSuggestions = listOf(
             PhraseChoice(PhraseSuggestion(firstWord = 4u, lastWord = 5u, text = "perle rare", termKey = "perle rare", gloss = "rare gem, treasure"), 0..0),

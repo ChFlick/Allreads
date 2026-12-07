@@ -32,6 +32,8 @@ class DictionariesTest {
         built = "2026-11-25", downloadBytes = 10u, installedBytes = 40u, sha256 = "abc",
     )
 
+    private val frenchDefinitions = french.copy(pair = "fr-fr", url = "https://example.org/fr-fr.sqlite.xz")
+
     /** Stands in for Rust: remembers what was installed and what the download held. */
     private inner class FakeFiles : DictionaryFiles {
         val installed = mutableListOf<InstalledDictionary>()
@@ -46,13 +48,18 @@ class DictionariesTest {
         override suspend fun remove(pair: String) {
             installed.removeAll { it.pair == pair }
         }
-        override fun parseManifest(json: String) = if (json == "manifest") listOf(french) else error("bad")
+        override fun parseManifest(json: String) = when (json) {
+            "manifest" -> listOf(french)
+            "with definitions" -> listOf(frenchDefinitions, french)
+            else -> error("bad")
+        }
     }
 
     private class FakeFetcher(var fail: Boolean = false) : Fetcher {
         /** Fails this many list fetches first, like a phone whose network is still waking up. */
         var failFirst = 0
         var listFetches = 0
+        var manifest = "manifest"
         /** Holds list fetches until opened, so callers can pile up behind one. */
         var gate: java.util.concurrent.CountDownLatch? = null
         override fun text(url: String): String {
@@ -62,7 +69,7 @@ class DictionariesTest {
                 failFirst -= 1
                 throw IOException("not yet")
             }
-            return if (fail) throw IOException("offline") else "manifest"
+            return if (fail) throw IOException("offline") else manifest
         }
         override fun download(url: String, target: File, progress: (Long) -> Unit) {
             target.writeText("half")
@@ -100,6 +107,15 @@ class DictionariesTest {
         assertEquals(listOf(french), dictionaries.list.value.available)
         assertEquals(french, dictionaries.availableFor("fr"))
         assertEquals(null, dictionaries.availableFor("de"))
+    }
+
+    @Test
+    fun definitionsInTheLanguageAreNotTheDictionaryForIt() = runBlocking {
+        fetcher.manifest = "with definitions"
+        dictionaries.refresh()
+        assertEquals(2, dictionaries.list.value.available?.size)
+        // Listed first, but the word drawer's and the vocabulary check's offer is fr-en.
+        assertEquals(french, dictionaries.availableFor("fr"))
     }
 
     @Test

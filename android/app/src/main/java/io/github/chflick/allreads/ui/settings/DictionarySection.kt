@@ -248,8 +248,16 @@ private fun DownloadRow(
 }
 
 /** "French → English" for `fr-en`. */
-fun pairName(pair: String): String =
-    pair.split('-').joinToString(" → ") { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) }
+fun pairName(pair: String): String {
+    val sides = pair.split('-')
+    val names = sides.map { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) }
+    // "fr-fr": definitions in the language itself, next to the "fr-en" dictionary.
+    return if (sides.size == 2 && sides[0] == sides[1]) {
+        AppText.get(R.string.definitions_pair, names[0])
+    } else {
+        names.joinToString(" → ")
+    }
+}
 
 
 /** True on a metered connection (usually mobile data). */

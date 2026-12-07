@@ -9,6 +9,9 @@ use allreads_core::text::LanguageRules;
 /// One line of the extract.
 #[derive(Debug, Deserialize)]
 pub struct KaikkiEntry {
+    /// Empty for the raw extracts' redirect lines ({"title", "redirect"}),
+    /// which are skipped.
+    #[serde(default)]
     pub word: String,
     #[serde(default)]
     pub pos: String,
@@ -43,6 +46,10 @@ pub struct KaikkiSense {
     pub form_of: Vec<KaikkiWord>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Labels as the edition writes them ("Figuré", "Félinologie"); only
+    /// the non-English editions have them.
+    #[serde(default)]
+    pub raw_tags: Vec<String>,
     #[serde(default)]
     pub synonyms: Vec<KaikkiWord>,
 }
@@ -208,6 +215,58 @@ pub fn convert(entry: &KaikkiEntry, rules: &LanguageRules) -> (Option<Headword>,
     (headword, links)
 }
 
+/// Turns one entry of a Wiktionary edition in the word's own language (the
+/// French Wiktionary for a French word) into a headword with definitions,
+/// each led by its labels: "(Figuré) Personne très rusée.". Senses that only
+/// say "form of X" are left out, and so is an entry with nothing else: the
+/// app finds dictionary forms through the English dictionary.
+#[must_use]
+pub fn definitions(entry: &KaikkiEntry, rules: &LanguageRules) -> Option<Headword> {
+    let key = rules.term_key(&entry.word);
+    if key.is_empty() {
+        return None;
+    }
+    let mut glosses: Vec<String> = Vec::new();
+    for sense in &entry.senses {
+        if !sense.form_of.is_empty() || sense.tags.iter().any(|t| t == "form-of") {
+            continue;
+        }
+        // Sub-senses repeat their parent first; the last gloss is the specific one.
+        let Some(gloss) = sense
+            .glosses
+            .last()
+            .map(|g| g.trim())
+            .filter(|g| !g.is_empty())
+        else {
+            continue;
+        };
+        let labels: Vec<&str> = sense
+            .raw_tags
+            .iter()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let gloss = if labels.is_empty() {
+            gloss.to_string()
+        } else {
+            format!("({}) {gloss}", labels.join(", "))
+        };
+        if !glosses.contains(&gloss) {
+            glosses.push(gloss);
+        }
+    }
+    (!glosses.is_empty()).then(|| Headword {
+        key,
+        word: entry.word.clone(),
+        pos: entry.pos.clone(),
+        ipa: String::new(),
+        glosses,
+        synonyms: Vec::new(),
+        gender: String::new(),
+        plural: String::new(),
+    })
+}
+
 /// A noun's gender from its headword line: "Haus n (…)" gives "n", "Butter
 /// f or m (…)" gives "f m". Only the words between the headword and the
 /// first bracket are read, so genders of diminutives in the brackets are not.
@@ -278,5 +337,37 @@ mod tests {
         );
         assert_eq!(noun_gender(&butter), "f m");
         assert_eq!(noun_plural(&butter), "Löffel");
+    }
+
+    #[test]
+    fn definitions_keep_labels_and_leave_out_forms() {
+        let rules = LanguageRules::new(
+            &allreads_core::presets::builtin_presets()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.code == "fr")
+                .unwrap(),
+        )
+        .unwrap();
+        let chat = noun(
+            r#"{"word": "chat", "pos": "noun", "lang_code": "fr", "senses": [
+                {"glosses": ["Mammifère carnivore félin."], "raw_tags": ["Félinologie"]},
+                {"glosses": ["Félin.", "Individu mâle de cet animal."], "tags": ["especially"]},
+                {"glosses": ["Mammifère carnivore félin."], "raw_tags": ["Félinologie"]}]}"#,
+        );
+        let headword = definitions(&chat, &rules).unwrap();
+        assert_eq!(
+            headword.glosses,
+            [
+                "(Félinologie) Mammifère carnivore félin.",
+                "Individu mâle de cet animal."
+            ]
+        );
+        let form = noun(
+            r#"{"word": "lisait", "pos": "verb", "lang_code": "fr", "tags": ["form-of"], "senses": [
+                {"glosses": ["Troisième personne du singulier de l’imparfait de lire."],
+                 "tags": ["form-of"], "form_of": [{"word": "lire"}]}]}"#,
+        );
+        assert_eq!(definitions(&form, &rules), None);
     }
 }

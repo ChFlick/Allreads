@@ -176,7 +176,7 @@ class LibraryViewModel(
         if (books.isEmpty() || current.setupDismissed) return null
         val language = mainLanguage(books)
         val list = dictionaries?.list?.value
-        val installed = language?.let { code -> list?.installed?.firstOrNull { it.pair.startsWith("$code-") } }
+        val installed = language?.let { code -> list?.installed?.firstOrNull { it.pair == "$code-en" } }
         val offer = language?.takeIf { installed == null }?.let { dictionaries?.availableFor(it) }
         // No list yet (a slow first fetch): show the step as looking, not leave it out.
         val looking = installed == null && list != null && list.available == null && list.listError == null

@@ -225,3 +225,7 @@ The German dictionary was 96 MB installed, 60 MB of it grammar tags: 441,000 for
 
 Downloads switch from gzip to xz (`xz -9e`), about a third smaller (German measured 15.4 → 10.1 MB on an older build). The app unpacks with the `liblzma` crate, which builds xz's C library for each Android ABI; chosen over the pure-Rust `lzma-rs` for unpacking speed on the phone. The installer still takes gzip, told apart by the first bytes, so nothing breaks during the switch. Old app versions are not supported (they would fail to install an xz file). Build stamps gain the time of day, so a rebuild on the same day shows "Update available".
 
+## 2026-12-07: definitions in the book's language as a second, smaller file
+
+Definitions in the book's language come from that language's own Wiktionary (kaikki.org extracts every edition) as a separate download (`fr-fr`) next to the dictionary to English, rather than a second full dictionary: forms, frequencies, articles and the vocabulary check stay with `fr-en`, which already works, and the other edition tags forms differently. The file keeps only words `fr-en` knows (the app reaches definitions through it), which took French from 98 MB to 22 MB installed (6.3 MB download). The same file format is reused, so installing and opening need no new code; the app tells the two apart by the pair (`fr-en` vs `fr-fr`). Definitions are shown in the drawer, not put on cards.
+

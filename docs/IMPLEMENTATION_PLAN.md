@@ -104,7 +104,7 @@ Ideas kept for later, roughly in order of interest. None is planned in detail.
 - **Stats** (F25, from step 26): known words per language, new words per day, % known per chapter.
 - **AI "Explain"** (step 22): planned in detail on 2026-12-01, see "Explain with AI" below.
 - **More dictionaries:** German and Spanish → English through the same Dictionaries workflow.
-- **Monolingual definitions:** real definitions in the book's language (e.g. French → French from the French Wiktionary, which kaikki.org also extracts). Needs a second reader in dictgen for that edition's format and a second download. Builds on the "meanings in the book's language" setting (2026-11-26), which today shows synonyms from the English Wiktionary.
+- **Monolingual definitions** (done 2026-12-07, see SYSTEMS "Definitions in the book's language"): real definitions in the book's language from that language's own Wiktionary, as a second download per language (`fr-fr`).
 - **Voices** (done 2026-12-02, see SYSTEMS "Read aloud"): any phone engine, ElevenLabs, Gradium or a local OpenAI-compatible speech server. Still open: audio files saved into Anki cards (the audio cache makes this cheap), word timestamps for Listening, and Gradium's open on-device Phonon model.
 - **Whole-chapter read-aloud** (dropped from step 25 in v1).
 - **CSV export** (step 20 was dropped): only if someone asks.

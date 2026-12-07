@@ -530,7 +530,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val lookup = runCatching { repository.lookupWord(language, text) }.getOrNull()
         val dictionaries = services.dictionaries
         // A word missing from an installed dictionary gets no download offer.
-        val installed = dictionaries.list.value.installed.any { it.pair.startsWith("$language-") }
+        val installed = dictionaries.list.value.installed.any { it.pair == "$language-en" }
         val looking = lookup == null && !installed && dictionaries.list.value.available == null
         if (looking) {
             // Fetch the list in the background, so the tap's translation never waits on it.

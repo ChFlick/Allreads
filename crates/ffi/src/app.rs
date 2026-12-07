@@ -28,14 +28,17 @@ use crate::error::{poisoned, AllreadsError};
 use crate::records::{
     saturate_u32, AnkiNote, AnkiNoteType, AppPreferences, AvailableDictionary, BookDifficulty,
     BookDifficultyOf, BookMeta, BookSummary, CardInput, Chapter, ChapterBlock, CompoundPart,
-    DeepLKeyStatus, DictionaryLookup, FormCheck, ImportFieldGuess, ImportGroup, ImportOptions,
-    ImportRow, ImportSourceCount, ImportStatus, ImportSummary, InstalledDictionary, LanguageInfo,
-    MarkedKnown, PhraseMark, PhraseSuggestion, PreparedText, SavedCard, SavedTerm, TermInput,
-    Token, Translation, WordProgress, WordStatus,
+    DeepLKeyStatus, Definition, DictionaryLookup, FormCheck, ImportFieldGuess, ImportGroup,
+    ImportOptions, ImportRow, ImportSourceCount, ImportStatus, ImportSummary, InstalledDictionary,
+    LanguageInfo, MarkedKnown, PhraseMark, PhraseSuggestion, PreparedText, SavedCard, SavedTerm,
+    TermInput, Token, Translation, WordProgress, WordStatus,
 };
 
 /// How many opened books `App` keeps in memory.
 const OPEN_BOOKS: usize = 3;
+/// Definitions in the book's language are read for at most this many words:
+/// the looked-up word, then its dictionary forms.
+const MAX_DEFINITION_WORDS: usize = 3;
 
 /// The app's library: one `SQLite` database and the books opened from it.
 ///
@@ -104,7 +107,26 @@ impl App {
         language_code: &str,
         f: impl FnOnce(&Dictionary) -> Result<T, dictionary::DictionaryError>,
     ) -> Result<Option<T>, AllreadsError> {
-        let pair = format!("{}-en", language_code.to_lowercase());
+        self.with_pair(&format!("{}-en", language_code.to_lowercase()), f)
+    }
+
+    /// Runs `f` on the language's definitions in the language itself
+    /// (`fr-fr`), opening the file on first use. `None` if it is not installed.
+    pub(crate) fn with_definitions<T>(
+        &self,
+        language_code: &str,
+        f: impl FnOnce(&Dictionary) -> Result<T, dictionary::DictionaryError>,
+    ) -> Result<Option<T>, AllreadsError> {
+        let code = language_code.to_lowercase();
+        self.with_pair(&format!("{code}-{code}"), f)
+    }
+
+    fn with_pair<T>(
+        &self,
+        pair: &str,
+        f: impl FnOnce(&Dictionary) -> Result<T, dictionary::DictionaryError>,
+    ) -> Result<Option<T>, AllreadsError> {
+        let pair = pair.to_string();
         if !dictionary::valid_pair(&pair) {
             return Ok(None);
         }
@@ -117,6 +139,50 @@ impl App {
             open.insert(pair.clone(), Dictionary::open(&path)?);
         }
         Ok(Some(f(&open[&pair])?))
+    }
+
+    /// Definitions in the book's language for a looked-up word: the word's
+    /// own entries, then its dictionary forms' ("lisait" shows "lire").
+    /// Empty when the definitions file is not installed, and when it cannot
+    /// be read: the English meanings still show.
+    fn definitions_for(
+        &self,
+        language_code: &str,
+        key: &str,
+        lookup: &dictionary::Lookup,
+    ) -> Vec<Definition> {
+        self.read_definitions(language_code, key, lookup)
+            .unwrap_or_default()
+    }
+
+    fn read_definitions(
+        &self,
+        language_code: &str,
+        key: &str,
+        lookup: &dictionary::Lookup,
+    ) -> Result<Vec<Definition>, AllreadsError> {
+        let rules = self.rules(language_code)?;
+        let mut keys = vec![key.to_string()];
+        for form in &lookup.forms {
+            let lemma_key = rules.key(&form.lemma);
+            if !keys.contains(&lemma_key) {
+                keys.push(lemma_key);
+            }
+        }
+        let found = self.with_definitions(language_code, |definitions| {
+            let mut found: Vec<Definition> = Vec::new();
+            for key in keys.iter().take(MAX_DEFINITION_WORDS) {
+                for entry in definitions.lookup(key)?.entries {
+                    found.push(Definition {
+                        word: entry.word,
+                        part_of_speech: entry.pos,
+                        senses: entry.senses,
+                    });
+                }
+            }
+            Ok(found)
+        })?;
+        Ok(found.unwrap_or_default())
     }
 
     fn dictionaries_dir(&self) -> PathBuf {
@@ -1733,10 +1799,14 @@ impl App {
             }
             Ok((lookup, compound))
         })?;
-        Ok(found.map(|(lookup, compound)| {
-            let common = common_form(text.trim(), Some(&lookup.kinds()), &language_code);
-            DictionaryLookup::new(lookup, common, &language_code, compound)
-        }))
+        let Some((lookup, compound)) = found else {
+            return Ok(None);
+        };
+        let definitions = self.definitions_for(&language_code, &key, &lookup);
+        let common = common_form(text.trim(), Some(&lookup.kinds()), &language_code);
+        let mut result = DictionaryLookup::new(lookup, common, &language_code, compound);
+        result.definitions = definitions;
+        Ok(Some(result))
     }
 
     /// Saved words whose stored dictionary form differs from the offline
@@ -2571,6 +2641,76 @@ mod tests {
         let words: Vec<&str> = notes.iter().map(|n| n.fields[0].as_str()).collect();
         assert!(words.contains(&"das Haus · die Häuser"), "{words:?}");
         assert!(words.contains(&"gehen"));
+    }
+
+    /// French definitions of "lire", as `fr-fr` would have them.
+    fn french_definitions_download(dir: &std::path::Path) -> (String, String) {
+        use std::io::Write;
+        let plain = dir.join("plain-fr-fr.sqlite");
+        let conn = rusqlite::Connection::open(&plain).unwrap();
+        conn.execute_batch(allreads_core::dictionary::SCHEMA)
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO entry (id, key, word, pos, ipa) VALUES (1, 'lire', 'lire', 'verb', '');
+             INSERT INTO sense (entry_id, position, gloss) VALUES
+                 (1, 0, 'Parcourir des yeux ce qui est écrit.'), (1, 1, '(Figuré) Deviner.');
+             INSERT INTO meta (key, value) VALUES ('format', '1'), ('pair', 'fr-fr'), ('built', '2026-12-07 10:00');",
+        )
+        .unwrap();
+        drop(conn);
+        let gz = dir.join("fr-fr.sqlite.gz");
+        let mut encoder = flate2::write::GzEncoder::new(
+            fs::File::create(&gz).unwrap(),
+            flate2::Compression::fast(),
+        );
+        encoder.write_all(&fs::read(&plain).unwrap()).unwrap();
+        encoder.finish().unwrap();
+        let sum = allreads_core::dictionary::file_sha256(&gz).unwrap();
+        (gz.display().to_string(), sum)
+    }
+
+    #[test]
+    fn definitions_in_the_book_language_come_with_a_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let (gz, sum) = tiny_dictionary_download(dir.path());
+        app.install_dictionary(gz, sum, "fr-en".into()).unwrap();
+        // Without the definitions file: none.
+        let found = app
+            .lookup_word("fr".into(), "lisait".into())
+            .unwrap()
+            .unwrap();
+        assert!(found.definitions.is_empty());
+
+        let (gz, sum) = french_definitions_download(dir.path());
+        app.install_dictionary(gz, sum, "fr-fr".into()).unwrap();
+        // A form shows its dictionary form's definitions; the word itself its own.
+        for word in ["lisait", "lire"] {
+            let found = app.lookup_word("fr".into(), word.into()).unwrap().unwrap();
+            assert_eq!(found.definitions.len(), 1, "{word}");
+            assert_eq!(found.definitions[0].word, "lire");
+            assert_eq!(
+                found.definitions[0].senses,
+                ["Parcourir des yeux ce qui est écrit.", "(Figuré) Deviner."]
+            );
+            // The English meanings are still the English dictionary's.
+            assert!(found.definitions[0].part_of_speech == "verb");
+        }
+        assert_eq!(
+            app.lookup_word("fr".into(), "lire".into())
+                .unwrap()
+                .unwrap()
+                .entries[0]
+                .senses,
+            ["to read"]
+        );
+        // Removing it takes the definitions away again.
+        assert!(app.remove_dictionary("fr-fr".into()).unwrap());
+        let found = app
+            .lookup_word("fr".into(), "lire".into())
+            .unwrap()
+            .unwrap();
+        assert!(found.definitions.is_empty());
     }
 
     #[test]

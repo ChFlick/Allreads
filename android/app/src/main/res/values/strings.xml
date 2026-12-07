@@ -87,6 +87,8 @@
     <string name="get_the_offline_dictionary">Get the offline dictionary (%1$s)</string>
     <string name="not_in_the_offline_dictionary">Not in the offline dictionary.</string>
     <string name="no_synonyms_in_the_dictionary">No synonyms in the dictionary.</string>
+    <string name="show_definitions_in_the_book_language">Definitions in the book’s language</string>
+    <string name="definitions_pair">%1$s definitions (in %1$s)</string>
     <string name="text_3">≈ %1$s</string>
     <string name="text_4">%1$s. %2$s</string>
     <string name="more">%1$s more</string>

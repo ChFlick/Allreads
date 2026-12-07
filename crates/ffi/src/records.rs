@@ -923,6 +923,19 @@ pub struct DictionaryLookup {
     /// The parts of a compound the dictionary does not know ("Bahnhof",
     /// "Uhr"); empty otherwise.
     pub compound: Vec<CompoundPart>,
+    /// Definitions in the book's language, from the separate definitions
+    /// file (`fr-fr`): the word's own, then its dictionary forms'. Empty
+    /// when that file is not installed.
+    pub definitions: Vec<Definition>,
+}
+
+/// A word's definitions in its own language, e.g. "lit" (noun): "Meuble sur
+/// lequel on se couche pour dormir…".
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Definition {
+    pub word: String,
+    pub part_of_speech: String,
+    pub senses: Vec<String>,
 }
 
 impl DictionaryLookup {
@@ -967,6 +980,7 @@ impl DictionaryLookup {
             suggested_lemma,
             common_form,
             compound,
+            definitions: Vec::new(),
         }
     }
 }

@@ -172,8 +172,9 @@ class Dictionaries(
     }
 
     /** The published dictionary for a book language, if there is one. */
+    /** The language's dictionary to English (`fr-en`), not its definitions (`fr-fr`). */
     fun availableFor(languageCode: String): AvailableDictionary? =
-        _list.value.available?.firstOrNull { it.languageCode == languageCode }
+        _list.value.available?.firstOrNull { it.pair == "$languageCode-en" }
 
     /** Starts downloading; does nothing if this dictionary is already downloading. */
     fun download(dictionary: AvailableDictionary) {

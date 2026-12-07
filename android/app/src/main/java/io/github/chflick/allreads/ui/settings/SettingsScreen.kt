@@ -214,7 +214,7 @@ private fun SettingsOverview(services: Services, onOpen: (SettingsPage) -> Unit)
                     AppText.get(R.string.update_available_short)
                 } else {
                     dictionaries.installed.takeIf { it.isNotEmpty() }
-                        ?.joinToString { AppText.get(R.string.english, languageName(it.pair.substringBefore('-'))) }
+                        ?.joinToString { pairName(it.pair) }
                         ?.let { "$it installed" } ?: AppText.get(R.string.none_installed)
                 },
                 problem = updates)
