@@ -49,7 +49,7 @@ fn build(
     let path = dictionary(dir.path());
     let list = dir.path().join("list.txt");
     std::fs::write(&list, input).unwrap();
-    let summary = add_frequencies(&path, source, &list, "fr").unwrap();
+    let summary = add_frequencies(&path, &[(source, list.as_path())], "fr").unwrap();
     (dir, path, summary)
 }
 
@@ -103,7 +103,7 @@ fn adding_again_replaces_the_frequencies() {
     let (dir, path, _) = build(&FrequencyWords, FREQUENCY_WORDS);
     let list = dir.path().join("lexique.tsv");
     std::fs::write(&list, LEXIQUE).unwrap();
-    add_frequencies(&path, &Lexique, &list, "fr").unwrap();
+    add_frequencies(&path, &[(&Lexique, list.as_path())], "fr").unwrap();
     let dictionary = Dictionary::open(&path).unwrap();
     assert_eq!(dictionary.ranked_words().unwrap(), ["lire", "chien", "lit"]);
     assert!(dictionary
@@ -124,13 +124,76 @@ fn a_dictionary_without_frequencies_has_none() {
 
 #[test]
 fn sources_are_found_by_name_and_bad_files_are_errors() {
-    assert!(source_named("Lexique").is_some());
-    assert!(source_named("frequencywords").is_some());
-    assert!(source_named("other").is_none());
+    assert!(source_named("Lexique", "fr").is_some());
+    assert!(source_named("frequencywords", "fr").is_some());
+    assert!(source_named("other", "fr").is_none());
     let dir = tempfile::tempdir().unwrap();
     let bad = dir.path().join("bad.tsv");
     std::fs::write(&bad, "word\tcount\nx\t1\n").unwrap();
     assert!(Lexique.read(&bad).unwrap_err().contains("ortho"));
     std::fs::write(&bad, "chat lots\n").unwrap();
     assert!(FrequencyWords.read(&bad).unwrap_err().contains("line 1"));
+}
+
+#[test]
+fn sources_are_averaged_and_named_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dictionary(dir.path());
+    let films = dir.path().join("films.txt");
+    std::fs::write(&films, "lire 100\nchien 100\n").unwrap();
+    let books = dir.path().join("books.txt");
+    std::fs::write(&books, "chien 100\n").unwrap();
+    add_frequencies(
+        &path,
+        &[
+            (&FrequencyWords, films.as_path()),
+            (&FrequencyWords, books.as_path()),
+        ],
+        "fr",
+    )
+    .unwrap();
+    // chien: (500,000 + 1,000,000) / 2; lire: 500,000 / 2.
+    let dictionary = Dictionary::open(&path).unwrap();
+    assert_eq!(dictionary.ranked_words().unwrap(), ["chien", "lire"]);
+    let name = FrequencyWords.name();
+    assert_eq!(
+        dictionary.frequency_source().unwrap(),
+        Some(format!("{name} + {name}"))
+    );
+}
+
+#[test]
+fn books_count_words_found_in_two_books_each_book_the_same() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["tiny.epub", "layout.epub", "broken.epub"] {
+        std::fs::copy(fixtures.join(name), dir.path().join(name)).unwrap();
+    }
+    let books = Books {
+        language: "fr".into(),
+        min_book_words: 0,
+    };
+    // The broken book is skipped.
+    let records = books.read(dir.path()).unwrap();
+    let per_million = |form: &str| {
+        records
+            .iter()
+            .find(|r| r.form == form)
+            .map(|r| r.per_million)
+    };
+    // "il" and "deux" are in both books; "homme" (tiny) and "citation" (layout) in one.
+    assert!(per_million("il").is_some() && per_million("deux").is_some());
+    assert_eq!(per_million("homme"), None);
+    assert_eq!(per_million("citation"), None);
+    // Each book counts the same: the average of the two shares, at most half a million.
+    assert!(per_million("il").unwrap() < 500_000.0);
+    assert!(records.iter().all(|r| r.lemma.is_none()));
+
+    // Books shorter than the minimum are left out, and with none left it is an error.
+    let short = Books {
+        language: "fr".into(),
+        min_book_words: 5_000,
+    };
+    assert!(short.read(dir.path()).is_err());
+    assert!(source_named("gutenberg", "es").is_some());
 }

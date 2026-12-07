@@ -174,22 +174,27 @@ Core `vocab_check::VocabCheck`. The app drives it as a `VocabCheckSession` one b
    - 10 made-up words mixed in. They are spliced from real words, use only letter sequences common in real words, are never one letter from a common word, and are checked against the dictionary.
    - Single letters and elided bits ("l", "l'un") are not asked.
 2. **Stop:** after two bands in a row with fewer than half "yes", then 12 more words around where the reader's knowledge fades.
-3. **Scoring:**
+3. **Meaning questions:** then 6 words answered "yes" again, "What does *huella* mean?", with four choices and "I don't know" (`vocab_check/meanings.rs`).
+   - **Which words:** from the band where the fitted chance of knowing a word falls below 95 %, then outwards, rarer bands first; never the 250 most common. There a "yes" to a word only recognised does the most harm; asking the band before it first wasted the questions on words the reader knows fully.
+   - **Choices:** the word's first meaning, shortened (no brackets, up to the first ";", at most three comma parts). Wrong choices are first meanings of other ranked words with the same part of speech from the same or a neighbouring band, sharing no word with any of the word's meanings or with each other. Words that are two kinds of word ("placer": to please, and pleasure) and meanings that only point elsewhere ("misspelling of …") are not used. With fewer than 3 askable words the step is skipped.
+   - The right choice shows for a moment after each pick.
+4. **Scoring:**
    - Each band's "yes" share is corrected for the "yes" given to made-up words.
+   - **Meanings only lower it:** a word answered wrong (or "I don't know") counts as "no". From the share of right picks (with 2 right picks added, so one slip weighs less), corrected for the 1-in-4 lucky pick, comes the chance that a "yes" is real; from the band of the first meaning question on, each band's share is at most what that says (words picked right count in full).
    - It is made to fall with rarity (pool-adjacent-violators).
    - Ranks between bands are read off a log-scale line.
-4. **Choices:** "safe" marks up to where the chance of knowing stays at least 95 %; "more" goes down to 85 %. Each shows its expected accuracy.
-5. **Rules that keep marks right:**
-   - Words answered "no" are never marked.
+5. **Choices:** "safe" marks up to where the chance of knowing stays at least 95 %; "more" goes down to 85 %. Each shows its expected accuracy.
+6. **Rules that keep marks right:**
+   - Words answered "no", or with a wrong meaning, are never marked; words with the right meaning always are.
    - A "yes" beyond the cut-off counts only when it is at least 90 % likely to be real.
    - With more than 30 % "yes" on made-up words, or no made-up words, nothing is offered.
-6. **Applying:** the chosen dictionary forms and all their forms are saved as known, with the source "Vocabulary check"; each form keeps its dictionary form as lemma. Words already saved are left as they are. Known words get no Anki cards. The word list shows only the dictionary forms ("lire · and 12 forms"), and counts the words as imported (the Mine / Imported chips).
-7. **After:**
+7. **Applying:** the chosen dictionary forms and all their forms are saved as known, with the source "Vocabulary check"; each form keeps its dictionary form as lemma. Words already saved are left as they are. Known words get no Anki cards. The word list shows only the dictionary forms ("lire · and 12 forms"), and counts the words as imported (the Mine / Imported chips).
+8. **After:**
    - **Undo** deletes the marked words nobody has touched since.
    - A marked word that leaves "known" counts as a correction and becomes the reader's own; its untouched marked forms go back to new with it. Undo of forgetting such a word brings it back with its forms and takes the correction back.
    - Undo of the whole check deletes the untouched marks; the ones kept (a meaning, a note or a card added) become the reader's own. Settings shows how many were set back.
 
-On simulated readers with real French ranks, the safe choice is 98–99 % right in 40–90 questions; with 25 % guessing it is 97–98 % right.
+On simulated readers with real French ranks, the safe choice is 98–99 % right in 40–90 questions; with 25 % guessing it is 97–98 % right. Simulated readers who say "yes" to 60 % of the words they have only seen were 92–96 % right before the meaning questions; with them they get about a third fewer wrong marks, while careful readers keep 92–97 % of their marks (a slip on a meaning costs a few).
 
 **In the app:**
 - A card in the library for new readers (next to the "Getting started" card with the DeepL key, the dictionary and the AnkiDroid deck), while the language's dictionary (installed or published) has frequencies.

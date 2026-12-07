@@ -1,8 +1,9 @@
 name: Dictionaries
 
 # Builds the offline dictionaries from kaikki.org's Wiktionary extracts, adds
-# word frequencies for the vocabulary check (Lexique 3 for French,
-# FrequencyWords for other languages), and uploads them, with a manifest the
+# word frequencies for the vocabulary check (Lexique 3 for French; for other
+# languages FrequencyWords' film subtitles averaged with 300 Project Gutenberg
+# books, so words from novels rank as readers meet them), and uploads them, with a manifest the
 # app reads, to the `dictionaries` release. With `definitions`, it also builds
 # definitions in the language itself (`fr-fr`) from that language's own
 # Wiktionary edition, kept to the words its dictionary to English knows.
@@ -42,12 +43,14 @@ jobs:
           LANGUAGES: ${{ inputs.languages }}
           DEFINITIONS: ${{ inputs.definitions }}
           GH_TOKEN: ${{ github.token }}
+          AGENT: "AllreadsDictionaryBuilder/0.1 (https://github.com/${{ github.repository }})"
         run: |
           set -euo pipefail
           mkdir -p out
           # Date and time, so a second build on one day shows as an update.
           built="$(date -u '+%Y-%m-%d %H:%M')"
           for code in $LANGUAGES; do
+            extra=()
             case "$code" in
               fr) name=French ;; de) name=German ;; es) name=Spanish ;;
               *) echo "No kaikki.org name known for $code" >&2; exit 1 ;;
@@ -64,10 +67,27 @@ jobs:
               curl -fsSL --retry 3 -o "frequencies-$code.txt" \
                 "https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content/2018/$code/${code}_50k.txt"
               source=frequencywords
+              # Subtitles favour spoken words; 300 books spread over Project
+              # Gutenberg's catalog in the language balance them.
+              [ -f pg_catalog.csv.gz ] || curl -fsSL --retry 3 -A "$AGENT" -o pg_catalog.csv.gz \
+                "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz"
+              python3 .github/scripts/gutenberg_books.py pg_catalog.csv.gz "$code" "books-$code.jsonl"
+              python3 .github/scripts/gutenberg_sample.py "books-$code.jsonl" 300 "sample-$code.txt"
+              mkdir -p "books-$code"
+              while read -r id url; do
+                # Gutenberg asks bulk downloads to use a mirror, with a pause.
+                url="${url/https:\/\/www.gutenberg.org\/cache\/epub\//https://gutenberg.pglaf.org/cache/epub/}"
+                curl -fsSL --retry 2 -m 300 -A "$AGENT" -o "books-$code/$id.epub" "$url" \
+                  || { echo "failed: $id" >&2; rm -f "books-$code/$id.epub"; }
+                sleep 1
+              done < "sample-$code.txt"
+              echo "$(ls "books-$code" | wc -l) books downloaded for $code"
+              extra=(--frequencies "books-$code" --frequency-source gutenberg)
             fi
             target/release/allreads-dictgen --input "extract-$code.jsonl.gz" --language "$code" \
               --output "out/$code-en.sqlite" --built "$built" \
-              --frequencies "frequencies-$code.txt" --frequency-source "$source"
+              --frequencies "frequencies-$code.txt" --frequency-source "$source" "${extra[@]}"
+            rm -rf "books-$code"
             # A 32 MiB window: the phone's decoder allocates it in full, and the files are smaller.
             xz -T0 --lzma2=preset=9e,dict=32MiB --keep "out/$code-en.sqlite"
           done
@@ -119,7 +139,7 @@ jobs:
               }
               if target == "en":
                   # The word-frequency source added by dictgen, for the vocabulary check.
-                  entry["frequencies"] = "Lexique 3" if code == "fr" else "FrequencyWords"
+                  entry["frequencies"] = "Lexique 3" if code == "fr" else "FrequencyWords + Project Gutenberg"
               entries.append(entry)
           published = json.load(open("published.json"))
           built_pairs = {e["pair"] for e in entries}
@@ -150,7 +170,7 @@ jobs:
             done
             return 1
           }
-          gh release edit dictionaries --notes "Offline dictionaries for Allreads, downloaded from the app's Settings. Built from Wiktionary data via kaikki.org (the English Wiktionary, and for definitions in the language itself that language's own Wiktionary); word frequencies from Lexique 3 (New, Pallier et al.) for French and FrequencyWords (Hermit Dave, from OpenSubtitles 2018) for other languages. All licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
+          gh release edit dictionaries --notes "Offline dictionaries for Allreads, downloaded from the app's Settings. Built from Wiktionary data via kaikki.org (the English Wiktionary, and for definitions in the language itself that language's own Wiktionary); word frequencies from Lexique 3 (New, Pallier et al.) for French, and for other languages FrequencyWords (Hermit Dave, from OpenSubtitles 2018) averaged with counts from public-domain Project Gutenberg books. All licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)."
           for file in out/*.sqlite.xz; do upload "$file"; done
           upload out/dictionaries.json
           # The gzip files the manifest no longer points at (before 2026-12-07).

@@ -421,6 +421,7 @@ private fun credits() = listOf(
     AppText.get(R.string.wiktionary_via_kaikki_org) to AppText.get(R.string.dictionary_data_cc_by_sa),
     AppText.get(R.string.lexique_credit) to AppText.get(R.string.french_word_frequencies_cc_by_sa),
     AppText.get(R.string.frequencywords_credit) to AppText.get(R.string.other_word_frequencies_cc_by_sa),
+    AppText.get(R.string.gutenberg_credit) to AppText.get(R.string.book_word_frequencies_public_domain),
     AppText.get(R.string.lukaisu) to AppText.get(R.string.language_rules_mit_unlicense),
     AppText.get(R.string.deepl_2) to AppText.get(R.string.translations_with_your_own_key),
     AppText.get(R.string.ankidroid_api) to AppText.get(R.string.the_connection_to_ankidroid),
