@@ -28,7 +28,7 @@ class DictionariesTest {
     val temp = TemporaryFolder()
 
     private val french = AvailableDictionary(
-        pair = "fr-en", languageCode = "fr", url = "https://example.org/fr-en.sqlite.gz",
+        pair = "fr-en", languageCode = "fr", url = "https://example.org/fr-en.sqlite.xz",
         built = "2026-11-25", downloadBytes = 10u, installedBytes = 40u, sha256 = "abc",
     )
 

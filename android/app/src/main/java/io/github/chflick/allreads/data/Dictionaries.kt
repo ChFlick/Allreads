@@ -211,7 +211,9 @@ class Dictionaries(
         val pair = dictionary.pair
         val total = dictionary.downloadBytes.toLong()
         setState(pair, DownloadState.Running(0, total))
-        val target = File(cacheDir, "$pair.sqlite.gz.download")
+        val target = File(cacheDir, "$pair.sqlite.download")
+        // A partial download under the name used before xz (2026-12-07).
+        File(cacheDir, "$pair.sqlite.gz.download").delete()
         try {
             withContext(Dispatchers.IO) {
                 fetcher.download(dictionary.url, target) { bytes ->

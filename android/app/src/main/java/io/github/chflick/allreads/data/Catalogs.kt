@@ -110,7 +110,9 @@ class Catalogs(
         val language = catalog.languageCode
         val total = catalog.downloadBytes.toLong()
         setState(language, DownloadState.Running(0, total))
-        val target = File(cacheDir, "catalog-$language.sqlite.gz.download")
+        val target = File(cacheDir, "catalog-$language.sqlite.download")
+        // A partial download under the name used before xz (2026-12-07).
+        File(cacheDir, "catalog-$language.sqlite.gz.download").delete()
         try {
             withContext(Dispatchers.IO) {
                 fetcher.download(catalog.url, target) { bytes ->

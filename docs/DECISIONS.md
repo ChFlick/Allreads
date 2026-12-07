@@ -220,3 +220,8 @@ German comes with its own rules rather than a bare preset. Separable verbs are b
 ## 2026-12-05: dictionary readings stored once, behind a view
 
 The German dictionary was 96 MB installed, 60 MB of it grammar tags: 441,000 form rows but only 2,101 distinct tag texts (a German adjective form has a dozen readings). Each distinct text is now stored once (`reading`), with `form_link` pointing to it, and `form` became a view with the old columns. Measured: German 96 → 33 MB installed (15.4 → 12.2 MB download), French 45 → 30 MB, and lookups as fast as before. Chosen over a format bump with the app reading the new tables directly (same size, but every installed dictionary would have to be downloaded again), over shorter adjective readings (loses information, and gains less), and over storing lemmas once (0.5 MB). Switching the download from gzip to xz would save another 30 % (12.2 → 8.4 MB) and stays open; it needs a decompressor in the app.
+
+## 2026-12-07: dictionaries and book lists download as xz
+
+Downloads switch from gzip to xz (`xz -9e`), about a third smaller (German measured 15.4 → 10.1 MB on an older build). The app unpacks with the `liblzma` crate, which builds xz's C library for each Android ABI; chosen over the pure-Rust `lzma-rs` for unpacking speed on the phone. The installer still takes gzip, told apart by the first bytes, so nothing breaks during the switch. Old app versions are not supported (they would fail to install an xz file). Build stamps gain the time of day, so a rebuild on the same day shows "Update available".
+

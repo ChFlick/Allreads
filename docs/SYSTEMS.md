@@ -10,10 +10,10 @@ GitHub Actions                         The phone
 CI ─────────────► APK (Releases) ───► Allreads app (Kotlin + Compose)
                                           │  UniFFI: a few coarse calls
 Dictionaries ───► dictionaries release ─► Rust core (crates/core)
-  (hand-run)       • fr-en.sqlite.gz         ├─ allreads.db (SQLite)
+  (hand-run)       • fr-en.sqlite.xz         ├─ allreads.db (SQLite)
                    • dictionaries.json       ├─ books/
                                              ├─ dictionaries/
-(book lists:       • fr.sqlite.gz            └─ catalogs/
+(book lists:       • fr.sqlite.xz            └─ catalogs/
  not built yet)    (listed in the same json)
 ```
 
@@ -81,8 +81,8 @@ Not included: offline dictionaries and book lists (downloaded again), and the De
 1. Download `kaikki.org-dictionary-<Language>.jsonl.gz`.
 2. `allreads-dictgen --input … --language fr --output fr-en.sqlite` keeps the language's entries, turns each headword into the app's term key (the same key the reader gives a tapped word), and stores meanings, synonyms and "form of" links.
 3. Add word frequencies to the same file (see below).
-4. Gzip, compute the SHA-256, and write the manifest.
-5. Upload each `<pair>.sqlite.gz`, then `dictionaries.json`, to the `dictionaries` release. The book lists the published manifest already lists are kept.
+4. Pack with xz (`-9e`, a 32 MiB window so the phone allocates no more than needed), compute the SHA-256, and write the manifest. The build stamp is the UTC date and time, so a second build on one day shows as an update.
+5. Upload each `<pair>.sqlite.xz`, then `dictionaries.json`, to the `dictionaries` release, and delete the old `.gz` files. The book lists and the other languages' dictionaries the published manifest already lists are kept, so one language can be rebuilt on its own. The app unpacks xz, and gzip from releases before 2026-12-07, telling them apart by the first bytes (`unpack.rs`).
 
 **File** (SQLite, schema in `crates/core/src/dictionary/schema.sql`):
 
@@ -222,7 +222,7 @@ Counts are kept per dictionary form ("lisait" under "lire"), for the 20,000 most
 2. Download the published French dictionary and French Wikisource's OPDS feed; `dictgen --bin wikisource` turns the feed into the book list (title, author, year, EPUB link, an id made from the page name; parts of larger works left out).
 3. `catalog --missing` lists the books without counts, newest first. They are downloaded one at a time with a pause, until the time is up, and counted into the cache every 100 books; the EPUBs are then deleted (only counts are kept).
 4. `catalog --counts-cache` builds the list: counted books with their counts, the rest without. Counted texts under 2,000 running words are left out.
-5. Save the cache, upload `fr-books.sqlite.gz` and update `catalogs` in `dictionaries.json`.
+5. Save the cache, upload `fr-books.sqlite.xz` and update `catalogs` in `dictionaries.json`.
 
 Downloads: about 1 s per book from Wikisource's export service (200 of 200 worked in the sample), so all French books take two or three runs.
 

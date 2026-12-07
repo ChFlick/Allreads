@@ -59,8 +59,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download dictionaries --pattern "$LANG_CODE-en.sqlite.gz" --output dictionary.sqlite.gz
-          gunzip dictionary.sqlite.gz
+          # xz since 2026-12-07; gzip if this language's dictionary wasn't rebuilt since.
+          if gh release download dictionaries --pattern "$LANG_CODE-en.sqlite.xz" --output dictionary.sqlite.xz; then
+            xz -d dictionary.sqlite.xz
+          else
+            gh release download dictionaries --pattern "$LANG_CODE-en.sqlite.gz" --output dictionary.sqlite.gz
+            gunzip dictionary.sqlite.gz
+          fi
           case "$LANG_CODE" in
             fr)
               curl -fsSL --retry 3 -o feed.xml "https://ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml"
@@ -116,10 +121,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out
-          built="$(date -u +%Y-%m-%d)"
+          built="$(date -u '+%Y-%m-%d %H:%M')"
           target/release/catalog --list books.jsonl --dictionary dictionary.sqlite --language "$LANG_CODE" \
             --counts-cache counts --output "out/$LANG_CODE.sqlite" --built "$built"
-          gzip -9 --keep "out/$LANG_CODE.sqlite"
+          # A 32 MiB window: the phone's decoder allocates it in full, and the files are smaller.
+          xz -T0 --lzma2=preset=9e,dict=32MiB --keep "out/$LANG_CODE.sqlite"
           echo "BUILT=$built" >> "$GITHUB_ENV"
 
       - name: Update the manifest
@@ -137,18 +143,18 @@ jobs:
           books = sqlite3.connect(f"out/{code}.sqlite").execute("SELECT COUNT(*) FROM book").fetchone()[0]
           entry = {
               "language": code,
-              "url": f"{base}/{code}-books.sqlite.gz",
+              "url": f"{base}/{code}-books.sqlite.xz",
               "built": built,
               "books": books,
-              "download_bytes": os.path.getsize(f"out/{code}.sqlite.gz"),
+              "download_bytes": os.path.getsize(f"out/{code}.sqlite.xz"),
               "installed_bytes": os.path.getsize(f"out/{code}.sqlite"),
-              "sha256": hashlib.sha256(open(f"out/{code}.sqlite.gz", "rb").read()).hexdigest(),
+              "sha256": hashlib.sha256(open(f"out/{code}.sqlite.xz", "rb").read()).hexdigest(),
           }
           others = [c for c in manifest.get("catalogs", []) if c.get("language") != code]
           manifest["catalogs"] = others + [entry]
           json.dump(manifest, open("out/dictionaries.json", "w"), indent=2)
           PY
-          mv "out/$LANG_CODE.sqlite.gz" "out/$LANG_CODE-books.sqlite.gz"
+          mv "out/$LANG_CODE.sqlite.xz" "out/$LANG_CODE-books.sqlite.xz"
           cat out/dictionaries.json
 
       - name: Publish to the dictionaries release
@@ -165,5 +171,7 @@ jobs:
             return 1
           }
           # The list first, then the manifest that points at it.
-          upload "out/$LANG_CODE-books.sqlite.gz"
+          upload "out/$LANG_CODE-books.sqlite.xz"
           upload out/dictionaries.json
+          # The gzip list the manifest no longer points at (before 2026-12-07).
+          gh release delete-asset dictionaries "$LANG_CODE-books.sqlite.gz" --yes 2>/dev/null || true

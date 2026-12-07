@@ -6,7 +6,6 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use flate2::read::GzDecoder;
 use serde::Deserialize;
 
 use super::{Catalog, CatalogError};
@@ -24,7 +23,7 @@ pub struct AvailableCatalog {
     pub books: u32,
     pub download_bytes: u64,
     pub installed_bytes: u64,
-    /// SHA-256 of the downloaded `.gz`, in hex.
+    /// SHA-256 of the download (`.xz`), in hex.
     pub sha256: String,
 }
 
@@ -80,9 +79,9 @@ pub fn installed_path(dir: &Path, language: &str) -> Option<PathBuf> {
     (valid_language(language) && path.is_file()).then_some(path)
 }
 
-/// Installs the gzipped catalog at `download` for `language` in `dir`,
-/// replacing an earlier one. `sha256` is the manifest's checksum. The
-/// download itself is left for the caller to delete.
+/// Installs the downloaded catalog at `download` (xz, or gzip from older
+/// releases) for `language` in `dir`, replacing an earlier one. `sha256` is
+/// the manifest's checksum. The download itself is left for the caller to delete.
 ///
 /// # Errors
 /// Returns `ChecksumMismatch` for a damaged download, `Format` for a file
@@ -117,7 +116,8 @@ pub fn install(
 
 fn unpack_and_check(download: &Path, partial: &Path, language: &str) -> Result<(), CatalogError> {
     {
-        let mut input = GzDecoder::new(File::open(download)?);
+        let mut input = crate::unpack::unpacked(download)
+            .map_err(|e| CatalogError::Format(format!("unpacking: {e}")))?;
         let mut output = File::create(partial)?;
         io::copy(&mut input, &mut output)
             .map_err(|e| CatalogError::Format(format!("unpacking: {e}")))?;
@@ -194,14 +194,11 @@ pub fn remove(dir: &Path, language: &str) -> Result<bool, CatalogError> {
 mod tests {
     use std::collections::HashMap;
 
-    use flate2::write::GzEncoder;
-    use flate2::Compression;
-
     use super::*;
     use crate::catalog::{CatalogWriter, NewCatalogBook};
     use crate::dictionary::file_sha256;
 
-    /// A gzipped one-book catalog for `language`, and its checksum.
+    /// An xz-packed one-book catalog for `language`, and its checksum.
     fn download(dir: &Path, language: &str) -> (PathBuf, String) {
         let plain = dir.join(format!("{language}-plain.sqlite"));
         let mut writer = CatalogWriter::create(&plain, language, "x", "2026-12-01").unwrap();
@@ -216,10 +213,8 @@ mod tests {
         };
         writer.add_book(&book, &HashMap::new()).unwrap();
         writer.finish().unwrap();
-        let gz = dir.join(format!("{language}.sqlite.gz"));
-        let mut encoder = GzEncoder::new(File::create(&gz).unwrap(), Compression::default());
-        encoder.write_all(&fs::read(&plain).unwrap()).unwrap();
-        encoder.finish().unwrap();
+        let gz = dir.join(format!("{language}.sqlite.xz"));
+        crate::unpack::test_support::write_xz(&gz, &fs::read(&plain).unwrap());
         let sha = file_sha256(&gz).unwrap();
         (gz, sha)
     }

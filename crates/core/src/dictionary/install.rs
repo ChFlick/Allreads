@@ -6,7 +6,6 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
 use super::{Dictionary, DictionaryError};
@@ -32,9 +31,10 @@ fn file_for(dir: &Path, pair: &str) -> PathBuf {
     dir.join(format!("{pair}.sqlite"))
 }
 
-/// Installs the gzipped dictionary at `download` as `pair` in `dir`,
-/// replacing an earlier one. `sha256` is the manifest's checksum of the
-/// download. The download itself is left for the caller to delete.
+/// Installs the downloaded dictionary at `download` (xz, or gzip from older
+/// releases) as `pair` in `dir`, replacing an earlier one. `sha256` is the
+/// manifest's checksum of the download. The download itself is left for the
+/// caller to delete.
 ///
 /// # Errors
 /// Returns `ChecksumMismatch` for a damaged download, `Invalid` for a file
@@ -66,7 +66,8 @@ pub fn install(
 
 fn unpack_and_check(download: &Path, partial: &Path, pair: &str) -> Result<(), DictionaryError> {
     {
-        let mut input = GzDecoder::new(File::open(download)?);
+        let mut input = crate::unpack::unpacked(download)
+            .map_err(|e| DictionaryError::Invalid(format!("unpacking: {e}")))?;
         let mut output = File::create(partial)?;
         io::copy(&mut input, &mut output)
             .map_err(|e| DictionaryError::Invalid(format!("unpacking: {e}")))?;
@@ -168,19 +169,28 @@ mod tests {
     use super::*;
     use crate::dictionary::test_support::write_tiny;
     use crate::dictionary::FORMAT_VERSION;
-    use flate2::write::GzEncoder;
-    use flate2::Compression;
+    use crate::unpack::test_support::{write_gzip, write_xz};
 
-    /// A gzipped tiny dictionary and its checksum, as the release would have.
+    /// An xz-packed tiny dictionary and its checksum, as the release has it.
     fn download(dir: &Path, pair: &str) -> (PathBuf, String) {
         let plain = dir.join("plain.sqlite");
         write_tiny(&plain, pair, FORMAT_VERSION);
-        let gz = dir.join("download.gz");
-        let mut encoder = GzEncoder::new(File::create(&gz).unwrap(), Compression::fast());
-        encoder.write_all(&fs::read(&plain).unwrap()).unwrap();
-        encoder.finish().unwrap();
+        let xz = dir.join("download.xz");
+        write_xz(&xz, &fs::read(&plain).unwrap());
+        let sum = file_sha256(&xz).unwrap();
+        (xz, sum)
+    }
+
+    #[test]
+    fn a_gzip_download_from_an_older_release_still_installs() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("dictionaries");
+        let plain = temp.path().join("plain.sqlite");
+        write_tiny(&plain, "fr-en", FORMAT_VERSION);
+        let gz = temp.path().join("download.gz");
+        write_gzip(&gz, &fs::read(&plain).unwrap());
         let sum = file_sha256(&gz).unwrap();
-        (gz, sum)
+        assert_eq!(install(&gz, &sum, "fr-en", &dir).unwrap().pair, "fr-en");
     }
 
     #[test]

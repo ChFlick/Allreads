@@ -515,7 +515,7 @@ class Screenshots(private val dark: Boolean) {
                     dictionaryLanguage = "fr",
                     dictionary = false,
                     dictionaryOffer = AvailableDictionary(
-                        pair = "fr-en", languageCode = "fr", url = "https://example.org/fr-en.sqlite.gz",
+                        pair = "fr-en", languageCode = "fr", url = "https://example.org/fr-en.sqlite.xz",
                         built = "2026-11-28", downloadBytes = 11_200_000u, installedBytes = 43_000_000u, sha256 = "",
                     ),
                 ),
