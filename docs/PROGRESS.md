@@ -159,3 +159,11 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] Dictionaries published with `fr de es` and definitions `fr de es` (2026-12-07, download / installed): fr-en 7.6 / 29.9 MB, de-en 8.4 / 32.6 MB, es-en 10.5 / 57.3 MB; fr-fr 6.4 / 22.6 MB, de-de 3.8 / 12.6 MB, es-es 3.9 / 13.7 MB (61,308 entries). The cleanup of the old `.gz` files lacked `LANGUAGES` in its step; fixed. `fr-en.sqlite.gz` and `de-en.sqlite.gz` are still on the release (unused) until the next run or a manual delete.
 - [ ] Phone check: install a dictionary (xz), definitions in the drawer with translations hidden and shown, a Spanish book (sentences, "dámelo", "fué", a card with "la casa · las casas").
 
+## Vocabulary check: meanings and book frequencies (2026-12-07, `feature/vocab-check-meanings`)
+
+- [x] Meaning questions in the core (`vocab_check/meanings.rs`): 6 "yes" words near the cut-off, four choices, scoring that only lowers; simulated recognising readers get about a third fewer wrong marks, careful readers stay 98–99 % right and keep 92–97 % of their marks.
+- [x] FFI (`vocabulary_meaning_questions`, `answer_meanings`) and the check screen (screenshot `vocabMeaning`).
+- [x] `gutenberg` frequency source and averaged sources in dictgen; the Dictionaries workflow adds 300 Gutenberg books for every language but French. Measured on Spanish (see SYSTEMS).
+- [ ] Run the Dictionaries workflow with `de es` to publish the new ranks.
+- [ ] Phone check: a vocabulary check in Spanish with the meaning questions (choices readable, the right one shown, the result after).
+

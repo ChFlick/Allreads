@@ -13,8 +13,9 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use allreads_core::library::OpenedBook;
+use allreads_core::text::blocks::Block;
 use allreads_core::text::LanguageRules;
-use allreads_core::word_tally::count_book;
+use allreads_core::word_tally::{count_chapters, BookWord};
 use rusqlite::{params, Connection};
 
 /// How many dictionary forms are kept, most common first: well past the
@@ -149,7 +150,10 @@ impl FrequencySource for FrequencyWords {
 /// whatever its length: a word's frequency is its share of each book's
 /// words, averaged over the books. A word must be in at least
 /// [`MIN_BOOKS`] books, so one novel's names and pet words do not rise.
-/// Names (capitalised inside sentences) are left out.
+/// Names (capitalised inside sentences) are left out, and so is Project
+/// Gutenberg's English header and licence (see [`gutenberg_text`]). So are
+/// readers for English speakers, whose notes are in English: books where
+/// "the", "and" and "of" make up [`MAX_ENGLISH_SHARE`] of the words.
 pub struct Books {
     pub language: String,
     /// Shorter books are left out: a poem or a letter would count as much
@@ -159,6 +163,11 @@ pub struct Books {
 
 /// A word must be in at least this many books to be ranked from books.
 pub const MIN_BOOKS: usize = 2;
+
+/// A book in another language with this share of "the", "and" and "of" is
+/// mostly English notes (a reader for students), and left out. Spanish
+/// novels have next to none; Gutenberg's Spanish readers have 4–10 %.
+pub const MAX_ENGLISH_SHARE: f64 = 0.01;
 
 /// Books shorter than this many words are left out by default.
 pub const MIN_BOOK_WORDS: u64 = 5_000;
@@ -189,8 +198,12 @@ impl FrequencySource for Books {
             let counted = OpenedBook::open(file)
                 .map_err(|e| e.to_string())
                 .and_then(|book| {
-                    let chapters = book.chapter_titles().map_err(|e| e.to_string())?.len();
-                    count_book(&book, chapters, &rules, &self.language, None)
+                    let count = book.chapter_titles().map_err(|e| e.to_string())?.len();
+                    let mut chapters = Vec::with_capacity(count);
+                    for index in 0..count {
+                        chapters.push(book.chapter_blocks(index).map_err(|e| e.to_string())?);
+                    }
+                    count_chapters(&gutenberg_text(chapters), &rules, &self.language, None)
                         .map_err(|e| e.to_string())
                 });
             let words = match counted {
@@ -207,6 +220,10 @@ impl FrequencySource for Books {
                 .map(|w| u64::from(w.count))
                 .sum();
             if total < self.min_book_words.max(1) {
+                continue;
+            }
+            if self.language != "en" && mostly_english_notes(&words, total) {
+                eprintln!("{}: skipped (English notes)", file.display());
                 continue;
             }
             books += 1;
@@ -233,6 +250,52 @@ impl FrequencySource for Books {
         records.sort_by(|a, b| a.form.cmp(&b.form));
         Ok(records)
     }
+}
+
+/// Whether a book of `total` words has as many "the", "and" and "of" as a
+/// reader with English notes (see [`MAX_ENGLISH_SHARE`]).
+fn mostly_english_notes(words: &HashMap<String, BookWord>, total: u64) -> bool {
+    let english: u64 = ["the", "and", "of"]
+        .iter()
+        .filter_map(|w| words.get(*w))
+        .map(|w| u64::from(w.count))
+        .sum();
+    total > 0 && english as f64 >= total as f64 * MAX_ENGLISH_SHARE
+}
+
+/// A Project Gutenberg book without its English header and licence: only the
+/// blocks between the "*** START OF THE PROJECT GUTENBERG EBOOK …" and
+/// "*** END OF …" lines, which share chapters with the book's text. A book
+/// without those lines is kept whole.
+#[must_use]
+pub fn gutenberg_text(chapters: Vec<Vec<Block>>) -> Vec<Vec<Block>> {
+    let marks = |block: &Block, what: &str| {
+        let text = block.text().to_uppercase();
+        text.contains("***") && text.contains(what) && text.contains("PROJECT GUTENBERG")
+    };
+    let has_start = chapters.iter().flatten().any(|b| marks(b, "START OF"));
+    let mut inside = !has_start;
+    let mut kept = Vec::with_capacity(chapters.len());
+    for chapter in chapters {
+        let mut blocks = Vec::new();
+        for block in chapter {
+            if !inside {
+                inside = marks(&block, "START OF");
+            } else if marks(&block, "END OF") {
+                // Everything after the end line is the licence.
+                if !blocks.is_empty() {
+                    kept.push(blocks);
+                }
+                return kept;
+            } else {
+                blocks.push(block);
+            }
+        }
+        if !blocks.is_empty() {
+            kept.push(blocks);
+        }
+    }
+    kept
 }
 
 /// What [`add_frequencies`] did, for the log.

@@ -322,6 +322,7 @@ Steps, each with its check:
 **2. Book frequencies for German and Spanish.** A new frequency source, `books`: a folder of EPUBs, counted with the app's own rules. Each book counts equally (its per-million shares are averaged over the books), and a word must appear in at least two books, so one novel's names and pet words do not rise.
 - dictgen takes several `--frequencies`/`--frequency-source` pairs and averages them, as Lexique averages its book and film counts. The stored source name joins them ("FrequencyWords + Project Gutenberg").
 - The Dictionaries workflow downloads 300 Gutenberg books in the language (spread evenly over the catalog, from the mirror, a pause between downloads) for every language but French, which keeps Lexique.
+- Found while measuring: Gutenberg's English header and licence share chapters with the text, so only the text between the "*** START OF" and "*** END OF" lines counts; and 7 of the 300 Spanish books were readers with English notes ("to" rose to rank 342), so books with 1 % or more "the", "and", "of" are left out.
 - **Done when** the Spanish ranks built here move subtitle words down and book words up (checked on a list of examples), the vocabulary check tests still pass, and the workflow publishes German and Spanish with both sources.
 
 ### Find a book (planned 2026-11-27)

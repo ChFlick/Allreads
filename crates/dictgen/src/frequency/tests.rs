@@ -197,3 +197,76 @@ fn books_count_words_found_in_two_books_each_book_the_same() {
     assert!(short.read(dir.path()).is_err());
     assert!(source_named("gutenberg", "es").is_some());
 }
+
+#[test]
+fn gutenberg_header_and_licence_are_left_out() {
+    use allreads_core::text::blocks::{Block, BlockKind, Span, Style};
+    let block = |text: &str| Block {
+        kind: BlockKind::Paragraph,
+        spans: vec![Span {
+            text: text.into(),
+            style: Style::default(),
+        }],
+    };
+    let texts = |chapters: &[Vec<Block>]| -> Vec<Vec<String>> {
+        chapters
+            .iter()
+            .map(|c| c.iter().map(Block::text).collect())
+            .collect()
+    };
+    let book = vec![
+        vec![
+            block("The Project Gutenberg eBook of Doña Perfecta"),
+            block("*** START OF THE PROJECT GUTENBERG EBOOK DOÑA PERFECTA ***"),
+            block("Capítulo primero"),
+        ],
+        vec![block("Era una mañana.")],
+        vec![
+            block("Fin."),
+            block("*** END OF THE PROJECT GUTENBERG EBOOK DOÑA PERFECTA ***"),
+            block("Updated editions will replace the previous one."),
+        ],
+    ];
+    assert_eq!(
+        texts(&gutenberg_text(book)),
+        [
+            vec!["Capítulo primero"],
+            vec!["Era una mañana."],
+            vec!["Fin."]
+        ]
+    );
+    // A book without the lines is kept whole.
+    let plain = vec![vec![block("Hola."), block("Adiós.")]];
+    assert_eq!(texts(&gutenberg_text(plain)), [vec!["Hola.", "Adiós."]]);
+}
+
+#[test]
+fn readers_with_english_notes_are_recognised() {
+    use allreads_core::word_tally::BookWord;
+    let words = |pairs: &[(&str, u32)]| -> HashMap<String, BookWord> {
+        pairs
+            .iter()
+            .map(|(key, count)| {
+                (
+                    (*key).to_string(),
+                    BookWord {
+                        count: *count,
+                        lemma_key: None,
+                        is_name: false,
+                    },
+                )
+            })
+            .collect()
+    };
+    // 4 % "the", "and" and "of": a Spanish reader for English students.
+    assert!(mostly_english_notes(
+        &words(&[("the", 20), ("of", 10), ("and", 10), ("casa", 960)]),
+        1_000
+    ));
+    // A novel with a stray English phrase.
+    assert!(!mostly_english_notes(
+        &words(&[("the", 2), ("casa", 998)]),
+        1_000
+    ));
+    assert!(!mostly_english_notes(&words(&[]), 0));
+}

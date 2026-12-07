@@ -150,13 +150,16 @@ With readings stored once, the French dictionary is about 11 MB to download and 
 |---|---|---|---|
 | `Lexique` (Lexique 3, New, Pallier et al.) | French | Forms with their dictionary forms; frequencies from books and film subtitles, averaged | CC BY-SA 4.0 |
 | `FrequencyWords` (Hermit Dave, OpenSubtitles 2018) | 60+ | Forms only, from film subtitles; dictionary forms come from the dictionary's own "form of" links | CC BY-SA 4.0 |
+| `Books` (`gutenberg`: a folder of EPUBs, Project Gutenberg's in CI) | any | Forms only, counted with the app's own rules; each book weighs the same (its shares averaged), a word must be in 2 books, names are left out, and so are Gutenberg's English header and licence (only the text between the "*** START OF" and "*** END OF" lines counts) and readers with English notes (1 % or more "the", "and", "of") | public domain books |
 
 `add_frequencies`:
 - keeps only words the dictionary knows (which also drops names and typos);
 - ranks dictionary forms by the summed frequency of their forms;
 - writes `frequency` (up to 50,000 ranked dictionary forms) and `frequency_form` into the dictionary file, plus `frequency_source` in `meta`.
 
-Whatever the source, the tables are the same, so the app never depends on the provider. A new provider is one more `FrequencySource`. In CI, French uses Lexique (downloaded from lexique.org) and every other language FrequencyWords' 50,000-word list. On the real data, French has 37,860 ranked dictionary forms with 125,374 word forms.
+Whatever the source, the tables are the same, so the app never depends on the provider. A new provider is one more `FrequencySource`. Several sources can be given (`--frequencies` and `--frequency-source` repeated); their frequencies are averaged and the stored source name joins theirs with " + ". In CI, French uses Lexique (downloaded from lexique.org); every other language averages FrequencyWords' 50,000-word list with 300 Gutenberg books spread over the catalog in the language (`gutenberg_sample.py`, downloaded from the pglaf mirror with a pause, about 15 minutes a language).
+
+**Why books too:** subtitles alone push spoken words up and literary ones down, so the vocabulary check's cut-off was off for a reader of novels. Measured on Spanish (2026-12-07, ranks from subtitles → mixed): *semblante* 14,314 → 2,496, *hidalgo* 16,407 → 3,400, *murmurar* 7,998 → 1,466, *rostro* 1,626 → 684; *corten* (cut!) 4,000 → 6,958, *okay* 2,038 → 3,970, *definitivamente* 1,202 → 2,003; *casa* 99 → 98. Ranked words went from 17,369 to 34,495, so every band of the check is filled. On the real data, French has 37,860 ranked dictionary forms with 125,374 word forms.
 
 To add frequencies to an existing dictionary by hand:
 
