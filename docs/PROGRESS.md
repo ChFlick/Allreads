@@ -156,6 +156,6 @@ Merged into `main` on 2026-11-27 after a code review (fixes: Get cleans up after
 - [x] xz downloads: the core unpacks xz (and still gzip), the workflows pack with a 32 MiB window, build stamps carry the time, the manifest keeps other languages. CI builds liblzma for all Android ABIs.
 - [x] Definitions in the book's language: `dictgen --definitions` (fr-fr 22 MB installed, 6.3 MB download; de-de 12.6 / 3.8 MB), the Dictionaries workflow's `definitions` input, `lookup_word` returns them, the drawer shows them (screenshot `wordDrawerDefinitions`).
 - [x] Spanish: text rules (¿ ¡, abbreviations, quotes), whole-word old spellings, pronoun forms' dictionary form in dictgen, Book lists with `es`.
-- [ ] Run the Dictionaries workflow with languages `fr de es` and definitions `fr de es`.
+- [x] Dictionaries published with `fr de es` and definitions `fr de es` (2026-12-07, download / installed): fr-en 7.6 / 29.9 MB, de-en 8.4 / 32.6 MB, es-en 10.5 / 57.3 MB; fr-fr 6.4 / 22.6 MB, de-de 3.8 / 12.6 MB, es-es 3.9 / 13.7 MB (61,308 entries). The cleanup of the old `.gz` files lacked `LANGUAGES` in its step; fixed, and the two old files deleted by hand.
 - [ ] Phone check: install a dictionary (xz), definitions in the drawer with translations hidden and shown, a Spanish book (sentences, "dámelo", "fué", a card with "la casa · las casas").
 

@@ -132,6 +132,7 @@ jobs:
 
       - name: Publish to the dictionaries release
         env:
+          LANGUAGES: ${{ inputs.languages }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
