@@ -50,7 +50,7 @@ pub struct LanguageRules {
     elisions: Vec<(String, Option<String>)>,
     substitutions: Vec<(String, String)>,
     /// Old spellings tried in order when a word is not in the dictionary,
-    /// lower-case (`ß` → `ss`, `th` → `t`).
+    /// lower-case (`ß` → `ss`, `th` → `t`). `^…$` matches the whole word only.
     old_spellings: Vec<(String, String)>,
     /// Particles of separable verbs, lower-case (German `an`, `auf`).
     pub(crate) separable_particles: Vec<String>,
@@ -133,10 +133,18 @@ impl LanguageRules {
         let mut candidates: Vec<String> = Vec::new();
         let mut current = key.to_string();
         for (old, new) in &self.old_spellings {
-            if old.is_empty() || !current.contains(old.as_str()) {
+            // `^á$` matches only the whole word: Spanish "á" (to) is "a", but
+            // "está" keeps its accent.
+            if let Some(word) = old.strip_prefix('^').and_then(|o| o.strip_suffix('$')) {
+                if current != word {
+                    continue;
+                }
+                current.clone_from(new);
+            } else if old.is_empty() || !current.contains(old.as_str()) {
                 continue;
+            } else {
+                current = current.replace(old.as_str(), new);
             }
-            current = current.replace(old.as_str(), new);
             if current != key && !candidates.contains(&current) {
                 candidates.push(current.clone());
             }
@@ -282,6 +290,16 @@ mod tests {
         assert_eq!(rules.modern_spellings("seyn"), ["sein"]);
         assert!(rules.modern_spellings("haus").is_empty());
         assert!(test_rules::builtin("fr").modern_spellings("daß").is_empty());
+    }
+
+    #[test]
+    fn spanish_old_spellings_match_whole_words() {
+        let rules = test_rules::builtin("es");
+        assert_eq!(rules.modern_spellings("fué"), ["fue"]);
+        assert_eq!(rules.modern_spellings("á"), ["a"]);
+        // Only the whole word: "está" and "fuéramos" are modern spellings.
+        assert!(rules.modern_spellings("está").is_empty());
+        assert!(rules.modern_spellings("fuéramos").is_empty());
     }
 
     #[test]

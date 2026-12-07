@@ -119,6 +119,10 @@ fn ends_sentence(before: &str, mark: &str, after: &str, rules: &LanguageRules) -
     if before.is_empty() {
         return false;
     }
+    // A dialogue dash, bracket or quote in front ("—Sr.", "(pág.") is not
+    // part of the abbreviation.
+    let word = before.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let before = if word.is_empty() { before } else { word };
     let is_number = before.chars().all(|c| c.is_ascii_digit());
     if is_number && before.len() < 3 {
         return false;
@@ -299,5 +303,43 @@ mod tests {
     fn text_without_an_end_mark_is_one_sentence() {
         assert_eq!(sentences("Pas de point", "fr"), ["Pas de point"]);
         assert!(sentences("", "fr").is_empty());
+    }
+
+    #[test]
+    fn spanish_questions_dialogue_and_abbreviations() {
+        assert_eq!(
+            sentences("¿Vienes? Sí, voy ahora.", "es"),
+            ["¿Vienes?", " Sí, voy ahora."]
+        );
+        assert_eq!(
+            sentences("—Hola —dijo él—. ¿Qué tal estás?", "es"),
+            ["—Hola —dijo él—.", " ¿Qué tal estás?"]
+        );
+        assert_eq!(
+            sentences("Lo vimos en la pág. 5 del libro. Era bueno.", "es"),
+            ["Lo vimos en la pág. 5 del libro.", " Era bueno."]
+        );
+        assert_eq!(
+            sentences("D. Quijote salió. Dña. María lo vio.", "es"),
+            ["D. Quijote salió.", " Dña. María lo vio."]
+        );
+        assert_eq!(
+            sentences("«¡Qué noche!», dijo. Luego calló.", "es"),
+            ["«¡Qué noche!», dijo.", " Luego calló."]
+        );
+        assert_eq!(
+            sentences("¡Ay! ¡Qué dolor!", "es"),
+            ["¡Ay!", " ¡Qué dolor!"]
+        );
+        // "Ud?" is not the abbreviation "Ud.".
+        assert_eq!(
+            sentences("¿Y Ud? Yo me quedo.", "es"),
+            ["¿Y Ud?", " Yo me quedo."]
+        );
+        // An abbreviation after a dialogue dash or a bracket.
+        assert_eq!(
+            sentences("—Sr. Gómez, venga. (pág. 5) Era bueno.", "es"),
+            ["—Sr. Gómez, venga.", " (pág. 5) Era bueno."]
+        );
     }
 }

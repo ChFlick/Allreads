@@ -148,10 +148,18 @@ pub fn convert(entry: &KaikkiEntry, rules: &LanguageRules) -> (Option<Headword>,
             }
         }
         for lemma in &sense.form_of {
-            if lemma.word != entry.word {
+            // Spanish "decírselo" is a form of "decir combined with indirect
+            // object le/les and direct object lo": the verb is the first part.
+            let lemma = lemma
+                .word
+                .split(" combined with ")
+                .next()
+                .unwrap_or_default()
+                .trim();
+            if !lemma.is_empty() && lemma != entry.word {
                 links.push(FormLink {
                     key: key.clone(),
-                    lemma: lemma.word.clone(),
+                    lemma: lemma.to_string(),
                     pos: entry.pos.clone(),
                     tags: clean_tags(&sense.tags),
                     source: FormSource::Sense,
@@ -369,5 +377,30 @@ mod tests {
                  "tags": ["form-of"], "form_of": [{"word": "lire"}]}]}"#,
         );
         assert_eq!(definitions(&form, &rules), None);
+    }
+
+    #[test]
+    fn a_verb_with_pronouns_attached_is_a_form_of_the_verb() {
+        let rules = LanguageRules::new(
+            &allreads_core::presets::builtin_presets()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.code == "es")
+                .unwrap(),
+        )
+        .unwrap();
+        let decirselo = noun(
+            r#"{"word": "decírselo", "pos": "verb", "lang_code": "es", "senses": [
+                {"glosses": ["infinitive of decir combined with indirect object le/les and direct object lo"],
+                 "tags": ["form-of", "infinitive"],
+                 "form_of": [{"word": "decir combined with indirect object le/les and direct object lo"}]}]}"#,
+        );
+        let (headword, links) = convert(&decirselo, &rules);
+        assert!(headword.is_none());
+        assert_eq!(links.len(), 1);
+        assert_eq!(
+            (links[0].key.as_str(), links[0].lemma.as_str()),
+            ("decírselo", "decir")
+        );
     }
 }

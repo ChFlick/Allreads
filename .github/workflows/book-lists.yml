@@ -18,7 +18,7 @@ on:
       language:
         description: "Language of the list"
         type: choice
-        options: [fr, de]
+        options: [fr, de, es]
         default: fr
       download_hours:
         description: "Hours to spend downloading books not counted yet (0: only rebuild the list)"
@@ -70,10 +70,10 @@ jobs:
             fr)
               curl -fsSL --retry 3 -o feed.xml "https://ws-export.wmcloud.org/opds/fr/Bon_pour_export.xml"
               target/release/wikisource --feed feed.xml --output books.jsonl ;;
-            de)
+            de|es)
               curl -fsSL --retry 3 -A "AllreadsCatalogBuilder/0.1 (https://github.com/${GITHUB_REPOSITORY})" \
                 -o pg_catalog.csv.gz "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz"
-              python3 .github/scripts/gutenberg_books.py pg_catalog.csv.gz de books.jsonl ;;
+              python3 .github/scripts/gutenberg_books.py pg_catalog.csv.gz "$LANG_CODE" books.jsonl ;;
             *) echo "no book source for $LANG_CODE" >&2; exit 1 ;;
           esac
 

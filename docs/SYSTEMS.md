@@ -130,6 +130,16 @@ With readings stored once, the French dictionary is about 11 MB to download and 
 - **Nouns:** dictionaries built from 2026-12-05 have a `noun` table (gender from the headword line, plural from the forms). The drawer shows "das Haus · die Häuser", and so do cards (see AnkiDroid).
 - **Book list:** from Project Gutenberg's catalog (German Wikisource has no export feed); see Find a book.
 
+### Spanish
+
+- **Sentences:** ¿ and ¡ open a sentence and are not ends; the preset lists Spanish abbreviations (Sr., Sra., Dña., Ud., Vd., pág., núm. …). Dialogue with the dash (—Hola —dijo él—.) stays one sentence. Quotes `«»`, `“”`, `‘’`.
+- **Forms:** the English Wiktionary lists verbs with pronouns attached as forms ("dámelo" → dar, "hablándole" → hablar, "vámonos" → ir), so no rule is needed; dictgen keeps only the verb from links like "decir combined with indirect object le/les and direct object lo".
+- **Old spellings:** 19th-century accents on one-letter and short words (fué, dió, vió, á, é, ó). These rules match whole words only (`^á$=a` in `old_spellings`), so "está" keeps its accent. Wiktionary already lists many of them.
+- **Case:** as French: a capitalised common word at a sentence start is saved small.
+- **Nouns:** article and plural on cards ("la casa · las casas"), from the same `noun` table.
+- **Book list:** from Project Gutenberg's catalog, like German (Spanish Wikisource has no export feed either).
+- Dictionary measured 2026-12-07: 124,487 entries, 1.19 million forms (most are verbs with pronouns), 17,369 ranked words; 57 MB installed, 10.5 MB to download.
+
 ## Word frequencies and the vocabulary check
 
 ### Frequency data

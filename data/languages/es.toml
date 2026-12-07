@@ -3,8 +3,10 @@ name = "Spanish"
 code = "es"
 # The full Latin range, so loanwords like "Café" or "naïv" stay whole.
 word_characters = "a-zA-ZÀ-ÖØ-öø-ȳẞ"
-sentence_end_chars = ".!?:;¿¡"
-sentence_exceptions = "[A-Z].|Sr.|Sra.|Dr."
+# ¿ and ¡ open a sentence, so they are not ends.
+sentence_end_chars = ".!?:;"
+# A pattern: the dots are escaped so that "Ud?" and "Ud!" still end a sentence.
+sentence_exceptions = '[A-Z]\.|Sr\.|Sra\.|Srta\.|Sres\.|Dr\.|Dra\.|Dña\.|Ud\.|Uds\.|Vd\.|Vds\.|pág\.|págs\.|núm\.|art\.|cap\.|vol\.|aprox\.|ej\.|Excmo\.|Ilmo\.|Avda\.'
 character_substitutions = "´='|`='|’='|‘='|...=…|..=‥"
 rtl = false
 remove_spaces = false
@@ -14,3 +16,6 @@ dictionary_url = "https://es.wiktionary.org/wiki/{term}"
 translator_url = "https://translate.google.com/?ie=UTF-8&sl=es&tl=en&text={term}"
 # Articles stripped from the start of imported words ("le chat" → "chat").
 articles = "el|la|los|las|un|una|unos|unas|lo"
+quotes = "«»|“”|‘’"
+# 19th-century spellings, whole words only (Gutenberg's Spanish books): fué, dió, á.
+old_spellings = "^fué$=fue|^fuí$=fui|^dió$=dio|^vió$=vio|^dí$=di|^ví$=vi|^á$=a|^é$=e|^ó$=o|^ú$=u"
