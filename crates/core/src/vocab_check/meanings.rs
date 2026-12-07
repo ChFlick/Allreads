@@ -22,16 +22,17 @@ pub struct MeaningQuestion {
     pub right: usize,
 }
 
-/// Meanings that only point at another word ("misspelling of Sra."), no use as a choice.
-const POINTERS: [&str; 10] = [
-    "misspelling",
-    "abbreviation",
-    "alternative",
+/// Meanings that only point at another word ("misspelling of Sra."), no use
+/// as a choice. Matched where a word starts, so "platform of" or a plain
+/// "alternative" is still a meaning.
+const POINTERS: [&str; 9] = [
+    "misspelling of",
+    "abbreviation of",
     "spelling of",
     "form of",
     "plural of",
-    "initialism",
-    "acronym",
+    "initialism of",
+    "acronym of",
     "short for",
     "synonym of",
 ];
@@ -133,7 +134,8 @@ impl VocabCheck {
     ) -> Option<MeaningQuestion> {
         let word = self.ranked.get(rank)?.clone();
         let own = meaning(&word)?;
-        let right = usable(own.meanings.first()?)?;
+        // The first meaning that makes a choice ("plural of …" before it is skipped).
+        let right = own.meanings.iter().find_map(|m| usable(m))?;
         // Every meaning of the word, so no wrong choice is one of them.
         let mut taken: Vec<String> = own.meanings.iter().flat_map(|m| content_words(m)).collect();
         let mut wrong: Vec<String> = Vec::new();
@@ -157,7 +159,7 @@ impl VocabCheck {
             if theirs.part_of_speech != own.part_of_speech {
                 continue;
             }
-            let Some(choice) = theirs.meanings.first().and_then(|m| usable(m)) else {
+            let Some(choice) = theirs.meanings.iter().find_map(|m| usable(m)) else {
                 continue;
             };
             let words = content_words(&choice);
@@ -185,10 +187,20 @@ impl VocabCheck {
 /// only a pointer to another word.
 pub(super) fn usable(meaning: &str) -> Option<String> {
     let lower = meaning.to_lowercase();
-    if POINTERS.iter().any(|p| lower.contains(p)) {
+    if POINTERS.iter().any(|p| starts_word_at(&lower, p)) {
         return None;
     }
     Some(short_meaning(meaning)).filter(|m| !m.is_empty())
+}
+
+/// Whether `phrase` is in `text` where a word starts (not inside "platform").
+fn starts_word_at(text: &str, phrase: &str) -> bool {
+    text.match_indices(phrase).any(|(at, _)| {
+        !text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphabetic)
+    })
 }
 
 /// A meaning short enough for a choice: without remarks in brackets, up to

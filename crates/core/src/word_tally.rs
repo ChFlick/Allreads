@@ -61,11 +61,12 @@ pub fn count_book(
     language_code: &str,
     lookup: Lookup,
 ) -> Result<HashMap<String, BookWord>, CountError> {
-    let mut blocks = Vec::with_capacity(chapters);
+    // Chapter by chapter, so only one chapter's text is in memory at a time.
+    let mut tally = Tally::new(language_code);
     for index in 0..chapters {
-        blocks.push(book.chapter_blocks(index)?);
+        tally.add_chapter(&parse_blocks(&book.chapter_blocks(index)?, rules));
     }
-    count_chapters(&blocks, rules, language_code, lookup)
+    Ok(tally.finish(lookup, rules)?)
 }
 
 /// Counts the words of chapters given as their blocks, as [`count_book`]

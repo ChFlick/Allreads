@@ -1,5 +1,6 @@
 package io.github.chflick.allreads.ui.vocab
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.VocabAnswer
@@ -41,11 +42,22 @@ class VocabQuiz(
         return waiting.firstOrNull()
     }
 
-    /** The meaning question to ask now, once [current] is null; null when the check is over. */
+    /**
+     * The meaning question to ask now, once [current] is null; null when the
+     * check is over. The meaning step is optional: if its questions cannot be
+     * made, the check goes straight to the result instead of failing.
+     */
     suspend fun currentMeaning(): VocabMeaningQuestion? {
         val asking = meanings ?: run {
             send()
-            ArrayDeque(meaningQuestions(session)).also { meanings = it }
+            val questions = try {
+                meaningQuestions(session)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            ArrayDeque(questions).also { meanings = it }
         }
         return asking.firstOrNull()
     }

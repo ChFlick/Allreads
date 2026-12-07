@@ -81,8 +81,14 @@ jobs:
                   || { echo "failed: $id" >&2; rm -f "books-$code/$id.epub"; }
                 sleep 1
               done < "sample-$code.txt"
-              echo "$(ls "books-$code" | wc -l) books downloaded for $code"
-              extra=(--frequencies "books-$code" --frequency-source gutenberg)
+              books=$(find "books-$code" -name '*.epub' | wc -l)
+              echo "$books books downloaded for $code"
+              # Gutenberg down: subtitles alone, rather than no dictionary for every language.
+              if [ "$books" -ge 50 ]; then
+                extra=(--frequencies "books-$code" --frequency-source gutenberg)
+              else
+                echo "::warning::only $books Gutenberg books for $code; ranking by subtitles alone"
+              fi
             fi
             target/release/allreads-dictgen --input "extract-$code.jsonl.gz" --language "$code" \
               --output "out/$code-en.sqlite" --built "$built" \
@@ -120,7 +126,7 @@ jobs:
             echo '{}' > published.json
           fi
           python3 - "$built" <<'PY'
-          import glob, hashlib, json, os, sys
+          import glob, hashlib, json, os, sqlite3, sys
           built = sys.argv[1]
           base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/dictionaries"
           entries = []
@@ -138,8 +144,14 @@ jobs:
                   "sha256": hashlib.sha256(open(xz, "rb").read()).hexdigest(),
               }
               if target == "en":
-                  # The word-frequency source added by dictgen, for the vocabulary check.
-                  entry["frequencies"] = "Lexique 3" if code == "fr" else "FrequencyWords + Project Gutenberg"
+                  # The word-frequency sources dictgen added, for the vocabulary check.
+                  meta = sqlite3.connect(f"out/{pair}.sqlite").execute(
+                      "SELECT value FROM meta WHERE key = 'frequency_source'").fetchone()
+                  used = meta[0] if meta else ""
+                  names = [label for word, label in [("Lexique", "Lexique 3"), ("FrequencyWords", "FrequencyWords"),
+                                                     ("Gutenberg", "Project Gutenberg")] if word in used]
+                  if names:
+                      entry["frequencies"] = " + ".join(names)
               entries.append(entry)
           published = json.load(open("published.json"))
           built_pairs = {e["pair"] for e in entries}

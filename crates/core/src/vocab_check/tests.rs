@@ -490,6 +490,14 @@ fn meanings_are_shortened_for_choices() {
     assert_eq!(short_meaning("(archaic)"), "");
     assert_eq!(usable("misspelling of Sra."), None);
     assert_eq!(usable("plural of casa"), None);
+    assert_eq!(usable("alternative form of Sra."), None);
+    // Real meanings that only look like pointers.
+    assert_eq!(usable("alternative"), Some("alternative".into()));
+    assert_eq!(usable("abbreviation"), Some("abbreviation".into()));
+    assert_eq!(
+        usable("the platform of a station"),
+        Some("the platform of a station".into())
+    );
     assert_eq!(usable("(figuratively) dream"), Some("dream".into()));
 }
 
