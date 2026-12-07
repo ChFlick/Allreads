@@ -306,7 +306,7 @@ Steps, each with its check:
 4. **App: the check.** A card on first run and an entry in Settings, the test screen, the result with its count, and undo. **Done when** screenshots show the screens and a JVM test runs a check against the real core.
 5. **Phone check.**
 
-### Vocabulary check: meanings and book frequencies (planned 2026-12-07)
+### Vocabulary check: meanings and book frequencies (planned and merged 2026-12-07)
 
 **Why.** Made-up words catch guessing, but not a reader who honestly recognises a word without knowing what it means, the most common error in yes/no tests. And German and Spanish are ranked by film subtitles only, which pushes spoken words up ("corten", cut!, at rank 4,000 in Spanish; "definitivamente" at 1,200) and literary ones down, so the cut-off is off for a reader of novels.
 
