@@ -8,9 +8,18 @@
 //! stays high, with the accuracy it expects. It aims at few wrong marks
 //! rather than many marks: words answered "no" are never marked.
 //!
+//! After the yes/no rounds, a few words answered "yes" near the cut-off are
+//! asked again as meaning questions (see [`VocabCheck::meaning_questions`]),
+//! which catch a reader who recognises words without knowing them. They can
+//! only lower what is marked.
+//!
 //! The check only needs dictionary forms ordered by frequency; where they
 //! come from (Lexique, `FrequencyWords`, …) is the dictionary builder's
 //! business.
+
+mod meanings;
+
+pub use meanings::{short_meaning, MeaningQuestion, WordMeaning};
 
 /// Frequency bands by rank (0 is the most common word), from the very common
 /// to the rare. Narrow at the top, where a reader's knowledge changes fastest.
@@ -46,6 +55,18 @@ const MORE_LEVEL: f64 = 0.85;
 const YES_TRUSTED: f64 = 0.9;
 /// How often a reader is taken to say "no" to a word they know (a slip).
 const SLIP: f64 = 0.03;
+/// Meaning questions asked after the yes/no rounds.
+const MEANING_QUESTIONS: usize = 6;
+/// Fewer askable words than this, and the meaning step is skipped.
+const MIN_MEANING_QUESTIONS: usize = 3;
+/// How often a reader who knows a word picks its meaning (the right choice
+/// can be a sense they do not think of first).
+const KNOWN_PICKS_RIGHT: f64 = 0.95;
+/// Right picks added to the meaning answers before scoring, so one miss in
+/// six (a slip, or a sense the reader did not think of) weighs less.
+const MEANING_PRIOR: f64 = 2.0;
+/// The chance of a lucky pick among the four choices.
+const LUCKY_PICK: f64 = 0.25;
 
 /// A word to ask about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +127,8 @@ pub struct VocabCheck {
     answers: Vec<(usize, bool)>,
     /// Answers to made-up words.
     made_up_answers: Vec<bool>,
+    /// Answers to meaning questions: rank and whether the right meaning was picked.
+    meaning_answers: Vec<(usize, bool)>,
 }
 
 impl VocabCheck {
@@ -124,6 +147,7 @@ impl VocabCheck {
             followed_up: false,
             answers: Vec::new(),
             made_up_answers: Vec::new(),
+            meaning_answers: Vec::new(),
         }
     }
 
@@ -167,6 +191,13 @@ impl VocabCheck {
             Some(rank) => self.answers.push((rank, yes)),
             None => self.made_up_answers.push(yes),
         }
+    }
+
+    /// Records the answer to a meaning question from
+    /// [`VocabCheck::meaning_questions`]: `right` when the reader picked the
+    /// right meaning ("I don't know" is not right).
+    pub fn answer_meaning(&mut self, rank: usize, right: bool) {
+        self.meaning_answers.push((rank, right));
     }
 
     /// What the answers so far say, with the choices of words to mark.
@@ -254,8 +285,11 @@ impl VocabCheck {
             .map(|rank| rank < choice.up_to_rank)
             .collect();
         for &(rank, yes) in &self.answers {
+            let yes = yes && self.meaning_right(rank) != Some(false);
+            let shown_known = self.meaning_right(rank) == Some(true);
             if let Some(slot) = marked.get_mut(rank) {
-                *slot = yes && (*slot || self.yes_is_real(&curve, rank) >= YES_TRUSTED);
+                *slot =
+                    yes && (*slot || shown_known || self.yes_is_real(&curve, rank) >= YES_TRUSTED);
             }
         }
         marked
@@ -282,16 +316,7 @@ impl VocabCheck {
     /// More words in the band where the fitted chance falls below the safe
     /// level, and the band before it: that is where the cut-off is decided.
     fn follow_up_words(&mut self) -> Vec<CheckWord> {
-        let curve = self.curve(self.false_yes());
-        let crossing = curve
-            .iter()
-            .position(|p| p.is_some_and(|p| p < SAFE_LEVEL))
-            .unwrap_or_else(|| curve.iter().rposition(Option::is_some).unwrap_or(0));
-        let bands = if crossing == 0 {
-            vec![0]
-        } else {
-            vec![crossing - 1, crossing]
-        };
+        let bands = self.edge_bands();
         let per_band = FOLLOW_UP / bands.len();
         let mut words: Vec<CheckWord> = bands
             .into_iter()
@@ -304,6 +329,21 @@ impl VocabCheck {
             words.insert(at, CheckWord { word, rank: None });
         }
         words
+    }
+
+    /// The band where the fitted chance of knowing a word falls below the
+    /// safe level, and the band before it: where the cut-off is decided.
+    fn edge_bands(&self) -> Vec<usize> {
+        let curve = self.curve(self.false_yes());
+        let crossing = curve
+            .iter()
+            .position(|p| p.is_some_and(|p| p < SAFE_LEVEL))
+            .unwrap_or_else(|| curve.iter().rposition(Option::is_some).unwrap_or(0));
+        if crossing == 0 {
+            vec![0]
+        } else {
+            vec![crossing - 1, crossing]
+        }
     }
 
     /// `count` words of a band not asked yet, in random order.
@@ -346,11 +386,37 @@ impl VocabCheck {
             .iter()
             .filter(|(rank, _)| (start..end).contains(rank));
         let (mut yes, mut asked) = (0, 0);
-        for (_, answer) in in_band {
+        for (rank, answer) in in_band {
             asked += 1;
-            yes += usize::from(*answer);
+            // A wrong meaning turns the "yes" into a "no".
+            yes += usize::from(*answer && self.meaning_right(*rank) != Some(false));
         }
         (yes, asked)
+    }
+
+    /// Whether the meaning question for the word at `rank` was answered
+    /// right; `None` if it was not asked.
+    fn meaning_right(&self, rank: usize) -> Option<bool> {
+        self.meaning_answers
+            .iter()
+            .find(|(asked, _)| *asked == rank)
+            .map(|(_, right)| *right)
+    }
+
+    /// What the meaning questions say: the first band they were asked in,
+    /// and the chance that a "yes" there and in rarer bands is real. From the
+    /// share of right picks (with [`MEANING_PRIOR`] right picks added),
+    /// corrected for lucky picks. `None` when none were asked.
+    fn meaning_evidence(&self) -> Option<(usize, f64)> {
+        let first_band = self
+            .meaning_answers
+            .iter()
+            .filter_map(|(rank, _)| band_of(*rank))
+            .min()?;
+        let right = self.meaning_answers.iter().filter(|(_, r)| *r).count() as f64;
+        let share = (right + MEANING_PRIOR) / (self.meaning_answers.len() as f64 + MEANING_PRIOR);
+        let real = ((share - LUCKY_PICK) / (KNOWN_PICKS_RIGHT - LUCKY_PICK)).clamp(0.0, 1.0);
+        Some((first_band, real))
     }
 
     /// The chance of knowing a word in each band, corrected for false "yes"
@@ -360,6 +426,7 @@ impl VocabCheck {
         let mut shares = Vec::new();
         let mut weights = Vec::new();
         let mut asked_bands = Vec::new();
+        let meanings = self.meaning_evidence();
         for band in 0..BANDS.len() {
             let (yes, asked) = self.band_counts(band);
             if asked == 0 {
@@ -368,11 +435,21 @@ impl VocabCheck {
             let hit = yes as f64 / asked as f64;
             // The usual correction for guessing: what is left of the hits once
             // the false-yes rate is taken out.
-            let corrected = if false_yes < 1.0 {
+            let mut corrected = if false_yes < 1.0 {
                 ((hit - false_yes) / (1.0 - false_yes)).max(0.0)
             } else {
                 0.0
             };
+            // From the band of the meaning questions on, a "yes" is only as
+            // real as the meanings showed: words picked right count in full,
+            // the other "yes" words at that chance. Only ever lower.
+            if let Some((first_band, real)) = meanings {
+                if band >= first_band {
+                    let shown = self.shown_known_in(band) as f64;
+                    let by_meaning = (shown + (yes as f64 - shown) * real) / asked as f64;
+                    corrected = corrected.min(by_meaning);
+                }
+            }
             shares.push(corrected);
             weights.push(asked as f64);
             asked_bands.push(band);
@@ -422,11 +499,27 @@ impl VocabCheck {
         let guess = (made_up_yes + 0.5) / (self.made_up_answers.len() as f64 + 1.0);
         let real = known * (1.0 - SLIP);
         let guessed = (1.0 - known) * guess;
-        if real + guessed > 0.0 {
+        let by_guessing = if real + guessed > 0.0 {
             real / (real + guessed)
         } else {
             0.0
+        };
+        // No more likely than the meaning questions showed, from their band on.
+        match self.meaning_evidence() {
+            Some((first_band, by_meaning)) if band_of(rank).is_some_and(|b| b >= first_band) => {
+                by_guessing.min(by_meaning)
+            }
+            _ => by_guessing,
         }
+    }
+
+    /// Words in `band` whose meaning the reader picked right.
+    fn shown_known_in(&self, band: usize) -> usize {
+        let (start, end) = BANDS[band];
+        self.meaning_answers
+            .iter()
+            .filter(|(rank, right)| *right && (start..end).contains(rank))
+            .count()
     }
 
     /// Marks words up to where the chance of knowing them falls below `level`.
@@ -471,6 +564,13 @@ impl VocabCheck {
             },
         }
     }
+}
+
+/// The band a rank falls in; `None` past the last band.
+fn band_of(rank: usize) -> Option<usize> {
+    BANDS
+        .iter()
+        .position(|&(start, end)| (start..end).contains(&rank))
 }
 
 /// Whether a word makes a sensible question: not a single letter or an
