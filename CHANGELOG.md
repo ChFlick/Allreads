@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0
+
+- German and Spanish: text rules, offline dictionaries from Wiktionary and book lists. German separable verbs, compounds and old spellings are understood, and cards show noun articles.
+- Dictionaries can show definitions in the book's language, and download smaller (xz).
+- Explain words, phrases and sentences with AI (OpenRouter or Google Gemini, with your own key), with fallback models and answers shown as they are written.
+- Sentence cards: each saved sentence becomes its own AnkiDroid note, with optional sentence audio. Words lists a word's forms and cards, and shows whether each card is in AnkiDroid.
+- Forms belong to their word's family: setting a form's level sets the family's.
+- Listen to the whole book sentence after sentence, with your phone's voices, ElevenLabs, Gradium, MiniMax, Cartesia, OpenRouter or a local speech server.
+- The vocabulary check asks a few meaning questions, so a word you only recognise isn't marked as known. German and Spanish word frequencies now mix subtitles with public-domain books from Project Gutenberg.
+
 ## 1.0.0
 
 The first release. Allreads is an Android reader for learning a language from real books, with your words kept on your phone and flashcards in AnkiDroid.
