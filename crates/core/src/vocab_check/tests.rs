@@ -212,12 +212,12 @@ fn simulated_readers_get_at_least_97_percent_right_with_the_safe_choice() {
                 untrusted <= runs / 10,
                 "knows {known}: {untrusted} of {runs} runs not trusted"
             );
-            let trusted = f64::from(runs - untrusted);
+            let counted_runs = f64::from(runs - untrusted);
             let (accuracy, predicted, marked, asked) = (
-                accuracy / trusted,
-                predicted / trusted,
-                marked / trusted,
-                asked / trusted,
+                accuracy / counted_runs,
+                predicted / counted_runs,
+                marked / counted_runs,
+                asked / counted_runs,
             );
             assert!(
                 accuracy >= 0.97,
