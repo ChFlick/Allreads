@@ -1,0 +1,68 @@
+name: CodeQL
+
+# Code scanning with a manual Kotlin build: CodeQL's automatic build can't
+# build the app, because Gradle first builds the Rust library and generates
+# its Kotlin bindings. Replaces GitHub's default CodeQL setup, which must be
+# turned off in Settings → Code security for this workflow to upload results.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "27 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: rust
+            build-mode: none
+          - language: java-kotlin
+            build-mode: manual
+    steps:
+      - uses: actions/checkout@v6
+
+      - if: matrix.build-mode == 'manual'
+        uses: dtolnay/rust-toolchain@stable
+
+      - if: matrix.build-mode == 'manual'
+        uses: Swatinem/rust-cache@v2
+
+      - if: matrix.build-mode == 'manual'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - if: matrix.build-mode == 'manual'
+        uses: gradle/actions/setup-gradle@v6
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      # Compiling the Kotlin only needs the host build of the Rust library
+      # (for the bindings), not the NDK.
+      - if: matrix.build-mode == 'manual'
+        name: Build the Kotlin
+        working-directory: android
+        run: ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --no-daemon --no-build-cache --rerun-tasks
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
