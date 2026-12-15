@@ -16,6 +16,10 @@ use serde::Deserialize;
 
 use crate::import::{CardProgress, ImportSource, SourceNote};
 
+/// Largest collection database we unpack. A large Anki collection is a few
+/// hundred MB.
+const MAX_COLLECTION_BYTES: u64 = 1024 * 1024 * 1024;
+
 /// Why a deck file could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ApkgError {
@@ -40,6 +44,14 @@ impl From<zip::result::ZipError> for ApkgError {
 /// Returns `Invalid` for a file that is not a deck, and `Io` or `Sqlite` if it
 /// cannot be unpacked or read.
 pub fn read_apkg(path: &Path, work_dir: &Path) -> Result<Vec<ImportSource>, ApkgError> {
+    read_apkg_with_limit(path, work_dir, MAX_COLLECTION_BYTES)
+}
+
+fn read_apkg_with_limit(
+    path: &Path,
+    work_dir: &Path,
+    max_bytes: u64,
+) -> Result<Vec<ImportSource>, ApkgError> {
     let mut archive = zip::ZipArchive::new(fs::File::open(path)?)?;
     // The newest collection the file holds; newer exports keep an old-style
     // placeholder next to it.
@@ -57,11 +69,17 @@ pub fn read_apkg(path: &Path, work_dir: &Path) -> Result<Vec<ImportSource>, Apkg
         // Newest format: the database is zstd-compressed.
         ruzstd::decoding::StreamingDecoder::new(&mut entry)
             .map_err(|e| ApkgError::Invalid(e.to_string()))?
+            .take(max_bytes + 1)
             .read_to_end(&mut bytes)?;
     } else {
-        entry.read_to_end(&mut bytes)?;
+        (&mut entry).take(max_bytes + 1).read_to_end(&mut bytes)?;
     }
     drop(entry);
+    if bytes.len() as u64 > max_bytes {
+        return Err(ApkgError::Invalid(
+            "the deck's database is too large".into(),
+        ));
+    }
     fs::create_dir_all(work_dir)?;
     let database = work_dir.join("import-collection.sqlite");
     fs::write(&database, &bytes)?;
@@ -346,5 +364,13 @@ mod tests {
             read_apkg(&empty, dir.path()),
             Err(ApkgError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn a_collection_over_the_limit_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let apkg = zip_with(dir.path(), &[("collection.anki2", vec![0; 100])]);
+        let result = read_apkg_with_limit(&apkg, &dir.path().join("work"), 50);
+        assert!(matches!(result, Err(ApkgError::Invalid(_))));
     }
 }

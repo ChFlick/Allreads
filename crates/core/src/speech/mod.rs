@@ -145,9 +145,19 @@ pub(crate) fn http_agent() -> ureq::Agent {
         .into()
 }
 
+/// Largest voice reply we read. A long sentence is well under 5 MB of audio.
+const MAX_AUDIO_BYTES: u64 = 50 * 1024 * 1024;
+
 /// A finished response's status and body bytes.
 pub(crate) fn read(
     response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<(u16, Vec<u8>), SpeechError> {
+    read_with_limit(response, MAX_AUDIO_BYTES)
+}
+
+fn read_with_limit(
+    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    max_bytes: u64,
 ) -> Result<(u16, Vec<u8>), SpeechError> {
     let mut response = response.map_err(|e| SpeechError::Network(e.to_string()))?;
     let status = response.status().as_u16();
@@ -155,8 +165,12 @@ pub(crate) fn read(
     response
         .body_mut()
         .as_reader()
+        .take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| SpeechError::Network(e.to_string()))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(SpeechError::BadResponse("the audio is too large".into()));
+    }
     Ok((status, bytes))
 }
 
@@ -263,6 +277,15 @@ mod tests {
             language: "fr",
             context: "",
         }
+    }
+
+    #[test]
+    fn a_reply_over_the_limit_is_refused() {
+        let (url, server) = serve_once(200, "MORE THAN TEN BYTES");
+        let response = http_agent().get(&url).call();
+        let result = read_with_limit(response, 10);
+        assert!(matches!(result, Err(SpeechError::BadResponse(_))));
+        server.join().unwrap();
     }
 
     fn body_of(raw: &str) -> Value {
