@@ -95,14 +95,14 @@ class CloudSpeech(
         // Stopped, or asked for something else, while the audio was fetched: stay quiet.
         if (generation.get() != request) return
         try {
-            withContext(Dispatchers.Main) { play(path, rate, id) }
+            withContext(Dispatchers.Main) { play(path, rate, id, request) }
         } catch (unplayable: java.io.IOException) {
             // The file cannot be played (one cached by an older version, say): drop it and fetch it again, once.
             runCatching { java.io.File(path).delete() }
             val again = repository.speakToFile(service, key, input)
             if (generation.get() != request) return
             try {
-                withContext(Dispatchers.Main) { play(again, rate, id) }
+                withContext(Dispatchers.Main) { play(again, rate, id, request) }
             } catch (error: java.io.IOException) {
                 runCatching { java.io.File(again).delete() }
                 throw VoiceNotReady("the phone could not play the audio it sent (${error.message ?: unplayable.message ?: "unknown format"})")
@@ -148,7 +148,9 @@ class CloudSpeech(
         return Triple(service, key, SpeechInput(text, context, voice, model, language))
     }
 
-    private fun play(path: String, rate: Float, id: String) {
+    private fun play(path: String, rate: Float, id: String, request: Long) {
+        // stop() may have run while we switched to the main thread.
+        if (generation.get() != request) return
         release()
         val media = MediaPlayer()
         try {
