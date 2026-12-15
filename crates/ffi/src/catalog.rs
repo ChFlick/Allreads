@@ -6,7 +6,7 @@ use std::path::Path;
 use allreads_core::catalog::{self, Catalog, SavedLevels};
 
 use crate::app::App;
-use crate::error::{poisoned, AllreadsError};
+use crate::error::{lock, AllreadsError};
 use crate::records::{AvailableCatalog, CatalogBook, CatalogWord, InstalledCatalog};
 
 impl App {
@@ -16,7 +16,7 @@ impl App {
         language_code: &str,
         f: impl FnOnce(&Catalog) -> Result<T, AllreadsError>,
     ) -> Result<T, AllreadsError> {
-        let mut open = self.catalogs.lock().map_err(|_| poisoned())?;
+        let mut open = lock(&self.catalogs);
         if !open.contains_key(language_code) {
             let path =
                 catalog::installed_path(&self.catalogs_dir(), language_code).ok_or_else(|| {
@@ -91,10 +91,7 @@ impl App {
                 worth_learning: book.worth_learning,
             })
             .collect();
-        self.catalog_fits
-            .lock()
-            .map_err(|_| poisoned())?
-            .insert(language_code, listed);
+        lock(&self.catalog_fits).insert(language_code, listed);
         Ok(books)
     }
 
@@ -167,7 +164,7 @@ impl App {
     ) -> Result<InstalledCatalog, AllreadsError> {
         // Close an open copy, and hold the lock until the new file is in
         // place, so no other call opens the old file in between.
-        let mut open = self.catalogs.lock().map_err(|_| poisoned())?;
+        let mut open = lock(&self.catalogs);
         open.remove(&language_code);
         let info = catalog::install(
             Path::new(&download_path),
@@ -185,7 +182,7 @@ impl App {
     /// Returns `CatalogInvalid` for a bad language code, `Storage` if deleting fails.
     pub fn remove_catalog(&self, language_code: String) -> Result<bool, AllreadsError> {
         // Held until the file is gone, so no other call reopens it in between.
-        let mut open = self.catalogs.lock().map_err(|_| poisoned())?;
+        let mut open = lock(&self.catalogs);
         open.remove(&language_code);
         let removed = catalog::remove(&self.catalogs_dir(), &language_code)?;
         drop(open);

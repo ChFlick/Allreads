@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use allreads_core::arrange as core;
 
 use crate::app::App;
-use crate::error::AllreadsError;
+use crate::error::{lock, AllreadsError};
 use crate::records::{BookDifficulty, BookSummary, ChapterSummary, SavedTerm, WordStatus};
 
 /// How hard a book is for the reader, by its share of new words.
@@ -170,10 +170,7 @@ impl App {
         language_code: String,
         view: CatalogView,
     ) -> Result<Vec<i64>, AllreadsError> {
-        let fitted = self
-            .catalog_fits
-            .lock()
-            .map_err(|_| crate::error::poisoned())?
+        let fitted = lock(&self.catalog_fits)
             .get(&language_code)
             .cloned()
             .unwrap_or_default();
@@ -283,10 +280,7 @@ impl App {
         language_code: String,
         view: WordView,
     ) -> Result<WordArrangement, AllreadsError> {
-        let words = self
-            .listed_words
-            .lock()
-            .map_err(|_| crate::error::poisoned())?
+        let words = lock(&self.listed_words)
             .get(&language_code)
             .cloned()
             .unwrap_or_default();

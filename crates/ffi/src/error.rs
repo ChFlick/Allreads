@@ -1,5 +1,7 @@
 //! `AllreadsError`: every error Kotlin can see, and how core errors map to it.
 
+use std::sync::{Mutex, MutexGuard};
+
 use allreads_core::book::BookError;
 use allreads_core::db::DbError;
 use allreads_core::dictionary::DictionaryError;
@@ -252,9 +254,12 @@ impl From<allreads_core::speech::SpeechError> for AllreadsError {
     }
 }
 
-/// The error for a lock left poisoned by an earlier panic.
-pub(crate) fn poisoned() -> AllreadsError {
-    AllreadsError::Database {
-        reason: "a lock is poisoned after an earlier crash".into(),
-    }
+/// Locks `mutex`, recovering it if an earlier panic poisoned it. A panic
+/// rolls back any open database transaction and the other locks only hold
+/// caches, so the data behind the lock is still usable.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| {
+        mutex.clear_poison();
+        poisoned.into_inner()
+    })
 }

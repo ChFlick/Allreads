@@ -24,7 +24,7 @@ use allreads_core::translate::deepl::DeepL;
 use allreads_core::translate::{TranslateError, TranslationRequest, Translator};
 use allreads_core::word_tally;
 
-use crate::error::{poisoned, AllreadsError};
+use crate::error::{lock, AllreadsError};
 use crate::records::{
     saturate_u32, AnkiNote, AnkiNoteType, AppPreferences, AvailableDictionary, BookDifficulty,
     BookDifficultyOf, BookMeta, BookSummary, CardInput, Chapter, ChapterBlock, CompoundPart,
@@ -97,7 +97,7 @@ impl App {
         if self.needs_restart.load(Ordering::SeqCst) {
             return Err(AllreadsError::RestartNeeded);
         }
-        self.db.lock().map_err(|_| poisoned())
+        Ok(lock(&self.db))
     }
 
     /// Runs `f` on the language's `-en` dictionary, opening it on first use.
@@ -130,7 +130,7 @@ impl App {
         if !dictionary::valid_pair(&pair) {
             return Ok(None);
         }
-        let mut open = self.dictionaries.lock().map_err(|_| poisoned())?;
+        let mut open = lock(&self.dictionaries);
         if !open.contains_key(&pair) {
             let path = self.dictionaries_dir().join(format!("{pair}.sqlite"));
             if !path.is_file() {
@@ -239,7 +239,7 @@ impl App {
     /// The opened book for `book_id`, opening its file on first use.
     fn opened_book(&self, book_id: i64) -> Result<Arc<OpenedBook>, AllreadsError> {
         {
-            let mut books = self.open_books.lock().map_err(|_| poisoned())?;
+            let mut books = lock(&self.open_books);
             if let Some(position) = books.iter().position(|(id, _)| *id == book_id) {
                 // Move it to the end: it is now the most recently used.
                 let entry = books.remove(position);
@@ -275,7 +275,7 @@ impl App {
 
     /// Adds a book to the recently opened list, dropping the oldest past [`OPEN_BOOKS`].
     fn remember_open_book(&self, book_id: i64, book: Arc<OpenedBook>) -> Result<(), AllreadsError> {
-        let mut books = self.open_books.lock().map_err(|_| poisoned())?;
+        let mut books = lock(&self.open_books);
         books.retain(|(id, _)| *id != book_id);
         books.push((book_id, book));
         if books.len() > OPEN_BOOKS {
@@ -500,10 +500,7 @@ impl App {
                     .unwrap_or_default(),
             })
             .collect();
-        self.listed_words
-            .lock()
-            .map_err(|_| crate::error::poisoned())?
-            .insert(language_code, listed);
+        lock(&self.listed_words).insert(language_code, listed);
         Ok(terms
             .into_iter()
             .map(|term| {
@@ -1723,10 +1720,7 @@ impl App {
         pair: String,
     ) -> Result<InstalledDictionary, AllreadsError> {
         // Close an open copy first, so the new file is opened on next lookup.
-        self.dictionaries
-            .lock()
-            .map_err(|_| poisoned())?
-            .remove(&pair);
+        lock(&self.dictionaries).remove(&pair);
         let info = dictionary::install(
             Path::new(&download_path),
             &sha256,
@@ -1741,10 +1735,7 @@ impl App {
     /// # Errors
     /// Returns `DictionaryInvalid` for a bad pair name, `Storage` if deleting fails.
     pub fn remove_dictionary(&self, pair: String) -> Result<bool, AllreadsError> {
-        self.dictionaries
-            .lock()
-            .map_err(|_| poisoned())?
-            .remove(&pair);
+        lock(&self.dictionaries).remove(&pair);
         Ok(dictionary::remove(&self.dictionaries_dir(), &pair)?)
     }
 
@@ -1904,10 +1895,7 @@ impl App {
     pub fn delete_book(&self, book_id: i64) -> Result<(), AllreadsError> {
         let row = self.book_row(book_id)?;
         self.db()?.delete_book(book_id)?;
-        self.open_books
-            .lock()
-            .map_err(|_| poisoned())?
-            .retain(|(id, _)| *id != book_id);
+        lock(&self.open_books).retain(|(id, _)| *id != book_id);
         if let Some(cover) = &row.cover_path {
             self.remove_owned_file(Path::new(cover));
         }
@@ -2028,6 +2016,21 @@ mod tests {
 
     fn new_app(dir: &tempfile::TempDir) -> Arc<App> {
         App::new(dir.path().display().to_string()).expect("app opens")
+    }
+
+    #[test]
+    fn a_panic_while_the_database_is_locked_does_not_break_later_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_app(&dir);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = app.db().unwrap();
+            panic!("a bug while the database is locked");
+        }));
+        assert!(result.is_err());
+        assert!(app.db.is_poisoned());
+        // The next call works, and clears the poison.
+        assert!(app.db().is_ok());
+        assert!(!app.db.is_poisoned());
     }
 
     /// Copies a fixture into the app's data folder, as Kotlin's file picker would.
