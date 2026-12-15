@@ -27,7 +27,7 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - `open_chapter` reads every saved word's status per chapter (`crates/ffi/src/app.rs:960`, `crates/core/src/db/chapter_cache.rs:69`). Measure with ~20k words first.
 - `crates/ffi/src/app.rs` is 3.7k lines; split by feature. L.
 
-- `ApiKeyStore.secretKey()` generates a new Keystore key whenever `getEntry` returns null; a passing Keystore glitch there would make every saved key unreadable. Found while reviewing 001. S.
+- `ApiKeyStore.secretKey()` generates a new Keystore key whenever `getEntry` returns null; a passing Keystore glitch there would make every saved key unreadable. Found while reviewing 001. S. **Fixed directly on main, 2026-12-15** (`existingKey()` never creates a key; `newKey()` only when saving).
 
 ## Findings considered and rejected
 

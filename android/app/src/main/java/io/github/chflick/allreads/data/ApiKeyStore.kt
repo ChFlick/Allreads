@@ -116,7 +116,9 @@ class ApiKeyStore(context: Context) {
         return try {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, bytes, 0, IV_SIZE))
+            // No AES key at all: what was saved can never be decrypted.
+            val secret = existingKey() ?: return Stored.Lost
+            cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, bytes, 0, IV_SIZE))
             Stored.Key(String(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE), Charsets.UTF_8))
         } catch (error: Exception) {
             outcomeOf(error)
@@ -126,7 +128,7 @@ class ApiKeyStore(context: Context) {
     /** Encrypts and stores [key] under [name]; returns its last four characters, stored under [hintName]. */
     private fun write(name: String, hintName: String, key: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        cipher.init(Cipher.ENCRYPT_MODE, existingKey() ?: newKey())
         val stored = cipher.iv + cipher.doFinal(key.trim().toByteArray(Charsets.UTF_8))
         val hint = key.trim().takeLast(4)
         prefs.edit()
@@ -136,9 +138,19 @@ class ApiKeyStore(context: Context) {
         return hint
     }
 
-    private fun secretKey(): SecretKey {
+    /**
+     * The AES key in the Keystore, or null if there is none (e.g. on a new
+     * phone). Never creates one, so a passing Keystore glitch can't replace
+     * the key and make every saved key unreadable.
+     */
+    private fun existingKey(): SecretKey? {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val present = keyStore.containsAlias(ALIAS)
+        return keyIfPresent(present) { (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey }
+    }
+
+    /** A new AES key in the Keystore. Only for saving, when [existingKey] found none. */
+    private fun newKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -171,6 +183,16 @@ internal sealed interface Stored {
 
     /** The Keystore failed this time; the saved key is kept and the next call can try again. */
     data object Unavailable : Stored
+}
+
+/**
+ * The Keystore's key: null when its alias is absent, the key when it can be
+ * read, and a [java.security.KeyStoreException] (kept, not lost) when the alias
+ * is there but the key can't be read this time.
+ */
+internal fun <K> keyIfPresent(present: Boolean, read: () -> K?): K? {
+    if (!present) return null
+    return read() ?: throw java.security.KeyStoreException("the API-key key could not be read")
 }
 
 /** Whether a failed decryption means the key is lost for good (bad tag, invalidated key, corrupt value) or may work later. */
