@@ -39,11 +39,16 @@ class ApiKeyStore(context: Context) {
     val aiKeyHints: StateFlow<Map<AiProviderChoice, String>> = _aiKeyHints.asStateFlow()
 
     /**
-     * The saved key, or null if there is none. A key that can no longer be
-     * decrypted (e.g. restored onto a new phone without its Keystore key) is
-     * removed, so the app asks for it again. Call off the main thread.
+     * The saved key, or null if there is none. A key is removed only when it
+     * can never be decrypted (e.g. restored onto a new phone without its
+     * Keystore key), so the app asks for it again. A passing Keystore error
+     * keeps it, and the next call can try again. Call off the main thread.
      */
-    fun deeplKey(): String? = read(DEEPL) ?: null.also { if (prefs.contains(DEEPL)) clearDeeplKey() }
+    fun deeplKey(): String? = when (val stored = read(DEEPL)) {
+        is Stored.Key -> stored.value
+        Stored.Lost -> null.also { clearDeeplKey() }
+        Stored.None, Stored.Unavailable -> null
+    }
 
     /** Encrypts and saves the key. Call off the main thread. */
     fun saveDeeplKey(key: String) {
@@ -66,8 +71,11 @@ class ApiKeyStore(context: Context) {
     val voiceKeyHints: StateFlow<Map<SpeechEngine, String>> = _voiceKeyHints.asStateFlow()
 
     /** [engine]'s key, as [deeplKey]. Call off the main thread. */
-    fun voiceKey(engine: SpeechEngine): String? =
-        read(voice(engine)) ?: null.also { if (prefs.contains(voice(engine))) clearVoiceKey(engine) }
+    fun voiceKey(engine: SpeechEngine): String? = when (val stored = read(voice(engine))) {
+        is Stored.Key -> stored.value
+        Stored.Lost -> null.also { clearVoiceKey(engine) }
+        Stored.None, Stored.Unavailable -> null
+    }
 
     fun saveVoiceKey(engine: SpeechEngine, key: String) {
         val hint = write(voice(engine), voiceHint(engine), key)
@@ -83,8 +91,11 @@ class ApiKeyStore(context: Context) {
     private fun voiceHint(engine: SpeechEngine) = "voice_${engine.storageId}_hint"
 
     /** [provider]'s AI key, as [deeplKey]. Call off the main thread. */
-    fun aiKey(provider: AiProviderChoice): String? =
-        read(ai(provider)) ?: null.also { if (prefs.contains(ai(provider))) clearAiKey(provider) }
+    fun aiKey(provider: AiProviderChoice): String? = when (val stored = read(ai(provider))) {
+        is Stored.Key -> stored.value
+        Stored.Lost -> null.also { clearAiKey(provider) }
+        Stored.None, Stored.Unavailable -> null
+    }
 
     fun saveAiKey(provider: AiProviderChoice, key: String) {
         val hint = write(ai(provider), aiHint(provider), key)
@@ -99,15 +110,17 @@ class ApiKeyStore(context: Context) {
     private fun ai(provider: AiProviderChoice) = "ai_${provider.storageId}"
     private fun aiHint(provider: AiProviderChoice) = "ai_${provider.storageId}_hint"
 
-    /** The decrypted secret stored under [name], or null. */
-    private fun read(name: String): String? {
-        val stored = prefs.getString(name, null) ?: return null
-        return runCatching {
+    /** The decrypted secret stored under [name], or why there is none. */
+    private fun read(name: String): Stored {
+        val stored = prefs.getString(name, null) ?: return Stored.None
+        return try {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, bytes, 0, IV_SIZE))
-            String(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE), Charsets.UTF_8)
-        }.getOrNull()
+            Stored.Key(String(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE), Charsets.UTF_8))
+        } catch (error: Exception) {
+            outcomeOf(error)
+        }
     }
 
     /** Encrypts and stores [key] under [name]; returns its last four characters, stored under [hintName]. */
@@ -144,4 +157,27 @@ class ApiKeyStore(context: Context) {
         const val DEEPL = "deepl"
         const val DEEPL_HINT = "deepl_hint"
     }
+}
+
+/** What reading a saved key gave. */
+internal sealed interface Stored {
+    data class Key(val value: String) : Stored
+
+    /** Nothing is saved. */
+    data object None : Stored
+
+    /** Saved, but can never be decrypted: the app should ask for the key again. */
+    data object Lost : Stored
+
+    /** The Keystore failed this time; the saved key is kept and the next call can try again. */
+    data object Unavailable : Stored
+}
+
+/** Whether a failed decryption means the key is lost for good (bad tag, invalidated key, corrupt value) or may work later. */
+internal fun outcomeOf(error: Throwable): Stored = when (error) {
+    is javax.crypto.AEADBadTagException,
+    is java.security.InvalidKeyException,
+    is IllegalArgumentException,
+    -> Stored.Lost
+    else -> Stored.Unavailable
 }
