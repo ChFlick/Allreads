@@ -62,7 +62,7 @@ Every push runs the full Rust test suite twice: once on stable in the `rust` job
 
 ## Scope
 
-**In scope**: `.github/workflows/ci.yml` (the `msrv` job only).
+**In scope**: `.github/workflows/ci.yml` (the `msrv` job only), and `docs/SYSTEMS.md` line 68 only (it says CI runs "tests on stable and 1.91"; `CLAUDE.md` requires SYSTEMS.md to follow build changes).
 
 **Out of scope**: the `rust`, `android` and release jobs; `CLAUDE.md` (local developers may still run the full suite on 1.91).
 
@@ -86,6 +86,12 @@ Change the last step of the `msrv` job to:
 
 **Verify**: the YAML sanity command exits 0; `grep -n "cargo test" .github/workflows/ci.yml` → exactly one match (the `rust` job).
 
+### Step 2: Update the build description
+
+In `docs/SYSTEMS.md:68`, change "tests on stable and 1.91" to "tests on stable, a build check on 1.91". Change nothing else in that file.
+
+**Verify**: `grep -n "1.91" docs/SYSTEMS.md` → line 68 reads "tests on stable, a build check on 1.91".
+
 ## Test plan
 
 None locally beyond the commands above. After the operator pushes, the "Minimum supported Rust (1.91)" job must be green and noticeably shorter than the `rust` job.
@@ -95,13 +101,13 @@ None locally beyond the commands above. After the operator pushes, the "Minimum 
 - [ ] YAML parses
 - [ ] `grep -c "cargo test --workspace" .github/workflows/ci.yml` → `1`
 - [ ] `grep -n "cargo check --workspace --all-targets --locked" .github/workflows/ci.yml` → one match in the `msrv` job
-- [ ] `git status --short` lists only `ci.yml` (and `plans/README.md`)
+- [ ] `git status --short` lists only `ci.yml` and `docs/SYSTEMS.md` (and `plans/README.md`)
 - [ ] `plans/README.md` status row updated
 
 ## STOP conditions
 
 - The `msrv` job has other steps than shown (the file changed).
-- The repository's docs promise that tests run on 1.91 in CI (`grep -rn "1.91" README.md CONTRIBUTING.md docs/`) — report the lines instead of editing docs.
+- A doc other than `docs/SYSTEMS.md:68` promises that tests run on 1.91 in CI (`grep -rn "1.91" README.md CONTRIBUTING.md docs/`) — report the lines instead of editing them.
 
 ## Maintenance notes
 
