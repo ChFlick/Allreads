@@ -36,6 +36,13 @@ const WORK_DIR: &str = "backup-work";
 /// Where the current data waits while a restore swaps it out.
 const OLD_DIR: &str = "backup-old";
 
+/// Largest backup we unpack. A big library with covers is a few hundred MB.
+const MAX_RESTORE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Most files a backup may hold (books and covers).
+const MAX_RESTORE_ENTRIES: usize = 100_000;
+/// Largest `backup.json`.
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
 /// What is in a backup, from its `backup.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupInfo {
@@ -262,7 +269,11 @@ fn read_manifest(zip: &mut ZipArchive<File>) -> Result<BackupInfo, BackupError> 
     let mut text = String::new();
     zip.by_name(MANIFEST)
         .map_err(|_| BackupError::NotABackup(format!("no {MANIFEST} inside")))?
+        .take(MAX_MANIFEST_BYTES + 1)
         .read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(BackupError::NotABackup("backup.json is too large".into()));
+    }
     let info: BackupInfo = serde_json::from_str(&text)?;
     if info.format > FORMAT || info.schema_version > SCHEMA_VERSION {
         return Err(BackupError::TooNew);
@@ -286,8 +297,16 @@ pub struct PreparedRestore {
 /// Returns `NotABackup`, `TooNew`, or a file or database error; the unpacked
 /// files are then removed.
 pub fn prepare_restore(path: &Path, data_dir: &Path) -> Result<PreparedRestore, BackupError> {
+    prepare_restore_with_limit(path, data_dir, MAX_RESTORE_BYTES)
+}
+
+fn prepare_restore_with_limit(
+    path: &Path,
+    data_dir: &Path,
+    max_bytes: u64,
+) -> Result<PreparedRestore, BackupError> {
     let dir = fresh_dir(&data_dir.join(WORK_DIR))?;
-    match unpack(path, data_dir, &dir) {
+    match unpack(path, data_dir, &dir, max_bytes) {
         Ok(info) => Ok(PreparedRestore { dir, info }),
         Err(error) => {
             let _ = fs::remove_dir_all(&dir);
@@ -296,13 +315,22 @@ pub fn prepare_restore(path: &Path, data_dir: &Path) -> Result<PreparedRestore, 
     }
 }
 
-fn unpack(path: &Path, data_dir: &Path, dir: &Path) -> Result<BackupInfo, BackupError> {
+fn unpack(
+    path: &Path,
+    data_dir: &Path,
+    dir: &Path,
+    max_bytes: u64,
+) -> Result<BackupInfo, BackupError> {
     let mut zip =
         ZipArchive::new(File::open(path)?).map_err(|e| BackupError::NotABackup(e.to_string()))?;
+    if zip.len() > MAX_RESTORE_ENTRIES {
+        return Err(BackupError::NotABackup("too many files".into()));
+    }
     let info = read_manifest(&mut zip)?;
     for folder in FOLDERS {
         fs::create_dir_all(dir.join(folder))?;
     }
+    let mut unpacked: u64 = 0;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index)?;
         if entry.is_dir() {
@@ -323,7 +351,14 @@ fn unpack(path: &Path, data_dir: &Path, dir: &Path) -> Result<BackupInfo, Backup
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        io::copy(&mut entry, &mut File::create(target)?)?;
+        // One byte more than allowed, so going over the limit shows.
+        let room = max_bytes - unpacked + 1;
+        unpacked += io::copy(&mut (&mut entry).take(room), &mut File::create(target)?)?;
+        if unpacked > max_bytes {
+            return Err(BackupError::NotABackup(
+                "the backup unpacks to more than 4 GB".into(),
+            ));
+        }
     }
 
     let database = dir.join(DATABASE);

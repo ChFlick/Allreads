@@ -232,3 +232,15 @@ fn a_backup_from_before_sentence_cards_restores_one_card_per_word() {
     let chat = restored.find_term("fr", "chat").unwrap().unwrap().id;
     assert_eq!(restored.anki_link(chat).unwrap().unwrap().note_id, 555);
 }
+
+#[test]
+fn a_backup_that_unpacks_to_more_than_the_limit_is_refused_and_cleaned_up() {
+    let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = library(dir.path());
+    let zip = out.path().join("allreads.zip");
+    create_backup(&db, dir.path(), &zip, true, "1.0.0", 42).unwrap();
+    // The database alone is far bigger than 1 KB.
+    let result = prepare_restore_with_limit(&zip, dir.path(), 1024);
+    assert!(matches!(result, Err(BackupError::NotABackup(_))));
+    assert!(!dir.path().join(WORK_DIR).exists());
+}
