@@ -237,3 +237,6 @@ Made-up words catch guessing but not a reader who honestly recognises a word wit
 
 German and Spanish were ranked by film subtitles only (FrequencyWords), which puts "okay" and "corten" (cut!) above words every novel uses. The Dictionaries workflow now averages them with 300 Project Gutenberg books in the language, counted with the app's own rules, each book weighing the same and a word kept only when in two books. Chosen over Gutenberg alone (mostly 19th-century writing, which would push modern words down), over the Book lists workflow's cached counts (an Actions cache expires after a week unused, and the dictionaries would then depend on a book-list run), and over larger corpora such as Google Books n-grams (gigabytes to download per language). French keeps Lexique, which already mixes books and films.
 
+## 2026-12-15: Auto Backup off; API keys kept on passing Keystore errors
+
+The manifest had `allowBackup="true"`, contrary to the backup decision above, so Android copied the database, books and encrypted API keys to the cloud and to new phones. It is now off; the in-app backup is the way to move. A saved key is now only removed when it can never be decrypted (bad tag, invalidated key, corrupt value); a passing Keystore error keeps it. The voice-list cache is keyed by the key's hint, not a hash of the key.

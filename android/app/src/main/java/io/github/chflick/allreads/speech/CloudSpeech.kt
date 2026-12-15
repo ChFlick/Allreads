@@ -64,7 +64,9 @@ class CloudSpeech(
         val language = localeTag.substringBefore('-').lowercase()
         val key = key(engine) ?: if (engine == SpeechEngine.Local) "" else return emptyList()
         // Another key may be another account, with other voices.
-        val cacheKey = "${engine.name}:${settings.localSpeechUrl}:${key.hashCode()}:$language"
+        val keyHint = apiKeys.voiceKeyHints.value[engine]
+            ?: if (engine == SpeechEngine.OpenRouter) apiKeys.aiKeyHints.value[io.github.chflick.allreads.data.AiProviderChoice.OpenRouter] else null
+        val cacheKey = "${engine.name}:${settings.localSpeechUrl}:${keyHint.orEmpty()}:$language"
         if (!fresh) voiceLists[cacheKey]?.let { return it }
         // OpenRouter has no voice list: a voice id (e.g. from Fish Audio) is typed, or none.
         if (engine == SpeechEngine.OpenRouter) return emptyList()

@@ -27,11 +27,11 @@
 
     <application
         android:name=".AllreadsApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="${appLabel}"
-        tools:replace="android:label"
+        tools:replace="android:label,android:allowBackup"
         android:supportsRtl="true"
         android:theme="@style/Theme.Allreads">
         <activity
