@@ -8,7 +8,7 @@ use allreads_core::backup as core;
 use allreads_core::db::Database;
 
 use crate::app::App;
-use crate::error::{poisoned, AllreadsError};
+use crate::error::{lock, AllreadsError};
 
 /// What is in a backup.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -79,10 +79,10 @@ impl App {
         let mut db = self.db()?;
         // Close the database file while it is swapped.
         *db = Database::open_in_memory()?;
-        self.open_books.lock().map_err(|_| poisoned())?.clear();
-        self.listed_words.lock().map_err(|_| poisoned())?.clear();
+        lock(&self.open_books).clear();
+        lock(&self.listed_words).clear();
         // Book-list fits were worked out from the old words.
-        self.catalog_fits.lock().map_err(|_| poisoned())?.clear();
+        lock(&self.catalog_fits).clear();
         let finished = core::finish_restore(prepared, &self.data_dir);
         // Open whichever database is in place now: the backup's, or the old
         // one put back after a failure. If it cannot be opened, the app must

@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use allreads_core::vocab_check::{CheckWord, MarkChoice, VocabCheck, WordMeaning};
 
 use crate::app::App;
-use crate::error::{poisoned, AllreadsError};
+use crate::error::{lock, AllreadsError};
 
 /// A word to ask about in the vocabulary check. Pass it back to `answer`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -98,7 +98,7 @@ pub struct VocabCheckSession {
 impl VocabCheckSession {
     /// The next words to ask, in order; empty when the check is over.
     pub fn next_words(&self) -> Result<Vec<VocabWord>, AllreadsError> {
-        let words = self.check.lock().map_err(|_| poisoned())?.next_words();
+        let words = lock(&self.check).next_words();
         Ok(words
             .into_iter()
             .map(|w| VocabWord {
@@ -110,7 +110,7 @@ impl VocabCheckSession {
 
     /// Records the answers to a band of words from `next_words`, in one call.
     pub fn answer_all(&self, answers: Vec<VocabAnswer>) -> Result<(), AllreadsError> {
-        let mut check = self.check.lock().map_err(|_| poisoned())?;
+        let mut check = lock(&self.check);
         for answer in answers {
             let word = CheckWord {
                 word: answer.word.word,
@@ -123,7 +123,7 @@ impl VocabCheckSession {
 
     /// Records the answers to the meaning questions.
     pub fn answer_meanings(&self, answers: Vec<VocabMeaningAnswer>) -> Result<(), AllreadsError> {
-        let mut check = self.check.lock().map_err(|_| poisoned())?;
+        let mut check = lock(&self.check);
         for answer in answers {
             check.answer_meaning(answer.rank as usize, answer.right);
         }
@@ -132,7 +132,7 @@ impl VocabCheckSession {
 
     /// What the answers so far say.
     pub fn result(&self) -> Result<VocabResult, AllreadsError> {
-        let result = self.check.lock().map_err(|_| poisoned())?.result();
+        let result = lock(&self.check).result();
         Ok(VocabResult {
             reliable: result.reliable,
             estimated_known: u32::try_from(result.estimated_known).unwrap_or(u32::MAX),
@@ -213,7 +213,7 @@ impl App {
         &self,
         session: Arc<VocabCheckSession>,
     ) -> Result<Vec<VocabMeaningQuestion>, AllreadsError> {
-        let mut check = session.check.lock().map_err(|_| poisoned())?;
+        let mut check = lock(&session.check);
         let questions = self.with_dictionary(&session.language_code, |dictionary| {
             // The first entry that is not a name, with its meanings. A word
             // that is two kinds of word ("placer": to please, and pleasure)
@@ -262,7 +262,7 @@ impl App {
         choice: u32,
     ) -> Result<VocabApplied, AllreadsError> {
         let (words, keys) = {
-            let check = session.check.lock().map_err(|_| poisoned())?;
+            let check = lock(&session.check);
             let result = check.result();
             let chosen: MarkChoice = *result.choices.get(choice as usize).ok_or_else(|| {
                 AllreadsError::InvalidInput {
