@@ -65,7 +65,7 @@ Not included: offline dictionaries and book lists (downloaded again), and the De
 
 | Trigger | Workflow | What it publishes |
 |---|---|---|
-| Push to `main` | `ci.yml` | All checks (Rust fmt, clippy, docs, tests on stable and 1.91; Kotlin tests; lint), then the APK as a pre-release `v<version>-build.<n>` on GitHub Releases |
+| Push to `main` | `ci.yml` | All checks (Rust fmt, clippy, docs, tests on stable, a build check on 1.91; Kotlin tests; lint), then the APK as a pre-release `v<version>-build.<n>` on GitHub Releases |
 | Push to `feature/…` | `ci.yml` | The same checks; the APK ("Allreads Preview") only as a workflow artifact (Actions → the run → Artifacts, 90 days) |
 | Tag `preview-*` | `ci.yml` | That build as a pre-release "Preview: …" |
 | By hand | `dictionaries.yml` | Offline dictionaries with word frequencies, and the manifest, to the `dictionaries` release |

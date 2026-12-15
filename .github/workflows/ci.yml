@@ -57,8 +57,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Test on 1.91
-        run: cargo test --workspace --locked
+      # Proves the code builds on 1.91; the tests run once, on stable.
+      - name: Check on 1.91
+        run: cargo check --workspace --all-targets --locked
 
   android:
     name: Android app (APK, Rust libraries, Kotlin tests)
