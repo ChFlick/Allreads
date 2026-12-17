@@ -50,6 +50,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.lifecycle.Lifecycle
@@ -359,6 +362,18 @@ private fun SentenceRow(
     // The words being selected by a long-press and drag, as token indexes.
     var selection by remember(row) { mutableStateOf<IntRange?>(null) }
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    // A tapped word flashes briefly, so the tap shows before the drawer opens.
+    var flashed by remember(row) { mutableStateOf<Int?>(null) }
+    val flash = remember(row) { Animatable(0f) }
+    val flashColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+    val scope = rememberCoroutineScope()
+    fun flashWord(token: Int) {
+        flashed = token
+        scope.launch {
+            flash.snapTo(1f)
+            flash.animateTo(0f, tween(durationMillis = 450))
+        }
+    }
     val underline = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val rowStyle = when (row.headingLevel) {
@@ -406,6 +421,16 @@ private fun SentenceRow(
                     }
                     .drawBehind {
                         layout?.let { textLayout ->
+                            flashed?.let { token ->
+                                val strength = flash.value
+                                if (strength > 0f) {
+                                    val chars = row.content.charRange(token..token)
+                                    drawPath(
+                                        textLayout.getPathForRange(chars.first, chars.last + 1),
+                                        flashColor.copy(alpha = flashColor.alpha * strength),
+                                    )
+                                }
+                            }
                             selection?.let { tokens ->
                                 val chars = row.content.charRange(tokens)
                                 drawPath(textLayout.getPathForRange(chars.first, chars.last + 1), selectionColor)
@@ -422,6 +447,7 @@ private fun SentenceRow(
                             onDoubleTap = if (doubleTapRaises) {
                                 { position ->
                                     wordAt(position)?.let {
+                                        flashWord(it)
                                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                                         onRaise(it)
                                     }
@@ -429,7 +455,12 @@ private fun SentenceRow(
                             } else {
                                 null
                             },
-                            onTap = { position -> wordAt(position)?.let(onWord) },
+                            onTap = { position ->
+                                wordAt(position)?.let {
+                                    flashWord(it)
+                                    onWord(it)
+                                }
+                            },
                         )
                     }
                     // Step 24: long-press a word and drag to select a phrase.
