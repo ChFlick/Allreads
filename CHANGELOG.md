@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Tapping a word opens it at once (only words a double tap can raise still wait for a second tap), with a short flash on the word. The word drawer opens lower and no longer blocks the page: you can keep scrolling and tap another word.
+- Sentence buttons take less room: read aloud on the left, translate on the right. Settings can move either button to the other side or turn it off.
+
 ## 1.1.0
 
 - German and Spanish: text rules, offline dictionaries from Wiktionary and book lists. German separable verbs, compounds and old spellings are understood, and cards show noun articles.
