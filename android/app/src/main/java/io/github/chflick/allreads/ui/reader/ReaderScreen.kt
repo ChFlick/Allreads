@@ -113,6 +113,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chflick.allreads.data.AppSettings
+import io.github.chflick.allreads.data.ButtonPlace
 import io.github.chflick.allreads.ui.StopIcon
 import io.github.chflick.allreads.ui.library.newPercentText
 import io.github.chflick.allreads.ui.theme.longLabel
@@ -352,6 +353,8 @@ private fun SentenceRow(
     onTranslate: () -> Unit,
     onRetryTranslation: () -> Unit,
     onSpeak: () -> Unit,
+    speakPlace: ButtonPlace = ButtonPlace.Left,
+    translatePlace: ButtonPlace = ButtonPlace.Right,
 ) {
     // A short buzz confirms the gestures that act without opening anything.
     val haptics = LocalHapticFeedback.current
@@ -394,8 +397,15 @@ private fun SentenceRow(
             .padding(top = if (row.startsBlock) 22.dp else 0.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        SpeakButton(playing = playing, listenPlaying = listenPlaying, onClick = onSpeak)
-        Spacer(Modifier.width(6.dp))
+        // An open translation keeps its button, so it can be closed even with the button turned off.
+        val translateAt = if (translatePlace == ButtonPlace.Off && translation != null) ButtonPlace.Right else translatePlace
+        val speakButton = @Composable { SpeakButton(playing = playing, listenPlaying = listenPlaying, onClick = onSpeak) }
+        val translateButton = @Composable { TranslateButton(shown = translation != null, onClick = onTranslate) }
+        val anyLeft = speakPlace == ButtonPlace.Left || translateAt == ButtonPlace.Left
+        val anyRight = speakPlace == ButtonPlace.Right || translateAt == ButtonPlace.Right
+        if (speakPlace == ButtonPlace.Left) speakButton()
+        if (translateAt == ButtonPlace.Left) translateButton()
+        Spacer(Modifier.width(if (anyLeft) 6.dp else SideMargin))
         Column(Modifier.weight(1f)) {
             Text(
                 text = text,
@@ -535,9 +545,14 @@ private fun SentenceRow(
                 ExplainBlock(explanation, onExplain, modifier = Modifier.padding(bottom = 6.dp))
             }
         }
-        TranslateButton(shown = translation != null, onClick = onTranslate)
+        if (speakPlace == ButtonPlace.Right) speakButton()
+        if (translateAt == ButtonPlace.Right) translateButton()
+        if (!anyRight) Spacer(Modifier.width(SideMargin))
     }
 }
+
+/** The space beside the text on a side without buttons (plus the list's own 4 dp). */
+private val SideMargin = 16.dp
 
 /** A sentence's button slot: narrow in the layout, its touch area still full size. */
 private val ButtonSlot = Modifier.size(width = 32.dp, height = 40.dp)
@@ -946,6 +961,8 @@ fun ReaderContent(
                         onSelectRange = { range -> actions.onSelectRange(row, range) },
                         onTranslate = { actions.onTranslate(row) },
                         onRetryTranslation = { actions.onRetryTranslation(row) },
+                        speakPlace = settings.speakButton,
+                        translatePlace = settings.translateButton,
                         // While listening, a sentence's play button reads on from there.
                         onSpeak = {
                             when {
@@ -959,8 +976,9 @@ fun ReaderContent(
                 }
             }
             item {
-                // Lined up with the text, which starts after the play buttons.
-                Box(Modifier.widthIn(max = ReadingWidth).padding(start = 38.dp, end = 4.dp)) {
+                // Lined up with the text, which starts after any buttons on its left.
+                val buttonsLeft = settings.speakButton == ButtonPlace.Left || settings.translateButton == ButtonPlace.Left
+                Box(Modifier.widthIn(max = ReadingWidth).padding(start = if (buttonsLeft) 38.dp else SideMargin, end = 4.dp)) {
                     ChapterEnd(
                         chapterNumber = state.chapterIndex.toInt() + 1,
                         summary = remember(state.wordStatuses, state.openStatuses) { chapterSummary(state.openStatuses, state.wordStatuses) },

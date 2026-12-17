@@ -27,6 +27,7 @@ import io.github.chflick.allreads.ui.theme.Literata
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import io.github.chflick.allreads.data.ButtonPlace
 import io.github.chflick.allreads.data.ReaderPage
 import io.github.chflick.allreads.data.ReadingFont
 import io.github.chflick.allreads.ui.languageName
@@ -367,6 +368,20 @@ fun ReadingSettings(services: Services) {
             selected = settings.readerPage,
             label = { it.label },
             onSelect = { page -> services.settings.update { it.copy(readerPage = page) } },
+        )
+        Text(stringResource(R.string.read_aloud_button), style = MaterialTheme.typography.labelLarge)
+        ChoiceChips(
+            choices = ButtonPlace.entries,
+            selected = settings.speakButton,
+            label = { it.label },
+            onSelect = { place -> services.settings.update { it.copy(speakButton = place) } },
+        )
+        Text(stringResource(R.string.translate_button), style = MaterialTheme.typography.labelLarge)
+        ChoiceChips(
+            choices = ButtonPlace.entries,
+            selected = settings.translateButton,
+            label = { it.label },
+            onSelect = { place -> services.settings.update { it.copy(translateButton = place) } },
         )
         SwitchSetting(
             title = AppText.get(R.string.double_tap_to_raise_a),

@@ -145,6 +145,11 @@
     <string name="meanings_in_the_book_s">Meanings in the book\'s language</string>
     <string name="the_word_drawer_shows_synonyms">The word drawer shows synonyms and dictionary forms first. Translations stay hidden until you tap Reveal; they still load in the background, so revealing is instant.</string>
     <string name="double_tap_to_raise_a">Double-tap to raise a level</string>
+    <string name="read_aloud_button">Read-aloud button</string>
+    <string name="translate_button">Translate button</string>
+    <string name="button_left">Left</string>
+    <string name="button_right">Right</string>
+    <string name="button_off">Off</string>
     <string name="a_double_tap_on_a">A double tap on a word you are learning moves it up one level (5 becomes known) without opening the drawer. Single taps then wait a moment for a possible second tap.</string>
     <string name="use_the_wallpaper_s_colours">Use the wallpaper\'s colours</string>
     <string name="literata" translatable="false">Literata</string>

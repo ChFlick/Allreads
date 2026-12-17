@@ -40,6 +40,10 @@ pub struct Preferences {
     pub phrase_hint_seen: bool,
     /// A double tap on a learning word raises its level.
     pub double_tap_raises: bool,
+    /// Where the read-aloud button sits next to each sentence: `Left`, `Right` or `Off`.
+    pub speak_button: String,
+    /// Where the translate button sits next to each sentence: `Left`, `Right` or `Off`.
+    pub translate_button: String,
     /// The voice chosen per language code.
     pub voices: BTreeMap<String, String>,
     /// The library's order: `Recent`, `Added`, `Title` or `Author`.
@@ -123,6 +127,8 @@ impl Default for Preferences {
             hide_translations: false,
             phrase_hint_seen: false,
             double_tap_raises: true,
+            speak_button: "Left".into(),
+            translate_button: "Right".into(),
             voices: BTreeMap::new(),
             library_sort: "Recent".into(),
             word_sort: "Recent".into(),
@@ -237,5 +243,7 @@ mod tests {
         let read = db.preferences().unwrap();
         assert_eq!(read.theme, "Light");
         assert!(read.forms_follow_word);
+        assert_eq!(read.speak_button, "Left");
+        assert_eq!(read.translate_button, "Right");
     }
 }
