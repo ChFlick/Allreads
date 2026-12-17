@@ -6,9 +6,19 @@ import io.github.chflick.allreads.R
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.rememberStandardBottomSheetState
+import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
@@ -226,41 +236,111 @@ fun ReaderScreen(
             .collect { index -> state.rows.getOrNull(index)?.let { viewModel.savePosition(it.blockIndex) } }
     }
 
-    ReaderContent(
-        state = state,
-        settings = settings,
-        speaking = speaking,
-        listening = listening,
-        listState = listState,
-        snackbar = snackbar,
-        explainAvailable = explainAvailable,
-        actions = ReaderActions(
-            onBack = onBack,
-            onMarkRestKnown = viewModel::markRestKnown,
-            onTextSettings = if (textSettings != null) { { showTextSettings = true } } else null,
-            onContents = { showContents = true },
-            onWord = viewModel::select,
-            onRaise = viewModel::raiseLevel,
-            onSelectRange = viewModel::selectRange,
-            onTranslate = viewModel::toggleTranslation,
-            onRetryTranslation = viewModel::retryTranslation,
-            onExplainSentence = viewModel::explainSentence,
-            onSpeak = viewModel::toggleSpeaking,
-            onPreviousChapter = viewModel::previousChapter,
-            onNextChapter = viewModel::nextChapter,
-            onListen = viewModel::listenFrom,
-            onPauseListening = viewModel::pauseListening,
-            onResumeListening = viewModel::resumeListening,
-            onSkipListening = viewModel::skipListening,
-            onStopListening = viewModel::stopListening,
-            onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
-            onSpeed = viewModel::setSpeechRate,
-            onRepeat = viewModel::repeatSentence,
-            onListeningOptions = { showListening = true },
-            onListenTwice = viewModel::setListenTwice,
-            listeningRate = viewModel::listeningRate,
-        ),
-    )
+    // The word drawer: a standard sheet, so the page stays scrollable and tappable
+    // while it is open. It opens low, with the word, its meaning and its level.
+    val selected = state.selected
+    val sheetState = rememberStandardBottomSheetState(initialValue = SheetValue.Hidden, skipHiddenState = false)
+    val scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheetState)
+    val peek = minOf(260.dp, (LocalConfiguration.current.screenHeightDp * 0.45f).dp)
+    val peekPx = with(LocalDensity.current) { peek.toPx() }
+    val draft = remember(selected?.text) { selected?.let { WordDraft(it) } }
+    // The last word stays in the sheet while it slides away after closing.
+    val held = remember { arrayOfNulls<Pair<SelectedWord, WordDraft>>(1) }
+    val shownWord = if (selected != null && draft != null) (selected to draft).also { held[0] = it } else held[0]
+    // Edits are saved when the drawer closes, or before another word replaces it.
+    fun flushOpenWord() {
+        draft?.toSaveOnClose()?.let { viewModel.saveWord(it, false) }
+    }
+    fun closeWord() {
+        draft?.toSaveOnClose()?.let { viewModel.saveWord(it, true) } ?: viewModel.dismissWord()
+    }
+    val closeOpenWord by rememberUpdatedState(::closeWord)
+    LaunchedEffect(selected?.text) {
+        if (selected == null) {
+            sheetState.hide()
+            return@LaunchedEffect
+        }
+        sheetState.partialExpand()
+        // Keep the tapped sentence above the drawer.
+        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == selected.rowKey } ?: return@LaunchedEffect
+        val limit = listState.layoutInfo.viewportEndOffset - peekPx
+        val bottom = item.offset + item.size
+        if (bottom > limit) listState.animateScrollBy(bottom - limit)
+    }
+    // Swiped away: close the word as a tap outside the old drawer did.
+    LaunchedEffect(sheetState) {
+        snapshotFlow { sheetState.currentValue }.collect { value ->
+            if (value == SheetValue.Hidden && viewModel.state.value.selected != null) closeOpenWord()
+        }
+    }
+    BackHandler(enabled = selected != null) { closeWord() }
+
+    BottomSheetScaffold(
+        scaffoldState = scaffoldState,
+        sheetPeekHeight = peek,
+        sheetContent = {
+            // A standard sheet, unlike a modal one, leaves the navigation bar to its content.
+            shownWord?.let { (word, wordDraft) -> Box(Modifier.navigationBarsPadding()) {
+                WordSheetContent(
+                    word = word,
+                    onTranslate = viewModel::translateSelected,
+                    speakingWord = speaking == WORD_UTTERANCE,
+                    onSpeak = viewModel::speakWord,
+                    onDownloadDictionary = viewModel::downloadDictionary,
+                    dictionaryDownload = word.dictionaryOffer?.let { downloads[it.pair] },
+                    onChoosePhrase = viewModel::choosePhrase,
+                    onSave = { viewModel.saveWord(it, false) },
+                    draft = wordDraft,
+                    hideTranslations = settings.hideTranslations,
+                    showPhraseHint = !settings.phraseHintSeen && !word.isPhrase,
+                    onPhraseHintSeen = viewModel::phraseHintSeen,
+                    explainAvailable = explainAvailable,
+                    onExplain = viewModel::explainSelected,
+                    onAddCard = viewModel::addSentenceCard,
+                    onSaveCard = viewModel::saveCardMeaning,
+                    onSaveFamily = viewModel::saveFamilyLevel,
+                    onSaveCardNotes = viewModel::saveCardNotes,
+                )
+            } }
+        },
+    ) {
+        ReaderContent(
+            state = state,
+            settings = settings,
+            speaking = speaking,
+            listening = listening,
+            listState = listState,
+            snackbar = snackbar,
+            explainAvailable = explainAvailable,
+            bottomInset = if (selected != null) peek else 0.dp,
+            actions = ReaderActions(
+                onBack = onBack,
+                onMarkRestKnown = viewModel::markRestKnown,
+                onTextSettings = if (textSettings != null) { { showTextSettings = true } } else null,
+                onContents = { showContents = true },
+                onWord = { row, index -> flushOpenWord(); viewModel.select(row, index) },
+                onRaise = { row, index -> flushOpenWord(); viewModel.raiseLevel(row, index) },
+                onSelectRange = { row, range -> flushOpenWord(); viewModel.selectRange(row, range) },
+                onTranslate = viewModel::toggleTranslation,
+                onRetryTranslation = viewModel::retryTranslation,
+                onExplainSentence = viewModel::explainSentence,
+                onSpeak = viewModel::toggleSpeaking,
+                onPreviousChapter = viewModel::previousChapter,
+                onNextChapter = viewModel::nextChapter,
+                onListen = viewModel::listenFrom,
+                onPauseListening = viewModel::pauseListening,
+                onResumeListening = viewModel::resumeListening,
+                onSkipListening = viewModel::skipListening,
+                onStopListening = viewModel::stopListening,
+                onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
+                onSpeed = viewModel::setSpeechRate,
+                onRepeat = viewModel::repeatSentence,
+                onListeningOptions = { showListening = true },
+                onListenTwice = viewModel::setListenTwice,
+                listeningRate = viewModel::listeningRate,
+            ),
+        )
+    }
 
     if (showContents) {
         ContentsSheet(
@@ -298,28 +378,6 @@ fun ReaderScreen(
                 textSettings()
             }
         }
-    }
-    state.selected?.let { word ->
-        WordSheet(
-            word = word,
-            onTranslate = viewModel::translateSelected,
-            speakingWord = speaking == WORD_UTTERANCE,
-            onSpeak = viewModel::speakWord,
-            onDownloadDictionary = viewModel::downloadDictionary,
-            onChoosePhrase = viewModel::choosePhrase,
-            dictionaryDownload = word.dictionaryOffer?.let { downloads[it.pair] },
-            onSave = viewModel::saveWord,
-            onDismiss = viewModel::dismissWord,
-            hideTranslations = settings.hideTranslations,
-            showPhraseHint = !settings.phraseHintSeen && !word.isPhrase,
-            onPhraseHintSeen = viewModel::phraseHintSeen,
-            explainAvailable = explainAvailable,
-            onExplain = viewModel::explainSelected,
-            onAddCard = viewModel::addSentenceCard,
-            onSaveCard = viewModel::saveCardMeaning,
-            onSaveFamily = viewModel::saveFamilyLevel,
-            onSaveCardNotes = viewModel::saveCardNotes,
-        )
     }
 }
 
@@ -797,6 +855,8 @@ fun ReaderContent(
     listening: ListeningState? = null,
     /** A key for "Explain" is saved: offer it under sentence translations. */
     explainAvailable: Boolean = false,
+    /** Room under the last sentence for the word drawer, so it can be scrolled above it. */
+    bottomInset: Dp = 0.dp,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val textStyle = readerTextStyle(settings)
@@ -959,7 +1019,7 @@ fun ReaderContent(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp + bottomInset),
             // On tablets and in landscape, a centred column of about 70
             // characters: longer lines are hard to follow back to their start.
             horizontalAlignment = Alignment.CenterHorizontally,
