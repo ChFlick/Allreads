@@ -40,7 +40,9 @@ import android.content.Intent
 import android.content.Context
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -456,26 +458,46 @@ private fun SentenceRow(
                     .pointerInput(row, doubleTapRaises) {
                         fun wordAt(position: Offset): Int? =
                             layout?.getOffsetForPosition(position)?.let { row.content.wordAt(it) }
-                        // With double tap on, a single tap waits a moment for a possible second one.
-                        detectTapGestures(
-                            onDoubleTap = if (doubleTapRaises) {
-                                { position ->
-                                    wordAt(position)?.let {
-                                        flashWord(it)
-                                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                        onRaise(it)
-                                    }
+                        fun open(word: Int) {
+                            flashWord(word)
+                            onWord(word)
+                        }
+                        // A tap opens the word at once, unless a double tap would raise it: then
+                        // it waits a moment for a possible second tap.
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            // A scroll, or the long-press selection below, took the gesture over.
+                            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                            if (up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
+                            val word = wordAt(down.position) ?: return@awaitEachGesture
+                            up.consume()
+                            if (!doubleTapRaises || !canRaise(row, word)) {
+                                open(word)
+                                return@awaitEachGesture
+                            }
+                            val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown() }
+                            if (second == null) {
+                                open(word)
+                                return@awaitEachGesture
+                            }
+                            val secondWord = wordAt(second.position)
+                            val secondUp = waitForUpOrCancellation()
+                            when {
+                                // The second touch became a scroll: the first tap still counts.
+                                secondUp == null -> open(word)
+                                secondWord == word -> {
+                                    secondUp.consume()
+                                    flashWord(word)
+                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    onRaise(word)
                                 }
-                            } else {
-                                null
-                            },
-                            onTap = { position ->
-                                wordAt(position)?.let {
-                                    flashWord(it)
-                                    onWord(it)
+                                // A quick tap on another word opens that one.
+                                else -> {
+                                    secondUp.consume()
+                                    open(secondWord ?: word)
                                 }
-                            },
-                        )
+                            }
+                        }
                     }
                     // Step 24: long-press a word and drag to select a phrase.
                     .pointerInput(row) {

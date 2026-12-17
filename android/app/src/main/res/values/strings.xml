@@ -150,7 +150,7 @@
     <string name="button_left">Left</string>
     <string name="button_right">Right</string>
     <string name="button_off">Off</string>
-    <string name="a_double_tap_on_a">A double tap on a word you are learning moves it up one level (5 becomes known) without opening the drawer. Single taps then wait a moment for a possible second tap.</string>
+    <string name="a_double_tap_on_a">A double tap on a word you are learning moves it up one level (5 becomes known) without opening the drawer. A single tap on such a word then waits a moment for a possible second tap; other words open at once.</string>
     <string name="use_the_wallpaper_s_colours">Use the wallpaper\'s colours</string>
     <string name="literata" translatable="false">Literata</string>
     <string name="reading_font_sil_open_font">reading font · SIL Open Font License 1.1</string>
