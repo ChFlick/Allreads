@@ -9,6 +9,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
@@ -393,6 +394,8 @@ private fun SentenceRow(
             .padding(top = if (row.startsBlock) 22.dp else 0.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        SpeakButton(playing = playing, listenPlaying = listenPlaying, onClick = onSpeak)
+        Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = text,
@@ -402,7 +405,8 @@ private fun SentenceRow(
                     // Drawn outside the text's bounds, so the highlight has room without moving it.
                     .drawBehind {
                         if (shown == 0f) return@drawBehind
-                        val padX = 8.dp.toPx()
+                        // Narrow: the play button sits just left of the text.
+                        val padX = 4.dp.toPx()
                         val top = if (joinedAbove) 0f else 3.dp.toPx()
                         val bottom = if (joinedBelow) 0f else 3.dp.toPx()
                         drawRoundRect(
@@ -414,7 +418,7 @@ private fun SentenceRow(
                         val bar = 3.dp.toPx()
                         drawRoundRect(
                             color = ListeningTint.copy(alpha = shown),
-                            topLeft = androidx.compose.ui.geometry.Offset(-padX - bar - 3.dp.toPx(), -top),
+                            topLeft = androidx.compose.ui.geometry.Offset(-padX - bar, -top),
                             size = androidx.compose.ui.geometry.Size(bar, size.height + top + bottom),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(bar / 2),
                         )
@@ -531,38 +535,48 @@ private fun SentenceRow(
                 ExplainBlock(explanation, onExplain, modifier = Modifier.padding(bottom = 6.dp))
             }
         }
-        IconButton(onClick = onSpeak, modifier = Modifier.size(40.dp)) {
-            Icon(
-                when (listenPlaying) {
-                    true -> PauseIcon
-                    false -> Icons.Default.PlayArrow
-                    null -> if (playing) StopIcon else Icons.Default.PlayArrow
-                },
-                contentDescription = when (listenPlaying) {
-                    true -> AppText.get(R.string.pause)
-                    false -> AppText.get(R.string.play)
-                    null -> if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud)
-                },
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         TranslateButton(shown = translation != null, onClick = onTranslate)
+    }
+}
+
+/** A sentence's button slot: narrow in the layout, its touch area still full size. */
+private val ButtonSlot = Modifier.size(width = 32.dp, height = 40.dp)
+
+/** Reads the sentence aloud, or pauses / stops it while it is being read. */
+@Composable
+private fun SpeakButton(playing: Boolean, listenPlaying: Boolean?, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = ButtonSlot) {
+        Icon(
+            when (listenPlaying) {
+                true -> PauseIcon
+                false -> Icons.Default.PlayArrow
+                null -> if (playing) StopIcon else Icons.Default.PlayArrow
+            },
+            contentDescription = when (listenPlaying) {
+                true -> AppText.get(R.string.pause)
+                false -> AppText.get(R.string.play)
+                null -> if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud)
+            },
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
 @Composable
 private fun TranslateButton(shown: Boolean, onClick: () -> Unit) {
     if (shown) {
-        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = onClick, modifier = ButtonSlot) {
             Icon(
                 Icons.Default.KeyboardArrowUp,
                 contentDescription = stringResource(R.string.hide_the_translation),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
     } else {
-        // A bare button, like the read-aloud one next to it.
-        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        // A bare button, like the read-aloud one.
+        IconButton(onClick = onClick, modifier = ButtonSlot) {
             Text(
                 "文A",
                 style = MaterialTheme.typography.labelMedium,
@@ -908,7 +922,7 @@ fun ReaderContent(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp),
             // On tablets and in landscape, a centred column of about 70
             // characters: longer lines are hard to follow back to their start.
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -945,7 +959,8 @@ fun ReaderContent(
                 }
             }
             item {
-                Box(Modifier.widthIn(max = ReadingWidth)) {
+                // Lined up with the text, which starts after the play buttons.
+                Box(Modifier.widthIn(max = ReadingWidth).padding(start = 38.dp, end = 4.dp)) {
                     ChapterEnd(
                         chapterNumber = state.chapterIndex.toInt() + 1,
                         summary = remember(state.wordStatuses, state.openStatuses) { chapterSummary(state.openStatuses, state.wordStatuses) },
