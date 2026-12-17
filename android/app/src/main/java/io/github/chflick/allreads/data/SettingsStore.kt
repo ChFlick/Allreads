@@ -72,6 +72,13 @@ enum class SpeechEngine(
     Local("Local speech server", "local", null, "", R.string.local_key_help),
 }
 
+/** Where a sentence's button sits in the reader: before the text, after it, or nowhere. */
+enum class ButtonPlace(@StringRes private val labelId: Int) {
+    Left(R.string.button_left), Right(R.string.button_right), Off(R.string.button_off);
+
+    val label: String get() = AppText.get(labelId)
+}
+
 /** How a word's cards are listed in the Words editor: tiles that open to edit, or one dense row each. */
 enum class CardLayout(@StringRes private val labelId: Int) {
     Regular(R.string.card_layout_regular), Dense(R.string.card_layout_dense);
@@ -121,6 +128,10 @@ data class AppSettings(
     val phraseHintSeen: Boolean = false,
     /** A double tap on a learning word raises its level without opening the drawer. */
     val doubleTapRaises: Boolean = true,
+    /** Where each sentence's read-aloud button sits. */
+    val speakButton: ButtonPlace = ButtonPlace.Left,
+    /** Where each sentence's translate button sits. */
+    val translateButton: ButtonPlace = ButtonPlace.Right,
     /** The voice chosen per language code; a missing language uses the best installed voice. */
     val voices: Map<String, String> = emptyMap(),
     val librarySort: BookSort = BookSort.Recent,
@@ -291,6 +302,8 @@ internal fun AppSettings.toPreferences() = AppPreferences(
     hideTranslations = hideTranslations,
     phraseHintSeen = phraseHintSeen,
     doubleTapRaises = doubleTapRaises,
+    speakButton = speakButton.name,
+    translateButton = translateButton.name,
     voices = voices,
     librarySort = librarySort.name,
     wordSort = wordSort.name,
@@ -338,6 +351,8 @@ internal fun AppPreferences.toAppSettings(): AppSettings {
         hideTranslations = hideTranslations,
         phraseHintSeen = phraseHintSeen,
         doubleTapRaises = doubleTapRaises,
+        speakButton = enumByName(speakButton, defaults.speakButton),
+        translateButton = enumByName(translateButton, defaults.translateButton),
         voices = voices,
         librarySort = enumByName(librarySort, defaults.librarySort),
         wordSort = enumByName(wordSort, defaults.wordSort),

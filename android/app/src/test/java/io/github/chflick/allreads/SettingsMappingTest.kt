@@ -2,6 +2,7 @@ package io.github.chflick.allreads
 
 import io.github.chflick.allreads.data.AppSettings
 import io.github.chflick.allreads.data.BookSort
+import io.github.chflick.allreads.data.ButtonPlace
 import io.github.chflick.allreads.data.ReaderPage
 import io.github.chflick.allreads.data.ReadingFont
 import io.github.chflick.allreads.data.Repository
@@ -39,6 +40,8 @@ class SettingsMappingTest {
             hideTranslations = true,
             phraseHintSeen = true,
             doubleTapRaises = false,
+            speakButton = ButtonPlace.Off,
+            translateButton = ButtonPlace.Left,
             voices = mapOf("fr" to "fr-fr-x-vlf"),
             librarySort = BookSort.Author,
             wordSort = WordSort.Level,

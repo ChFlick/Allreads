@@ -6,9 +6,20 @@ import io.github.chflick.allreads.R
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.rememberStandardBottomSheetState
+import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
@@ -39,7 +50,9 @@ import android.content.Intent
 import android.content.Context
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,6 +63,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.lifecycle.Lifecycle
@@ -109,6 +125,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.chflick.allreads.data.AppSettings
+import io.github.chflick.allreads.data.ButtonPlace
 import io.github.chflick.allreads.ui.StopIcon
 import io.github.chflick.allreads.ui.library.newPercentText
 import io.github.chflick.allreads.ui.theme.longLabel
@@ -219,41 +236,111 @@ fun ReaderScreen(
             .collect { index -> state.rows.getOrNull(index)?.let { viewModel.savePosition(it.blockIndex) } }
     }
 
-    ReaderContent(
-        state = state,
-        settings = settings,
-        speaking = speaking,
-        listening = listening,
-        listState = listState,
-        snackbar = snackbar,
-        explainAvailable = explainAvailable,
-        actions = ReaderActions(
-            onBack = onBack,
-            onMarkRestKnown = viewModel::markRestKnown,
-            onTextSettings = if (textSettings != null) { { showTextSettings = true } } else null,
-            onContents = { showContents = true },
-            onWord = viewModel::select,
-            onRaise = viewModel::raiseLevel,
-            onSelectRange = viewModel::selectRange,
-            onTranslate = viewModel::toggleTranslation,
-            onRetryTranslation = viewModel::retryTranslation,
-            onExplainSentence = viewModel::explainSentence,
-            onSpeak = viewModel::toggleSpeaking,
-            onPreviousChapter = viewModel::previousChapter,
-            onNextChapter = viewModel::nextChapter,
-            onListen = viewModel::listenFrom,
-            onPauseListening = viewModel::pauseListening,
-            onResumeListening = viewModel::resumeListening,
-            onSkipListening = viewModel::skipListening,
-            onStopListening = viewModel::stopListening,
-            onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
-            onSpeed = viewModel::setSpeechRate,
-            onRepeat = viewModel::repeatSentence,
-            onListeningOptions = { showListening = true },
-            onListenTwice = viewModel::setListenTwice,
-            listeningRate = viewModel::listeningRate,
-        ),
-    )
+    // The word drawer: a standard sheet, so the page stays scrollable and tappable
+    // while it is open. It opens low, with the word, its meaning and its level.
+    val selected = state.selected
+    val sheetState = rememberStandardBottomSheetState(initialValue = SheetValue.Hidden, skipHiddenState = false)
+    val scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheetState)
+    val peek = minOf(260.dp, (LocalConfiguration.current.screenHeightDp * 0.45f).dp)
+    val peekPx = with(LocalDensity.current) { peek.toPx() }
+    val draft = remember(selected?.text) { selected?.let { WordDraft(it) } }
+    // The last word stays in the sheet while it slides away after closing.
+    val held = remember { arrayOfNulls<Pair<SelectedWord, WordDraft>>(1) }
+    val shownWord = if (selected != null && draft != null) (selected to draft).also { held[0] = it } else held[0]
+    // Edits are saved when the drawer closes, or before another word replaces it.
+    fun flushOpenWord() {
+        draft?.toSaveOnClose()?.let { viewModel.saveWord(it, false) }
+    }
+    fun closeWord() {
+        draft?.toSaveOnClose()?.let { viewModel.saveWord(it, true) } ?: viewModel.dismissWord()
+    }
+    val closeOpenWord by rememberUpdatedState(::closeWord)
+    LaunchedEffect(selected?.text) {
+        if (selected == null) {
+            sheetState.hide()
+            return@LaunchedEffect
+        }
+        sheetState.partialExpand()
+        // Keep the tapped sentence above the drawer.
+        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == selected.rowKey } ?: return@LaunchedEffect
+        val limit = listState.layoutInfo.viewportEndOffset - peekPx
+        val bottom = item.offset + item.size
+        if (bottom > limit) listState.animateScrollBy(bottom - limit)
+    }
+    // Swiped away: close the word as a tap outside the old drawer did.
+    LaunchedEffect(sheetState) {
+        snapshotFlow { sheetState.currentValue }.collect { value ->
+            if (value == SheetValue.Hidden && viewModel.state.value.selected != null) closeOpenWord()
+        }
+    }
+    BackHandler(enabled = selected != null) { closeWord() }
+
+    BottomSheetScaffold(
+        scaffoldState = scaffoldState,
+        sheetPeekHeight = peek,
+        sheetContent = {
+            // A standard sheet, unlike a modal one, leaves the navigation bar to its content.
+            shownWord?.let { (word, wordDraft) -> Box(Modifier.navigationBarsPadding()) {
+                WordSheetContent(
+                    word = word,
+                    onTranslate = viewModel::translateSelected,
+                    speakingWord = speaking == WORD_UTTERANCE,
+                    onSpeak = viewModel::speakWord,
+                    onDownloadDictionary = viewModel::downloadDictionary,
+                    dictionaryDownload = word.dictionaryOffer?.let { downloads[it.pair] },
+                    onChoosePhrase = viewModel::choosePhrase,
+                    onSave = { viewModel.saveWord(it, false) },
+                    draft = wordDraft,
+                    hideTranslations = settings.hideTranslations,
+                    showPhraseHint = !settings.phraseHintSeen && !word.isPhrase,
+                    onPhraseHintSeen = viewModel::phraseHintSeen,
+                    explainAvailable = explainAvailable,
+                    onExplain = viewModel::explainSelected,
+                    onAddCard = viewModel::addSentenceCard,
+                    onSaveCard = viewModel::saveCardMeaning,
+                    onSaveFamily = viewModel::saveFamilyLevel,
+                    onSaveCardNotes = viewModel::saveCardNotes,
+                )
+            } }
+        },
+    ) {
+        ReaderContent(
+            state = state,
+            settings = settings,
+            speaking = speaking,
+            listening = listening,
+            listState = listState,
+            snackbar = snackbar,
+            explainAvailable = explainAvailable,
+            bottomInset = if (selected != null) peek else 0.dp,
+            actions = ReaderActions(
+                onBack = onBack,
+                onMarkRestKnown = viewModel::markRestKnown,
+                onTextSettings = if (textSettings != null) { { showTextSettings = true } } else null,
+                onContents = { showContents = true },
+                onWord = { row, index -> flushOpenWord(); viewModel.select(row, index) },
+                onRaise = { row, index -> flushOpenWord(); viewModel.raiseLevel(row, index) },
+                onSelectRange = { row, range -> flushOpenWord(); viewModel.selectRange(row, range) },
+                onTranslate = viewModel::toggleTranslation,
+                onRetryTranslation = viewModel::retryTranslation,
+                onExplainSentence = viewModel::explainSentence,
+                onSpeak = viewModel::toggleSpeaking,
+                onPreviousChapter = viewModel::previousChapter,
+                onNextChapter = viewModel::nextChapter,
+                onListen = viewModel::listenFrom,
+                onPauseListening = viewModel::pauseListening,
+                onResumeListening = viewModel::resumeListening,
+                onSkipListening = viewModel::skipListening,
+                onStopListening = viewModel::stopListening,
+                onStopAtChapterEnd = viewModel::setStopAtChapterEnd,
+                onSpeed = viewModel::setSpeechRate,
+                onRepeat = viewModel::repeatSentence,
+                onListeningOptions = { showListening = true },
+                onListenTwice = viewModel::setListenTwice,
+                listeningRate = viewModel::listeningRate,
+            ),
+        )
+    }
 
     if (showContents) {
         ContentsSheet(
@@ -292,28 +379,6 @@ fun ReaderScreen(
             }
         }
     }
-    state.selected?.let { word ->
-        WordSheet(
-            word = word,
-            onTranslate = viewModel::translateSelected,
-            speakingWord = speaking == WORD_UTTERANCE,
-            onSpeak = viewModel::speakWord,
-            onDownloadDictionary = viewModel::downloadDictionary,
-            onChoosePhrase = viewModel::choosePhrase,
-            dictionaryDownload = word.dictionaryOffer?.let { downloads[it.pair] },
-            onSave = viewModel::saveWord,
-            onDismiss = viewModel::dismissWord,
-            hideTranslations = settings.hideTranslations,
-            showPhraseHint = !settings.phraseHintSeen && !word.isPhrase,
-            onPhraseHintSeen = viewModel::phraseHintSeen,
-            explainAvailable = explainAvailable,
-            onExplain = viewModel::explainSelected,
-            onAddCard = viewModel::addSentenceCard,
-            onSaveCard = viewModel::saveCardMeaning,
-            onSaveFamily = viewModel::saveFamilyLevel,
-            onSaveCardNotes = viewModel::saveCardNotes,
-        )
-    }
 }
 
 /** The reading font: serif, sized and spaced from Settings. */
@@ -348,6 +413,8 @@ private fun SentenceRow(
     onTranslate: () -> Unit,
     onRetryTranslation: () -> Unit,
     onSpeak: () -> Unit,
+    speakPlace: ButtonPlace = ButtonPlace.Left,
+    translatePlace: ButtonPlace = ButtonPlace.Right,
 ) {
     // A short buzz confirms the gestures that act without opening anything.
     val haptics = LocalHapticFeedback.current
@@ -359,6 +426,18 @@ private fun SentenceRow(
     // The words being selected by a long-press and drag, as token indexes.
     var selection by remember(row) { mutableStateOf<IntRange?>(null) }
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    // A tapped word flashes briefly, so the tap shows before the drawer opens.
+    var flashed by remember(row) { mutableStateOf<Int?>(null) }
+    val flash = remember(row) { Animatable(0f) }
+    val flashColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+    val scope = rememberCoroutineScope()
+    fun flashWord(token: Int) {
+        flashed = token
+        scope.launch {
+            flash.snapTo(1f)
+            flash.animateTo(0f, tween(durationMillis = 450))
+        }
+    }
     val underline = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val rowStyle = when (row.headingLevel) {
@@ -378,6 +457,15 @@ private fun SentenceRow(
             .padding(top = if (row.startsBlock) 22.dp else 0.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        // An open translation keeps its button, so it can be closed even with the button turned off.
+        val translateAt = if (translatePlace == ButtonPlace.Off && translation != null) ButtonPlace.Right else translatePlace
+        val speakButton = @Composable { SpeakButton(playing = playing, listenPlaying = listenPlaying, onClick = onSpeak) }
+        val translateButton = @Composable { TranslateButton(shown = translation != null, onClick = onTranslate) }
+        val anyLeft = speakPlace == ButtonPlace.Left || translateAt == ButtonPlace.Left
+        val anyRight = speakPlace == ButtonPlace.Right || translateAt == ButtonPlace.Right
+        if (speakPlace == ButtonPlace.Left) speakButton()
+        if (translateAt == ButtonPlace.Left) translateButton()
+        Spacer(Modifier.width(if (anyLeft) 6.dp else SideMargin))
         Column(Modifier.weight(1f)) {
             Text(
                 text = text,
@@ -387,7 +475,8 @@ private fun SentenceRow(
                     // Drawn outside the text's bounds, so the highlight has room without moving it.
                     .drawBehind {
                         if (shown == 0f) return@drawBehind
-                        val padX = 8.dp.toPx()
+                        // Narrow: the play button sits just left of the text.
+                        val padX = 4.dp.toPx()
                         val top = if (joinedAbove) 0f else 3.dp.toPx()
                         val bottom = if (joinedBelow) 0f else 3.dp.toPx()
                         drawRoundRect(
@@ -399,13 +488,23 @@ private fun SentenceRow(
                         val bar = 3.dp.toPx()
                         drawRoundRect(
                             color = ListeningTint.copy(alpha = shown),
-                            topLeft = androidx.compose.ui.geometry.Offset(-padX - bar - 3.dp.toPx(), -top),
+                            topLeft = androidx.compose.ui.geometry.Offset(-padX - bar, -top),
                             size = androidx.compose.ui.geometry.Size(bar, size.height + top + bottom),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(bar / 2),
                         )
                     }
                     .drawBehind {
                         layout?.let { textLayout ->
+                            flashed?.let { token ->
+                                val strength = flash.value
+                                if (strength > 0f) {
+                                    val chars = row.content.charRange(token..token)
+                                    drawPath(
+                                        textLayout.getPathForRange(chars.first, chars.last + 1),
+                                        flashColor.copy(alpha = flashColor.alpha * strength),
+                                    )
+                                }
+                            }
                             selection?.let { tokens ->
                                 val chars = row.content.charRange(tokens)
                                 drawPath(textLayout.getPathForRange(chars.first, chars.last + 1), selectionColor)
@@ -417,20 +516,46 @@ private fun SentenceRow(
                     .pointerInput(row, doubleTapRaises) {
                         fun wordAt(position: Offset): Int? =
                             layout?.getOffsetForPosition(position)?.let { row.content.wordAt(it) }
-                        // With double tap on, a single tap waits a moment for a possible second one.
-                        detectTapGestures(
-                            onDoubleTap = if (doubleTapRaises) {
-                                { position ->
-                                    wordAt(position)?.let {
-                                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                        onRaise(it)
-                                    }
+                        fun open(word: Int) {
+                            flashWord(word)
+                            onWord(word)
+                        }
+                        // A tap opens the word at once, unless a double tap would raise it: then
+                        // it waits a moment for a possible second tap.
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            // A scroll, or the long-press selection below, took the gesture over.
+                            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                            if (up.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
+                            val word = wordAt(down.position) ?: return@awaitEachGesture
+                            up.consume()
+                            if (!doubleTapRaises || !canRaise(row, word)) {
+                                open(word)
+                                return@awaitEachGesture
+                            }
+                            val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown() }
+                            if (second == null) {
+                                open(word)
+                                return@awaitEachGesture
+                            }
+                            val secondWord = wordAt(second.position)
+                            val secondUp = waitForUpOrCancellation()
+                            when {
+                                // The second touch became a scroll: the first tap still counts.
+                                secondUp == null -> open(word)
+                                secondWord == word -> {
+                                    secondUp.consume()
+                                    flashWord(word)
+                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    onRaise(word)
                                 }
-                            } else {
-                                null
-                            },
-                            onTap = { position -> wordAt(position)?.let(onWord) },
-                        )
+                                // A quick tap on another word opens that one.
+                                else -> {
+                                    secondUp.consume()
+                                    open(secondWord ?: word)
+                                }
+                            }
+                        }
                     }
                     // Step 24: long-press a word and drag to select a phrase.
                     .pointerInput(row) {
@@ -500,38 +625,53 @@ private fun SentenceRow(
                 ExplainBlock(explanation, onExplain, modifier = Modifier.padding(bottom = 6.dp))
             }
         }
-        IconButton(onClick = onSpeak, modifier = Modifier.size(40.dp)) {
-            Icon(
-                when (listenPlaying) {
-                    true -> PauseIcon
-                    false -> Icons.Default.PlayArrow
-                    null -> if (playing) StopIcon else Icons.Default.PlayArrow
-                },
-                contentDescription = when (listenPlaying) {
-                    true -> AppText.get(R.string.pause)
-                    false -> AppText.get(R.string.play)
-                    null -> if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud)
-                },
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TranslateButton(shown = translation != null, onClick = onTranslate)
+        if (speakPlace == ButtonPlace.Right) speakButton()
+        if (translateAt == ButtonPlace.Right) translateButton()
+        if (!anyRight) Spacer(Modifier.width(SideMargin))
+    }
+}
+
+/** The space beside the text on a side without buttons (plus the list's own 4 dp). */
+private val SideMargin = 16.dp
+
+/** A sentence's button slot: narrow in the layout, its touch area still full size. */
+private val ButtonSlot = Modifier.size(width = 32.dp, height = 40.dp)
+
+/** Reads the sentence aloud, or pauses / stops it while it is being read. */
+@Composable
+private fun SpeakButton(playing: Boolean, listenPlaying: Boolean?, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = ButtonSlot) {
+        Icon(
+            when (listenPlaying) {
+                true -> PauseIcon
+                false -> Icons.Default.PlayArrow
+                null -> if (playing) StopIcon else Icons.Default.PlayArrow
+            },
+            contentDescription = when (listenPlaying) {
+                true -> AppText.get(R.string.pause)
+                false -> AppText.get(R.string.play)
+                null -> if (playing) AppText.get(R.string.stop_reading) else AppText.get(R.string.read_the_sentence_aloud)
+            },
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
 @Composable
 private fun TranslateButton(shown: Boolean, onClick: () -> Unit) {
     if (shown) {
-        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = onClick, modifier = ButtonSlot) {
             Icon(
                 Icons.Default.KeyboardArrowUp,
                 contentDescription = stringResource(R.string.hide_the_translation),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
     } else {
-        // A bare button, like the read-aloud one next to it.
-        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        // A bare button, like the read-aloud one.
+        IconButton(onClick = onClick, modifier = ButtonSlot) {
             Text(
                 "文A",
                 style = MaterialTheme.typography.labelMedium,
@@ -715,6 +855,8 @@ fun ReaderContent(
     listening: ListeningState? = null,
     /** A key for "Explain" is saved: offer it under sentence translations. */
     explainAvailable: Boolean = false,
+    /** Room under the last sentence for the word drawer, so it can be scrolled above it. */
+    bottomInset: Dp = 0.dp,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val textStyle = readerTextStyle(settings)
@@ -877,7 +1019,7 @@ fun ReaderContent(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 24.dp + bottomInset),
             // On tablets and in landscape, a centred column of about 70
             // characters: longer lines are hard to follow back to their start.
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -901,6 +1043,8 @@ fun ReaderContent(
                         onSelectRange = { range -> actions.onSelectRange(row, range) },
                         onTranslate = { actions.onTranslate(row) },
                         onRetryTranslation = { actions.onRetryTranslation(row) },
+                        speakPlace = settings.speakButton,
+                        translatePlace = settings.translateButton,
                         // While listening, a sentence's play button reads on from there.
                         onSpeak = {
                             when {
@@ -914,7 +1058,9 @@ fun ReaderContent(
                 }
             }
             item {
-                Box(Modifier.widthIn(max = ReadingWidth)) {
+                // Lined up with the text, which starts after any buttons on its left.
+                val buttonsLeft = settings.speakButton == ButtonPlace.Left || settings.translateButton == ButtonPlace.Left
+                Box(Modifier.widthIn(max = ReadingWidth).padding(start = if (buttonsLeft) 38.dp else SideMargin, end = 4.dp)) {
                     ChapterEnd(
                         chapterNumber = state.chapterIndex.toInt() + 1,
                         summary = remember(state.wordStatuses, state.openStatuses) { chapterSummary(state.openStatuses, state.wordStatuses) },

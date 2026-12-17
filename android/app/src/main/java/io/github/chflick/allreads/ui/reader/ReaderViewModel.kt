@@ -468,8 +468,9 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             )
             _state.update { it.copy(selected = selected) }
             if (services.settings.settings.value.speakOnTap) speakWord()
+            // Phrase suggestions come in on their own, so they don't hold back the translation.
+            launch { more(language) }
             lookUpSelected(language, text)
-            more(language)
             // Unsaved (or untranslated) words get DeepL's translation in context, and so does a
             // saved word met in a sentence it has no card for: its saved meaning may not fit here
             // ("lit" saved as "bed", read in "il lit un livre").
@@ -790,12 +791,8 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val text = phrase?.let { row.content.textOf(it) } ?: token.text
         // A form coloured through its word ("lisait" through "lire") has no level of
         // its own to raise: it opens the drawer, which says where the level comes from.
-        if (phrase == null && token.follows != null) {
-            select(row, tokenIndex)
-            return
-        }
         val status = token.phrase?.status ?: token.status
-        val raised = status?.let { raisedStatus(it) }
+        val raised = status?.takeIf { canRaise(row, tokenIndex) }?.let { raisedStatus(it) }
         if (raised == null) {
             select(row, tokenIndex)
             return
@@ -929,4 +926,16 @@ internal fun chapterWord(languageCode: String): String? = when (languageCode.sub
     "pl" -> "Rozdział"
     "ru" -> "Глава"
     else -> null
+}
+
+/**
+ * Whether a double tap on the token raises its level. Otherwise a double tap
+ * only opens the drawer, so the reader opens it on the first tap without waiting.
+ * A form coloured through its word ("lisait" through "lire") has no level of its own.
+ */
+internal fun canRaise(row: ReaderRow, tokenIndex: Int): Boolean {
+    val token = row.content.tokens.getOrNull(tokenIndex) ?: return false
+    if (row.content.phraseRange(tokenIndex) == null && token.follows != null) return false
+    val status = token.phrase?.status ?: token.status ?: return false
+    return raisedStatus(status) != null
 }

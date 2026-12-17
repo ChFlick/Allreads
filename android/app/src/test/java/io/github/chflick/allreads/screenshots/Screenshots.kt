@@ -27,6 +27,7 @@ import app.cash.paparazzi.Paparazzi
 import app.cash.paparazzi.detectEnvironment
 import com.android.resources.NightMode
 import io.github.chflick.allreads.data.AppSettings
+import io.github.chflick.allreads.data.ButtonPlace
 import io.github.chflick.allreads.data.ThemeMode
 import io.github.chflick.allreads.reader.readerRows
 import io.github.chflick.allreads.ui.library.LibraryContent
@@ -131,6 +132,30 @@ class Screenshots(private val dark: Boolean) {
         ReaderContent(
             state = Samples.reader,
             settings = AppSettings(),
+            speaking = null,
+            listState = LazyListState(),
+            snackbar = SnackbarHostState(),
+            actions = ReaderActions(),
+        )
+    }
+
+    @Test
+    fun readerButtonsRight() = shot {
+        ReaderContent(
+            state = Samples.reader,
+            settings = AppSettings(speakButton = ButtonPlace.Right, translateButton = ButtonPlace.Right),
+            speaking = null,
+            listState = LazyListState(),
+            snackbar = SnackbarHostState(),
+            actions = ReaderActions(),
+        )
+    }
+
+    @Test
+    fun readerButtonsOff() = shot {
+        ReaderContent(
+            state = Samples.reader,
+            settings = AppSettings(speakButton = ButtonPlace.Off, translateButton = ButtonPlace.Off),
             speaking = null,
             listState = LazyListState(),
             snackbar = SnackbarHostState(),
