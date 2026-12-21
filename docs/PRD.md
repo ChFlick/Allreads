@@ -71,7 +71,7 @@ P0 is needed for the MVP (M1–M2), P1 for v1.0, P2 is nice to have.
 | F24 | Settings | Languages (from presets), translator, AI provider and key, Anki deck, and reading preferences | P0 | M1 |
 | F25 | Stats | Known words per language, new terms per day, % known per chapter (after v1) | P2 | later |
 | F26 | Discover | Browse and download from Project Gutenberg and Standard Ebooks by language | P2 | M5 |
-| F27 | Data | Back up and restore the database and books as one file (after v1, 2026-11-25) | P2 | later |
+| F27 | Data | Back up and restore the database and books as one file (built after all; Settings → Backup) | P2 | M5 |
 
 ## Non-functional requirements
 

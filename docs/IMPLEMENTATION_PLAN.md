@@ -12,7 +12,9 @@ There are 27 steps in 6 phases, and each step is sized for an evening or two. Ea
 - Core code is synchronous; Kotlin calls it on `Dispatchers.IO`. Move to UniFFI async only if a step needs it.
 - References: [The Rust Book](https://doc.rust-lang.org/book/), [Rustlings](https://github.com/rust-lang/rustlings), the [UniFFI user guide](https://mozilla.github.io/uniffi-rs/) and the [AnkiDroid API wiki](https://github.com/ankidroid/Anki-Android/wiki/AnkiDroid-API).
 
-## Status and next work items (updated 2026-11-24)
+## Status and next work items (as of 2026-11-24, kept as history)
+
+This section and the next one record how v1 was planned. The app has shipped since; `PROGRESS.md` says what is done.
 
 Android Studio is not available yet, so the Rust side runs ahead of the plan order. Device and Gradle checks for steps 1, 2, 3, 5, 6 and 7 stay open and are batched for when the Android project exists. Step 8 is done; see `PROGRESS.md`.
 
@@ -43,7 +45,7 @@ Kept as they are: untapped words stay new until marked (only "Mark the rest of t
 
 Dropped: parallel mode (the translation half of step 21; per-sentence buttons already cover it).
 
-Deferred past v1: AI "Explain" (step 22), and all of step 26: the book browser, stats, and (since 2026-11-25) backup, which Christoph does not need; Anki keeps the cards. See "Roadmap after v1" below.
+Deferred past v1: AI "Explain" (step 22), and all of step 26: the book browser, stats and backup. All but stats have been built since. See "Roadmap after v1" below.
 
 **What is left for v1 (2026-11-25):** step 19's phone check, then 26a (make the repository presentable) and 27 (release).
 

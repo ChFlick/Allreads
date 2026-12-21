@@ -31,9 +31,8 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 ## Findings not planned yet (from the same audit)
 
 - Cancelled coroutines reported as failures (`runCatching` in ~30 coroutine sites, e.g. `VocabCheckViewModel.kt:220`, `LibraryViewModel.kt:274`). M effort; best after ViewModel tests exist.
-- No tests for the Kotlin ViewModels (ReaderViewModel first). M.
-- Stale `docs/IMPLEMENTATION_PLAN.md` status section (`:15-17`, `:44`) and PRD F27 marked "later" although backup shipped (`PRD.md:74`). S.
-- `open_chapter` reads every saved word's status per chapter (`crates/ffi/src/app.rs:960`, `crates/core/src/db/chapter_cache.rs:69`). Measure with ~20k words first.
+- No tests for most Kotlin ViewModels (`ReaderViewModelTest` and `WordsViewModelTest` exist since 2026-12-21). M.
+- `open_chapter` reads every saved word's status per chapter. Measured 2026-12-21 with 20,000 saved words (release build, on a computer): 22 ms for a 4,800-word chapter, 7 ms of it the levels and 9 ms the levels passed on to forms. Left as it is.
 - `crates/ffi/src/app.rs` is 3.7k lines; split by feature. L.
 
 - `ApiKeyStore.secretKey()` generates a new Keystore key whenever `getEntry` returns null; a passing Keystore glitch there would make every saved key unreadable. Found while reviewing 001. S. **Fixed directly on main, 2026-12-15** (`existingKey()` never creates a key; `newKey()` only when saving).

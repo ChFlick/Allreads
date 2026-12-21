@@ -4,6 +4,13 @@
 
 - Tapping a word opens it at once (only words a double tap can raise still wait for a second tap), with a short flash on the word. The word drawer opens lower and no longer blocks the page: you can keep scrolling and tap another word.
 - Sentence buttons take less room: read aloud on the left, translate on the right. Settings can move either button to the other side or turn it off.
+- What you typed for a word is kept when you tap another word, turn to another chapter, open another book or leave the app.
+- Fixed: changing a word's level in Words erased the notes on its first card.
+- Fixed: a late translation or explanation could land on the word opened after it; moving to another chapter while listening kept the voice in the old one; a recording cut off half-way could go on an Anki card.
+- Listening skips rows without words, such as "* * *".
+- Opening a saved word does less work, and saving waits less for the phone's storage.
+- Screen readers can look up a word from the actions of its sentence.
+- An article that takes too long to load can be cancelled, importing a book shows that it is working, and Find a book says so when it can't load its lists.
 
 ## 1.1.0
 
