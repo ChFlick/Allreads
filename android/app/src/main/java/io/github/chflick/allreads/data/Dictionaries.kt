@@ -28,10 +28,10 @@ import uniffi.allreads_ffi.InstalledDictionary
 const val DICTIONARY_MANIFEST_URL =
     "https://github.com/ChFlick/Allreads/releases/download/dictionaries/dictionaries.json"
 
-/** Fetching over HTTPS; an interface so the JVM tests can use files instead. */
 /** A fetched web page as it arrived: its bytes and the `Content-Type` header, for the core to decode. */
 class FetchedPage(val bytes: ByteArray, val contentType: String?)
 
+/** Fetching over HTTPS; an interface so the JVM tests can use files instead. */
 interface Fetcher {
     /** A UTF-8 text file, such as the dictionary list. */
     fun text(url: String): String
@@ -171,8 +171,7 @@ class Dictionaries(
         if (_list.value.available == null) refresh() else scope.launch { refresh() }
     }
 
-    /** The published dictionary for a book language, if there is one. */
-    /** The language's dictionary to English (`fr-en`), not its definitions (`fr-fr`). */
+    /** The published dictionary from a book language to English (`fr-en`, not the definitions `fr-fr`), if there is one. */
     fun availableFor(languageCode: String): AvailableDictionary? =
         _list.value.available?.firstOrNull { it.pair == "$languageCode-en" }
 

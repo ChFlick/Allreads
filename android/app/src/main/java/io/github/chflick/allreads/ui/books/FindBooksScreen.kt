@@ -1,5 +1,7 @@
 package io.github.chflick.allreads.ui.books
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import io.github.chflick.allreads.ui.SortChip
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -94,6 +96,7 @@ fun FindBooksScreen(
     val list by catalogs.list.collectAsStateWithLifecycle()
     val downloads by catalogs.downloads.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         catalogs.refresh()
         // A newer build of an installed list replaces it in the background (the
@@ -121,6 +124,8 @@ fun FindBooksScreen(
         offers = offers,
         downloads = downloads,
         listsKnown = list.available != null,
+        listsFailed = list.failed,
+        onRetryLists = { scope.launch { catalogs.refresh() } },
         onClose = onClose,
         onView = viewModel::setView,
         onLanguage = viewModel::chooseLanguage,
@@ -159,6 +164,9 @@ fun FindBooksContent(
     downloads: Map<String, DownloadState> = emptyMap(),
     /** False while the published lists are still loading. */
     listsKnown: Boolean = true,
+    /** The published lists could not be fetched, e.g. without a connection. */
+    listsFailed: Boolean = false,
+    onRetryLists: () -> Unit = {},
     onClose: () -> Unit = {},
     onView: (CatalogView) -> Unit = {},
     onLanguage: (String) -> Unit = {},
@@ -204,7 +212,7 @@ fun FindBooksContent(
             state.loading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-            state.language == null -> NoBookList(offers, downloads, listsKnown, onDownloadList, Modifier.padding(padding))
+            state.language == null -> NoBookList(offers, downloads, listsKnown, listsFailed, onRetryLists, onDownloadList, Modifier.padding(padding))
             else -> {
                 val shown = state.shown
                 if (shown.isEmpty()) {
@@ -430,11 +438,17 @@ private fun NoBookList(
     offers: List<AvailableCatalog>,
     downloads: Map<String, DownloadState>,
     listsKnown: Boolean,
+    listsFailed: Boolean,
+    onRetry: () -> Unit,
     onDownload: (AvailableCatalog) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         when {
+            listsFailed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.the_download_failed_check_the), style = MaterialTheme.typography.bodyLarge)
+                Button(onClick = onRetry) { Text(stringResource(R.string.try_again)) }
+            }
             !listsKnown -> LinearProgressIndicator(Modifier.fillMaxWidth())
             offers.isEmpty() -> Text(stringResource(R.string.no_book_lists_published), style = MaterialTheme.typography.bodyLarge)
         }

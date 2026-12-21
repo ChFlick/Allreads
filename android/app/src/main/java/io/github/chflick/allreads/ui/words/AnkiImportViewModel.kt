@@ -177,7 +177,7 @@ class AnkiImportViewModel(
     }
 
     private fun read(load: suspend () -> Loaded) {
-        _state.update { it.copy(reading = true, error = null, summary = null) }
+        _state.update { it.copy(reading = true, error = null, summary = null, removed = null) }
         readJob?.cancel()
         readJob = viewModelScope.launch {
             val result = runCatching { load() }

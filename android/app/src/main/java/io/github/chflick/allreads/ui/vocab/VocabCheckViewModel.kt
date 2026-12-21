@@ -217,7 +217,10 @@ class VocabCheckViewModel(
         if (current.applying) return
         _state.value = current.copy(applying = true)
         viewModelScope.launch {
-            runCatching { repository.applyVocabularyCheck(session, current.chosen) }
+            val result = runCatching { repository.applyVocabularyCheck(session, current.chosen) }
+            // Another check was started meanwhile: it owns the screen now.
+            if (session !== this@VocabCheckViewModel.session) return@launch
+            result
                 .onSuccess { _state.value = VocabCheckState.Done(it.words.toInt(), it.formsAdded.toInt()) }
                 .onFailure { _state.value = VocabCheckState.Failed(describe(it)) }
         }

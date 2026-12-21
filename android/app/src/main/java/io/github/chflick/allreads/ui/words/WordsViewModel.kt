@@ -1,6 +1,8 @@
 package io.github.chflick.allreads.ui.words
 
 
+import kotlinx.coroutines.ensureActive
+import uniffi.allreads_ffi.SavedCard
 import io.github.chflick.allreads.data.WordSort
 import io.github.chflick.allreads.data.SettingsStore
 import androidx.annotation.StringRes
@@ -45,6 +47,8 @@ data class WordsState(
     val languages: List<String> = emptyList(),
     val language: String? = null,
     val terms: List<SavedTerm> = emptyList(),
+    /** True until the language's words have been read once, so an empty list is not taken for "no words". */
+    val loading: Boolean = false,
     val query: String = "",
     /** The status tab; the screen opens on Learning (see `WordsViewModel`). */
     val filter: WordFilter = WordFilter.All,
@@ -56,6 +60,8 @@ data class WordsState(
     /** Words saved by the reader, imported ones (Anki, a file, the vocabulary check), or both. */
     val source: WordSource = WordSource.All,
     val editing: SavedTerm? = null,
+    /** The cards of the word in [editing], oldest first; read before the drawer opens. */
+    val cards: List<SavedCard> = emptyList(),
     val message: String? = null,
     /** Known and learning words per day in this language, for the chart. */
     val progress: WordProgress = WordProgress(emptyList(), 0u),
@@ -141,14 +147,14 @@ enum class AnkiFilter { All, Waiting, InAnki }
 /** PRD F17: the word list, with search and a filter by status and language. */
 class WordsViewModel(
     private val repository: Repository,
-    /** Pushes saved changes to AnkiDroid. */
-    private val syncAnki: () -> Unit = {},
+    /** Pushes saved changes to AnkiDroid, then runs what it is given. */
+    private val syncAnki: (onDone: suspend () -> Unit) -> Unit = {},
     /** Remembers the chosen order; null in previews. */
     private val settings: SettingsStore? = null,
 ) : ViewModel() {
     // Opens on Learning: the words being worked on.
     private val _state = MutableStateFlow(
-        WordsState(sort = settings?.settings?.value?.wordSort ?: WordSort.Recent, filter = WordFilter.Learning),
+        WordsState(sort = settings?.settings?.value?.wordSort ?: WordSort.Recent, filter = WordFilter.Learning, loading = true),
     )
     val state: StateFlow<WordsState> = _state.asStateFlow()
 
@@ -159,7 +165,8 @@ class WordsViewModel(
             val used = runCatching { repository.wordLanguageCodes() }.getOrDefault(emptyList())
             val languages = used.sorted().ifEmpty { runCatching { repository.languageCodes() }.getOrDefault(emptyList()) }
             val recent = used.firstOrNull()
-            _state.update { it.copy(languages = languages, language = recent ?: languages.firstOrNull()) }
+            val language = recent ?: languages.firstOrNull()
+            _state.update { it.copy(languages = languages, language = language, loading = language != null) }
             refresh()
         }
     }
@@ -181,16 +188,16 @@ class WordsViewModel(
                     val arranged = runCatching { repository.arrangeWords(language, view) }.getOrNull()
                     _state.update {
                         if (it.language != language) return@update it
-                        val next = it.copy(terms = terms, waitingOnly = it.waitingOnly && ankiInUse, inAnkiOnly = it.inAnkiOnly && ankiInUse)
+                        val next = it.copy(terms = terms, loading = false, waitingOnly = it.waitingOnly && ankiInUse, inAnkiOnly = it.inAnkiOnly && ankiInUse)
                         // The view may have changed meanwhile (typing): an arrangement for
                         // another view would show the wrong words, so the next one is awaited.
                         next.copy(arranged = arranged?.takeIf { next.view == view })
                     }
                     if (_state.value.arranged == null) arrange()
                 }
-                .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
+                .onFailure { e -> _state.update { it.copy(message = describe(e), loading = false) } }
             runCatching { repository.wordProgress(language) }.onSuccess { progress ->
-                _state.update { it.copy(progress = progress) }
+                _state.update { if (it.language == language) it.copy(progress = progress) else it }
             }
             // Wrong dictionary forms to offer fixes for; none without a dictionary.
             val checks = runCatching { repository.dictionaryFormChecks(language) }.getOrDefault(emptyList())
@@ -225,7 +232,7 @@ class WordsViewModel(
     }
 
     fun chooseLanguage(code: String) {
-        _state.update { it.copy(language = code, terms = emptyList(), arranged = null, formChecks = emptyMap(), checkingForms = false) }
+        _state.update { it.copy(language = code, terms = emptyList(), loading = true, arranged = null, formChecks = emptyMap(), checkingForms = false) }
         refresh()
     }
 
@@ -236,7 +243,7 @@ class WordsViewModel(
         val language = _state.value.language ?: return
         viewModelScope.launch {
             runCatching { repository.setDictionaryForm(language, check.termKey, check.suggested) }
-                .onSuccess { syncAnki() }
+                .onSuccess { syncAnki {} }
                 .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             refresh()
         }
@@ -295,43 +302,75 @@ class WordsViewModel(
     /** Clears the Filters sheet's choices; the status tab and the search stay. */
     fun clearFilters() = changeView { it.copy(waitingOnly = false, inAnkiOnly = false, source = WordSource.All) }
 
-    fun edit(term: SavedTerm?) = _state.update { it.copy(editing = term) }
+    private var editJob: Job? = null
 
-    /** Saves the edited word, or forgets it for New. */
-    /** Saves the word drawer's fields (level, meaning, notes, dictionary form); New forgets the word. */
-    fun saveFields(term: SavedTerm, fields: WordFields, close: Boolean) =
-        save(term, fields.status, fields.translation, fields.notes, fields.lemma.trim().ifEmpty { null }, close)
+    /** Opens a word in the drawer, with its cards, or closes the drawer (null). */
+    fun edit(term: SavedTerm?) {
+        editJob?.cancel()
+        if (term == null) {
+            _state.update { it.copy(editing = null, cards = emptyList()) }
+            return
+        }
+        editJob = viewModelScope.launch {
+            val cards = runCatching { repository.cardsForTerm(term.id) }.getOrDefault(emptyList())
+            ensureActive()
+            _state.update { it.copy(editing = term, cards = cards) }
+        }
+    }
 
-    fun save(
-        term: SavedTerm,
-        status: WordStatus,
-        translation: String,
-        notes: String,
-        lemma: String? = term.lemma,
-        close: Boolean = true,
-    ) {
+    /** Changes one of the edited word's cards. */
+    fun updateCard(term: SavedTerm, card: SavedCard, meaning: String, notes: String) = changeCards(term) {
+        repository.updateCard(card.id, with(repository) { card.asInput(meaning = meaning, notes = notes) })
+    }
+
+    fun deleteCard(term: SavedTerm, card: SavedCard) = changeCards(term) { repository.deleteCard(card.id) }
+
+    /** Changes a word's cards, then shows them, and once more when AnkiDroid has them. */
+    private fun changeCards(term: SavedTerm, change: suspend () -> Unit) {
+        viewModelScope.launch {
+            val result = runCatching { change() }
+            result.onFailure { e -> _state.update { it.copy(message = describe(e)) } }
+            showCards(term)
+            refresh()
+            if (result.isSuccess) syncAnki { showCards(term) }
+        }
+    }
+
+    private suspend fun showCards(term: SavedTerm) {
+        val cards = runCatching { repository.cardsForTerm(term.id) }.getOrNull() ?: return
+        _state.update { if (it.editing?.id == term.id) it.copy(cards = cards) else it }
+    }
+
+    /**
+     * Saves the word drawer's fields (level, meaning, dictionary form); New
+     * forgets the word. The notes of a word with cards are edited on the cards,
+     * so they are left alone here; a word without one gets a card for them.
+     */
+    fun saveFields(term: SavedTerm, fields: WordFields, close: Boolean) {
+        val status = fields.status
+        val notes = fields.notes.takeIf { _state.value.cards.isEmpty() && it.isNotBlank() }
         viewModelScope.launch {
             val result = runCatching {
                 if (status == WordStatus.New) {
                     repository.forgetTerm(term.languageCode, term.displayText)
                 } else {
-                    repository.saveTermWithNotes(
+                    repository.saveTerm(
                         TermInput(
                             languageCode = term.languageCode,
                             text = term.displayText,
                             status = status,
-                            translation = translation.trim(),
-                            lemma = lemma,
+                            translation = fields.translation.trim(),
+                            lemma = fields.lemma.trim().ifEmpty { null },
                             firstCard = null,
+                            notes = notes,
                         ),
-                        notes,
                     )
                 }
             }
             _state.update { state ->
                 state.copy(
                     editing = if (close || status == WordStatus.New) null else state.editing,
-                    message = result.exceptionOrNull()?.let(::describe),
+                    message = result.exceptionOrNull()?.let(::describe) ?: state.message,
                     undo = if (status == WordStatus.New && result.getOrNull() == true) {
                         WordUndo(AppText.get(R.string.word_forgotten, term.displayText), term, forgotten = true)
                     } else {
@@ -339,10 +378,15 @@ class WordsViewModel(
                     },
                 )
             }
+            // A card made for the notes shows at once.
+            if (notes != null && result.isSuccess) showCards(term)
             refresh()
-            if (result.isSuccess) syncAnki()
+            if (result.isSuccess) syncAnki {}
         }
     }
+
+    /** Shows a message from the screen, e.g. that no voice could say the word. */
+    fun say(message: String) = _state.update { it.copy(message = message) }
 
     fun messageShown() = _state.update { it.copy(message = null) }
 
@@ -358,7 +402,7 @@ class WordsViewModel(
                 )
             }
             refresh()
-            syncAnki()
+            syncAnki {}
         }
     }
 
@@ -391,7 +435,7 @@ class WordsViewModel(
                 }
             }.onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             refresh()
-            syncAnki()
+            syncAnki {}
         }
     }
 }

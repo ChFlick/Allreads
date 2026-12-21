@@ -29,6 +29,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.allreads_ffi.BookSummary
 import uniffi.allreads_ffi.SavedTerm
@@ -47,6 +51,8 @@ sealed interface SentenceTranslation {
 
 /** The word in the drawer, with what the drawer shows. */
 data class SelectedWord(
+    /** Tells one opening of the drawer from the next, also for the same word in another sentence. */
+    val id: Long = 0,
     val text: String,
     val sentence: String,
     /** The [ReaderRow.key] of the sentence, to find its shown translation. */
@@ -105,6 +111,8 @@ data class ReaderState(
     /** "Explain" for whole sentences, by [ReaderRow.key], under their translation. */
     val explanations: Map<String, ExplainState> = emptyMap(),
     val selected: SelectedWord? = null,
+    /** What is being edited in the drawer for [selected]; set and cleared together with it. */
+    val draft: WordDraft? = null,
     val message: String? = null,
     /** A level just raised by a double tap, offered for undo in a snackbar. */
     val levelChange: LevelChange? = null,
@@ -122,13 +130,13 @@ data class ReaderState(
     val noVoice: Boolean = false,
 )
 
+/** The utterance id for the word in the drawer. */
+const val WORD_UTTERANCE = "word"
+
 /**
  * The reader's state. One instance serves every book: [open] starts a fresh
  * session for each book opening, while a rotation keeps the current one.
  */
-/** The utterance id for the word in the drawer. */
-const val WORD_UTTERANCE = "word"
-
 class ReaderViewModel(private val services: Services) : ViewModel() {
     private val repository = services.repository
     private val _state = MutableStateFlow(ReaderState())
@@ -151,6 +159,28 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     val dictionaryDownloads: StateFlow<Map<String, DownloadState>> = services.dictionaries.downloads
     private var openJob: Job? = null
 
+    /** The chapter being opened by a button or the table of contents; a newer choice replaces it. */
+    private var chapterJob: Job? = null
+
+    /** The word being looked up for the drawer. */
+    private var selectJob: Job? = null
+
+    /**
+     * Changes to saved words, one after another in the order they were made: two
+     * quick level taps end on the second, and a word opened right after an edit
+     * is read once that edit is saved.
+     */
+    private val writes = Mutex()
+
+    /** Saved places, in order, so an older one never lands last. */
+    private val places = Mutex()
+
+    /** Numbers the drawer's openings (see [SelectedWord.id]). */
+    private var openings = 0L
+
+    /** Numbers the reloads of the page's levels: only the newest one is shown. */
+    private var reloads = 0
+
     /** Reads the book aloud sentence after sentence; its state is null when not listening. */
     private val listener = ListeningPlayer(services.speech, viewModelScope, object : ListenSource {
         override fun sentences() = _state.value.rows.filter { it.sentence.isNotBlank() }
@@ -159,8 +189,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         override suspend fun openNextChapter(): Boolean {
             val index = _state.value.chapterIndex + 1u
             if (index >= (_state.value.book?.chapterCount ?: 0u)) return false
-            load(index, startBlock = 0)
-            return _state.value.chapterIndex == index
+            return load(index, startBlock = 0)
         }
 
         override fun stopAtChapterEnd() = services.settings.settings.value.listenStopAtChapterEnd
@@ -242,7 +271,6 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val clamped = rate.coerceIn(AppSettings.speechRates.start, AppSettings.speechRates.endInclusive)
         it.copy(listenRates = it.listenRates + (bookId.toString() to clamped))
     }
-    private var selectJob: Job? = null
 
     /**
      * Opens a book at its saved position. `openId` identifies one opening of
@@ -251,9 +279,12 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
      */
     fun open(bookId: Long, openId: Int): Boolean {
         if (this.bookId == bookId && this.openId == openId) return false
+        // Another way out of the last book (a shared link, say) must not lose an edit there.
+        closeWord()
         this.bookId = bookId
         this.openId = openId
         openJob?.cancel()
+        chapterJob?.cancel()
         selectJob?.cancel()
         titles = emptyList()
         dictionaryTemplate = ""
@@ -262,9 +293,11 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         services.speech.stop()
         _state.value = ReaderState()
         openJob = viewModelScope.launch {
-            val book = repository.book(bookId)
+            val found = runCatching { repository.book(bookId) }
+            val book = found.getOrNull()
             if (book == null) {
-                _state.update { it.copy(message = AppText.get(R.string.this_book_is_no_longer)) }
+                val why = found.exceptionOrNull()?.let(::describe) ?: AppText.get(R.string.this_book_is_no_longer)
+                _state.update { it.copy(message = why) }
                 return@launch
             }
             titles = runCatching { repository.chapterTitles(bookId) }.getOrDefault(emptyList())
@@ -280,14 +313,26 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         return true
     }
 
-    private suspend fun load(index: UInt, startBlock: Int) {
-        runCatching { repository.openChapter(bookId, index) }
-            .onSuccess { chapter ->
+    /** Opens a chapter of the open book; true when it is now on the page. */
+    private suspend fun load(index: UInt, startBlock: Int): Boolean {
+        // The drawer's word belongs to the page that is going away.
+        closeWord()
+        val result = runCatching {
+            val chapter = repository.openChapter(bookId, index)
+            // A long chapter has thousands of words: keep that off the main thread.
+            chapter to withContext(Dispatchers.Default) { readerRows(chapter.blocks) }
+        }
+        // Another chapter or book was asked for meanwhile: that one owns the page.
+        currentCoroutineContext().ensureActive()
+        result
+            .onSuccess { (chapter, rows) ->
+                // Reloads of the last chapter's levels are out of date.
+                reloads++
                 _state.update {
                     it.copy(
                         chapterIndex = index,
                         chapterTitle = titles.getOrNull(index.toInt()),
-                        rows = readerRows(chapter.blocks),
+                        rows = rows,
                         openStatuses = chapter.wordStatuses,
                         wordStatuses = chapter.wordStatuses,
                         chapterDifficulty = chapter.difficulty,
@@ -298,6 +343,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 }
             }
             .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
+        return result.isSuccess
     }
 
     fun nextChapter() = openChapter(_state.value.chapterIndex + 1u)
@@ -311,16 +357,24 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     fun openChapter(index: UInt) {
         val count = _state.value.book?.chapterCount ?: return
         if (index >= count) return
-        viewModelScope.launch {
-            load(index, startBlock = 0)
-            savePosition(0)
+        // The voice goes along to the new chapter's start, playing or paused as it was.
+        val listening = listener.state.value
+        listener.pause()
+        chapterJob?.cancel()
+        chapterJob = viewModelScope.launch {
+            val opened = load(index, startBlock = 0)
+            if (opened) savePosition(0)
+            if (listening == null) return@launch
+            if (opened) _state.value.rows.firstOrNull { it.sentence.isNotBlank() }?.let { listener.moveTo(it.key) }
+            if (listening.playing) listener.resume()
         }
     }
 
     /** Remembers the first visible block, so reopening the book resumes there. */
     fun savePosition(block: Int) {
         val chapter = _state.value.chapterIndex
-        viewModelScope.launch { runCatching { repository.savePosition(bookId, chapter, block.toUInt()) } }
+        val book = bookId
+        viewModelScope.launch { places.withLock { runCatching { repository.savePosition(book, chapter, block.toUInt()) } } }
     }
 
     /** Asks DeepL again for a sentence whose translation failed. */
@@ -344,7 +398,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 { SentenceTranslation.Failed(it.message ?: describe(it)) },
             )
             _state.update { state ->
-                if (state.translations.containsKey(key)) state.copy(translations = state.translations + (key to shown))
+                if (state.translations.containsKey(key) && state.shows(row)) state.copy(translations = state.translations + (key to shown))
                 else state
             }
         }
@@ -365,10 +419,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         sentenceExplains[key] = viewModelScope.launch {
             /** Shows [explain] under the sentence, unless it was hidden or another chapter opened meanwhile. */
             fun show(explain: ExplainState) = _state.update { state ->
-                // Row keys repeat between chapters, so the sentence must match too.
-                val stillShown = state.explanations.containsKey(key) &&
-                    state.rows.any { it.key == key && it.sentence == row.sentence }
-                if (!stillShown) return@update state
+                if (!state.explanations.containsKey(key) || !state.shows(row)) return@update state
                 state.copy(explanations = state.explanations + (key to explain))
             }
             val result = services.explainer.explain(
@@ -378,19 +429,24 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         }
     }
 
+    /** Whether [row] is on the page: row keys repeat between chapters, so the sentence must match too. */
+    private fun ReaderState.shows(row: ReaderRow) = rows.any { it.key == row.key && it.sentence == row.sentence }
+
+    /** Changes the word in the drawer, if it is still the opening [id]; a reply for an earlier one is dropped. */
+    private fun updateSelected(id: Long, change: (SelectedWord) -> SelectedWord) = _state.update { state ->
+        val current = state.selected?.takeIf { it.id == id } ?: return@update state
+        state.copy(selected = change(current))
+    }
+
     /** Explains the word or phrase in the drawer; [fresh] asks the model again. */
     fun explainSelected(fresh: Boolean) {
         val word = _state.value.selected ?: return
         val language = _state.value.book?.languageCode ?: return
-        _state.update { it.copy(selected = word.copy(explanation = ExplainState.Loading)) }
+        updateSelected(word.id) { it.copy(explanation = ExplainState.Loading) }
         wordExplain?.cancel()
         wordExplain = viewModelScope.launch {
             val kind = if (word.isPhrase) ExplainKind.PHRASE else ExplainKind.WORD
-            /** Shows [explain] in the drawer, unless another word is open there now. */
-            fun show(explain: ExplainState) = _state.update { state ->
-                val current = state.selected?.takeIf { it.text == word.text && it.rowKey == word.rowKey } ?: return@update state
-                state.copy(selected = current.copy(explanation = explain))
-            }
+            fun show(explain: ExplainState) = updateSelected(word.id) { it.copy(explanation = explain) }
             val result = services.explainer.explain(kind, word.text, word.sentence, word.context, language, fresh) { partial ->
                 show(ExplainState.Streaming(partial))
             }
@@ -409,15 +465,15 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         // A saved verb in two parts ("fängt … an"): the drawer shows the whole verb.
         row.content.splitTokens(tokenIndex)?.let {
             val phrase = token.phrase ?: return@let
-            open(row, phrase.termKey, phrase.status, isPhrase = false) {}
+            open(row, phrase.termKey, phrase.status, isPhrase = false)
             return
         }
         row.content.phraseRange(tokenIndex)?.let { phrase ->
             selectRange(row, phrase)
             return
         }
-        open(row, token.text, token.status ?: WordStatus.New, isPhrase = false, follows = token.follows) { language ->
-            suggestPhrases(row, tokenIndex, language)
+        open(row, token.text, token.status ?: WordStatus.New, isPhrase = false, follows = token.follows) { id, language ->
+            suggestPhrases(id, row, tokenIndex, language)
         }
     }
 
@@ -431,7 +487,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         // They found the gesture; the drawer's tip about it can go.
         phraseHintSeen()
         val status = row.content.tokens[tokens.first].phrase?.status ?: WordStatus.New
-        open(row, row.content.textOf(tokens), status, isPhrase = true) {}
+        open(row, row.content.textOf(tokens), status, isPhrase = true)
     }
 
     private fun open(
@@ -440,19 +496,24 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         status: WordStatus,
         isPhrase: Boolean,
         follows: String? = null,
-        more: suspend (language: String) -> Unit,
+        more: suspend (id: Long, language: String) -> Unit = { _, _ -> },
     ) {
         val language = _state.value.book?.languageCode ?: return
+        // The page can be tapped with the drawer open: keep what was edited there.
+        saveEdits()
         // A newer tap wins: an older lookup that finishes later must not replace it.
         selectJob?.cancel()
         selectJob = viewModelScope.launch {
-            val saved = runCatching { repository.findTerm(language, text) }.getOrNull()
+            // After any change still being saved, so the drawer never shows a word as it was before.
+            val saved = writes.withLock { runCatching { repository.findTerm(language, text) }.getOrNull() }
             // An unsaved form coloured through its word belongs to that word's family.
             val family = follows?.takeIf { saved == null }?.let { lemma -> runCatching { repository.findTerm(language, lemma) }.getOrNull() }
             val owner = saved ?: family
             val cards = owner?.let { runCatching { repository.cardsInSentence(it.id, row.sentence) }.getOrNull() }.orEmpty()
             val marks = runCatching { repository.markWord(language, row.sentence, text) }.getOrNull().orEmpty()
+            val id = ++openings
             val selected = SelectedWord(
+                id = id,
                 text = text,
                 sentence = row.sentence,
                 rowKey = row.key,
@@ -466,11 +527,15 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                 family = family,
                 marks = marks,
             )
-            _state.update { it.copy(selected = selected) }
+            // A newer tap, a closed drawer or another chapter while this was read.
+            ensureActive()
+            _state.update { it.copy(selected = selected, draft = WordDraft(selected)) }
             if (services.settings.settings.value.speakOnTap) speakWord()
             // Phrase suggestions come in on their own, so they don't hold back the translation.
-            launch { more(language) }
-            lookUpSelected(language, text)
+            launch { more(id, language) }
+            lookUpSelected(id, language, text)
+            // Another word was tapped meanwhile: that one asks for its own translation.
+            ensureActive()
             // Unsaved (or untranslated) words get DeepL's translation in context, and so does a
             // saved word met in a sentence it has no card for: its saved meaning may not fit here
             // ("lit" saved as "bed", read in "il lit un livre").
@@ -492,7 +557,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     }
 
     /** Adds the dictionary's phrases around the tapped word to the drawer. */
-    private suspend fun suggestPhrases(row: ReaderRow, tokenIndex: Int, language: String) {
+    private suspend fun suggestPhrases(id: Long, row: ReaderRow, tokenIndex: Int, language: String) {
         val wordTokens = row.content.wordIndexes
         val position = wordTokens.indexOf(tokenIndex).takeIf { it >= 0 } ?: return
         val words = wordTokens.map { row.content.tokens[it].text }
@@ -508,11 +573,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             suggestions.map {
                 PhraseChoice(it, wordTokens[it.firstWord.toInt()]..wordTokens[it.lastWord.toInt()])
             }
-        val text = row.content.tokens[tokenIndex].text
-        _state.update { state ->
-            val current = state.selected?.takeIf { it.text == text } ?: return@update state
-            state.copy(selected = current.copy(phraseSuggestions = choices))
-        }
+        updateSelected(id) { it.copy(phraseSuggestions = choices) }
     }
 
     /** Switches the drawer from the tapped word to a suggested phrase. */
@@ -520,14 +581,14 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val rowKey = _state.value.selected?.rowKey ?: return
         val row = _state.value.rows.firstOrNull { it.key == rowKey } ?: return
         if (choice.split) {
-            open(row, choice.suggestion.text, WordStatus.New, isPhrase = false) {}
+            open(row, choice.suggestion.text, WordStatus.New, isPhrase = false)
             return
         }
         selectRange(row, choice.tokens)
     }
 
     /** Adds the offline dictionary's entry, or a download offer, to the drawer. */
-    private suspend fun lookUpSelected(language: String, text: String) {
+    private suspend fun lookUpSelected(id: Long, language: String, text: String) {
         val lookup = runCatching { repository.lookupWord(language, text) }.getOrNull()
         val dictionaries = services.dictionaries
         // A word missing from an installed dictionary gets no download offer.
@@ -538,19 +599,14 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             viewModelScope.launch {
                 runCatching { dictionaries.ensureListed() }
                 val offer = dictionaries.availableFor(language)
-                _state.update { state ->
-                    val current = state.selected?.takeIf { it.text == text && it.dictionary == null }
-                        ?: return@update state
-                    state.copy(selected = current.copy(dictionaryOffer = offer, lookingForDictionary = false))
+                updateSelected(id) {
+                    if (it.dictionary == null) it.copy(dictionaryOffer = offer, lookingForDictionary = false) else it
                 }
             }
         }
         val offer = if (lookup == null && !installed) dictionaries.availableFor(language) else null
-        _state.update { state ->
-            val current = state.selected?.takeIf { it.text == text } ?: return@update state
-            state.copy(
-                selected = current.copy(dictionary = lookup, dictionaryOffer = offer, lookingForDictionary = looking && offer == null),
-            )
+        updateSelected(id) {
+            it.copy(dictionary = lookup, dictionaryOffer = offer, lookingForDictionary = looking && offer == null)
         }
     }
 
@@ -564,27 +620,24 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             if (services.dictionaries.list.value.installed.none { it.pair == offer.pair }) return@launch
             val word = _state.value.selected ?: return@launch
             val language = _state.value.book?.languageCode ?: return@launch
-            lookUpSelected(language, word.text)
+            lookUpSelected(word.id, language, word.text)
         }
     }
 
     /** Fetches DeepL's translation of the selected word, with its sentence as context. */
     fun translateSelected() {
         val word = _state.value.selected ?: return
-        _state.update { it.copy(selected = word.copy(translating = true, translationError = null)) }
+        updateSelected(word.id) { it.copy(translating = true, translationError = null) }
         viewModelScope.launch {
             // The dictionary's entry was added before this runs, when one is installed.
             // The core's common form: "coq" for a capitalised "Coq", so DeepL does not read it as a name.
-            val text = _state.value.selected?.dictionary?.commonForm ?: word.text
+            val text = word.dictionary?.commonForm ?: word.text
             val result = translate(text, context = word.context)
-            _state.update { state ->
-                val current = state.selected?.takeIf { it.text == word.text } ?: return@update state
-                state.copy(
-                    selected = current.copy(
-                        translating = false,
-                        machineTranslation = result.getOrNull(),
-                        translationError = result.exceptionOrNull()?.let { it.message ?: describe(it) },
-                    ),
+            updateSelected(word.id) {
+                it.copy(
+                    translating = false,
+                    machineTranslation = result.getOrNull(),
+                    translationError = result.exceptionOrNull()?.let { error -> error.message ?: describe(error) },
                 )
             }
         }
@@ -600,22 +653,33 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             .recoverCatching { throw IllegalStateException(describe(it)) }
     }
 
-    fun dismissWord() = _state.update { it.copy(selected = null) }
+    /** Saves what was edited in the drawer and not saved yet; the drawer stays as it is. */
+    fun saveEdits() {
+        val draft = _state.value.draft ?: return
+        val fields = draft.toSaveOnClose() ?: return
+        draft.saved(fields)
+        saveWord(fields)
+    }
 
-    /**
-     * Saves the selected word (or forgets it for New), then recolours the chapter.
-     * A status chip saves with the drawer open; closing it saves late edits and closes.
-     */
-    fun saveWord(fields: WordFields, close: Boolean) {
+    /** Closes the drawer; edits not saved yet are saved. */
+    fun closeWord() {
+        saveEdits()
+        selectJob?.cancel()
+        wordExplain?.cancel()
+        _state.update { it.copy(selected = null, draft = null) }
+    }
+
+    /** Saves the selected word (or forgets it for New), then recolours the chapter. The drawer stays open. */
+    fun saveWord(fields: WordFields) {
         val (status, translation, notes, lemma) = fields
-        val selected = _state.value.selected ?: return
         val state = _state.value
+        val selected = state.selected ?: return
         val book = state.book ?: return
         val language = book.languageCode
         // The card reuses the sentence translation already on screen, so saving costs no quota.
         val sentenceTranslation = (state.translations[selected.rowKey] as? SentenceTranslation.Shown)?.text
         viewModelScope.launch {
-            val result = runCatching {
+            val result = write {
                 if (status == WordStatus.New) {
                     repository.forgetTerm(language, selected.text)
                 } else {
@@ -647,15 +711,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             // now shows it as the saved word, so its cards are its own.
             val split = (result.getOrNull() as? SavedTerm)?.takeIf { selected.saved == null && selected.family != null }
             val splitCards = split?.let { runCatching { repository.cardsInSentence(it.id, selected.sentence) }.getOrNull() }.orEmpty()
+            if (split != null) updateSelected(selected.id) { it.copy(saved = split, family = null, cards = splitCards) }
             _state.update { state ->
-                val current = state.selected
                 state.copy(
-                    selected = when {
-                        close -> null
-                        split != null && current?.text == selected.text -> current.copy(saved = split, family = null, cards = splitCards)
-                        else -> current
-                    },
-                    message = result.exceptionOrNull()?.let(::describe),
+                    message = result.exceptionOrNull()?.let(::describe) ?: state.message,
                     forgotten = if (forgot) selected.text else state.forgotten,
                 )
             }
@@ -663,6 +722,9 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             if (result.isSuccess) services.syncAnki()
         }
     }
+
+    /** Runs one change to the saved words, after those asked for before it. */
+    private suspend fun <T> write(change: suspend () -> T): Result<T> = writes.withLock { runCatching { change() } }
 
     /**
      * Sets the level of the family the drawer's form belongs to ("lire" for
@@ -673,29 +735,18 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val family = selected.family ?: return
         val language = _state.value.book?.languageCode ?: return
         viewModelScope.launch {
-            val result = runCatching { repository.setTermStatus(language, family.termKey, status) }
-            _state.update { state ->
-                val current = state.selected?.takeIf { it.text == selected.text } ?: return@update state
-                state.copy(
-                    selected = if (result.isSuccess) current.copy(status = status, family = family.copy(status = status)) else current,
-                    message = result.exceptionOrNull()?.let(::describe),
-                )
-            }
+            write { repository.setTermStatus(language, family.termKey, status) }
+                .onSuccess { updateSelected(selected.id) { it.copy(status = status, family = family.copy(status = status)) } }
+                .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             reloadStatuses()
-            if (result.isSuccess) services.syncAnki { reloadCards() }
+            services.syncAnki { reloadCards() }
         }
     }
 
     /** Changes a card's notes, for a family's card shown on one of its forms. */
     fun saveCardNotes(card: SavedCard, notes: String) {
-        val owner = _state.value.selected?.let { it.saved ?: it.family } ?: return
-        viewModelScope.launch {
-            val result = runCatching {
-                repository.updateCard(card.id, with(repository) { card.asInput(notes = notes.trim()) })
-                repository.cardsInSentence(owner.id, _state.value.selected?.sentence.orEmpty())
-            }
-            showCards(result)
-        }
+        val selected = _state.value.selected ?: return
+        changeCards(selected) { repository.updateCard(card.id, with(repository) { card.asInput(notes = notes.trim()) }) }
     }
 
     /**
@@ -708,65 +759,60 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val saved = selected.saved ?: selected.family ?: return
         val book = state.book ?: return
         val sentenceTranslation = (state.translations[selected.rowKey] as? SentenceTranslation.Shown)?.text.orEmpty()
-        viewModelScope.launch {
-            val result = runCatching {
-                repository.addCard(
-                    saved.id,
-                    CardInput(
-                        meaning = meaning.trim(),
-                        sentence = selected.sentence,
-                        sentenceTranslation = sentenceTranslation,
-                        sourceBook = book.title,
-                        sourceChapter = state.chapterTitle.orEmpty(),
-                        notes = "",
-                        // A card of the family made from this form: the note teaches the form.
-                        form = if (selected.saved == null) selected.text else "",
-                    ),
-                )
-                repository.cardsInSentence(saved.id, _state.value.selected?.sentence.orEmpty())
-            }
-            showCards(result)
+        changeCards(selected) {
+            repository.addCard(
+                saved.id,
+                CardInput(
+                    meaning = meaning.trim(),
+                    sentence = selected.sentence,
+                    sentenceTranslation = sentenceTranslation,
+                    sourceBook = book.title,
+                    sourceChapter = state.chapterTitle.orEmpty(),
+                    notes = "",
+                    // A card of the family made from this form: the note teaches the form.
+                    form = if (selected.saved == null) selected.text else "",
+                ),
+            )
         }
     }
 
     /** Changes a card's meaning, from the drawer's pencil. */
     fun saveCardMeaning(card: SavedCard, meaning: String) {
-        val saved = _state.value.selected?.let { it.saved ?: it.family } ?: return
-        viewModelScope.launch {
-            val result = runCatching {
-                repository.updateCard(card.id, with(repository) { card.asInput(meaning = meaning.trim()) })
-                repository.cardsInSentence(saved.id, _state.value.selected?.sentence.orEmpty())
-            }
-            showCards(result)
-        }
+        val selected = _state.value.selected ?: return
+        changeCards(selected) { repository.updateCard(card.id, with(repository) { card.asInput(meaning = meaning.trim()) }) }
     }
 
-    /** Shows the word's cards after a change, and syncs what was queued. */
-    private fun showCards(result: Result<List<SavedCard>>) {
-        _state.update { state ->
-            val selected = state.selected
-            state.copy(
-                selected = if (selected != null && result.isSuccess) selected.copy(cards = result.getOrDefault(emptyList())) else selected,
-                message = result.exceptionOrNull()?.let(::describe),
-            )
+    /** Changes a card of the drawer's word, then shows its cards and syncs what was queued. */
+    private fun changeCards(selected: SelectedWord, change: suspend () -> Unit) {
+        val owner = selected.saved ?: selected.family ?: return
+        viewModelScope.launch {
+            write {
+                change()
+                repository.cardsInSentence(owner.id, selected.sentence)
+            }
+                .onSuccess { cards ->
+                    updateSelected(selected.id) { it.copy(cards = cards) }
+                    services.syncAnki { reloadCards() }
+                }
+                .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
         }
-        if (result.isSuccess) services.syncAnki { reloadCards() }
     }
 
     /** Reads the drawer word's cards again, so their AnkiDroid state shows after a send. */
     private suspend fun reloadCards() {
-        val saved = _state.value.selected?.let { it.saved ?: it.family } ?: return
-        val cards = runCatching { repository.cardsInSentence(saved.id, _state.value.selected?.sentence.orEmpty()) }.getOrNull() ?: return
-        _state.update { state ->
-            val current = state.selected?.takeIf { (it.saved ?: it.family)?.id == saved.id } ?: return@update state
-            state.copy(selected = current.copy(cards = cards))
-        }
+        val selected = _state.value.selected ?: return
+        val owner = selected.saved ?: selected.family ?: return
+        val cards = runCatching { repository.cardsInSentence(owner.id, selected.sentence) }.getOrNull() ?: return
+        updateSelected(selected.id) { it.copy(cards = cards) }
     }
 
     /** PRD F8: marks every new word from `fromBlock` to the chapter's end as known. */
     fun markRestKnown(fromBlock: Int) {
+        saveEdits()
+        val book = bookId
+        val chapter = _state.value.chapterIndex
         viewModelScope.launch {
-            val result = runCatching { repository.markRestKnown(bookId, _state.value.chapterIndex, fromBlock.toUInt()) }
+            val result = write { repository.markRestKnown(book, chapter, fromBlock.toUInt()) }
             _state.update { state ->
                 result.fold(
                     // Nothing to undo when no word was new.
@@ -797,6 +843,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             select(row, tokenIndex)
             return
         }
+        saveEdits()
         changeLevel(LevelChange(text, from = status, to = raised))
     }
 
@@ -808,7 +855,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     fun undoForget(text: String) {
         val language = _state.value.book?.languageCode ?: return
         viewModelScope.launch {
-            runCatching { repository.undoForget(language, text) }
+            write { repository.undoForget(language, text) }
                 .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             reloadStatuses()
             services.syncAnki()
@@ -821,7 +868,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     private fun changeLevel(change: LevelChange, offerUndo: Boolean = true) {
         val language = _state.value.book?.languageCode ?: return
         viewModelScope.launch {
-            val result = runCatching {
+            val result = write {
                 repository.setTermStatus(language, change.text, change.to) ?: error(AppText.get(R.string.is_not_saved, change.text))
             }
             _state.update { state ->
@@ -829,6 +876,12 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
                     { if (offerUndo) state.copy(levelChange = change) else state },
                     { state.copy(message = describe(it)) },
                 )
+            }
+            // The same word open in the drawer takes the new level, so closing it does not save the old one back.
+            val open = _state.value.selected?.takeIf { it.text.equals(change.text, ignoreCase = true) }
+            if (open != null && result.isSuccess) {
+                _state.value.draft?.levelChanged(change.to)
+                updateSelected(open.id) { it.copy(status = change.to) }
             }
             reloadStatuses()
             if (result.isSuccess) services.syncAnki()
@@ -838,7 +891,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     /** Puts the words from the last "mark the rest as known" back to new. */
     fun undoMarkKnown(marked: MarkedKnown) {
         viewModelScope.launch {
-            val result = runCatching { repository.undoMarkKnown(marked.termIds) }
+            val result = write { repository.undoMarkKnown(marked.termIds) }
             result.exceptionOrNull()?.let { error -> _state.update { it.copy(message = describe(error)) } }
             reloadStatuses()
         }
@@ -901,16 +954,18 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /** Reopens the chapter: the parse is cached, so only the statuses change. */
     private suspend fun reloadStatuses() {
-        runCatching { repository.openChapter(bookId, _state.value.chapterIndex) }
-            .onSuccess { chapter ->
-                _state.update {
-                    it.copy(
-                        rows = readerRows(chapter.blocks),
-                        wordStatuses = chapter.wordStatuses,
-                        chapterDifficulty = chapter.difficulty,
-                    )
-                }
-            }
+        // Nothing on the page yet: the chapter being opened brings its own levels.
+        if (_state.value.rows.isEmpty()) return
+        val turn = ++reloads
+        val book = bookId
+        val index = _state.value.chapterIndex
+        val chapter = runCatching { repository.openChapter(book, index) }.getOrNull() ?: return
+        val rows = withContext(Dispatchers.Default) { readerRows(chapter.blocks) }
+        // A newer reload, or another chapter or book, owns the page now.
+        if (turn != reloads || book != bookId || index != _state.value.chapterIndex) return
+        _state.update {
+            it.copy(rows = rows, wordStatuses = chapter.wordStatuses, chapterDifficulty = chapter.difficulty)
+        }
     }
 }
 

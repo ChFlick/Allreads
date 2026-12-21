@@ -148,6 +148,17 @@ class ListeningPlayerTest {
     }
 
     @Test
+    fun starsBetweenScenesAreNotReadOut() = runBlocking {
+        val speech = FakeSpeech(this)
+        val player = ListeningPlayer(speech, this, Book(listOf(listOf("Le premier jour arriva.", "* * *", "Le deuxième jour passa."))))
+        // From the stars it goes on with the sentence after them, not back to the first.
+        player.play("1")
+        delay(1)
+        player.state.untilOff()
+        assertEquals(listOf("Le deuxième jour passa."), speech.said)
+    }
+
+    @Test
     fun noVoiceEndsListening() = runBlocking {
         val speech = FakeSpeech(this).apply { result = SpeakResult.NoVoice }
         val book = Book(twoChapters)

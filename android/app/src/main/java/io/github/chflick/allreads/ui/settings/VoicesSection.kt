@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -192,7 +191,8 @@ private fun VoiceKeyFields(services: Services, engine: SpeechEngine, optional: B
     val settings by services.settings.settings.collectAsStateWithLifecycle()
     val hints by services.apiKeys.voiceKeyHints.collectAsStateWithLifecycle()
     val hint = hints[engine]
-    var input by rememberSaveable(engine) { mutableStateOf("") }
+    // Not saveable: Android writes saved state to disk, where a key does not belong.
+    var input by remember(engine) { mutableStateOf("") }
     var status by remember(engine) { mutableStateOf<String?>(null) }
     var checking by remember(engine) { mutableStateOf(false) }
     val uri = LocalUriHandler.current
@@ -231,8 +231,9 @@ private fun VoiceKeyFields(services: Services, engine: SpeechEngine, optional: B
                     checking = false
                     status = result.fold({ AppText.get(R.string.voice_check_ok) }, { describe(it) })
                     if (result.isSuccess && key.isNotEmpty()) {
-                        withContext(Dispatchers.IO) { services.apiKeys.saveVoiceKey(engine, key) }
-                        input = ""
+                        runCatching { withContext(Dispatchers.IO) { services.apiKeys.saveVoiceKey(engine, key) } }
+                            .onSuccess { input = "" }
+                            .onFailure { status = AppText.get(R.string.key_not_saved) }
                     }
                 }
             },

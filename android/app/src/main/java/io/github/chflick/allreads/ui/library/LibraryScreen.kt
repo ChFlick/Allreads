@@ -1,5 +1,7 @@
 package io.github.chflick.allreads.ui.library
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.verticalScroll
 import io.github.chflick.allreads.ui.SortChip
 import io.github.chflick.allreads.ui.megabytes
 import io.github.chflick.allreads.ui.settings.SettingsPage
@@ -140,6 +142,7 @@ fun LibraryScreen(
         onDismissVocabCheck = viewModel::dismissVocabCheck,
         onDismissSetup = viewModel::dismissSetup,
         onDownloadDictionary = viewModel::downloadDictionary,
+        onCancelFetch = viewModel::cancelFetch,
     )
 
     state.pending?.let { pending ->
@@ -417,14 +420,14 @@ private fun LanguageDialog(pending: PendingImport, onConfirm: (String) -> Unit, 
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.language_of, pending.title)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 pending.languages.forEach { code ->
                     Row(
-                        Modifier.fillMaxWidth().selectable(selected = chosen == code, onClick = { chosen = code }),
+                        Modifier.fillMaxWidth().selectable(selected = chosen == code, role = Role.RadioButton, onClick = { chosen = code }).padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = chosen == code, onClick = { chosen = code })
-                        Text(languageName(code))
+                        RadioButton(selected = chosen == code, onClick = null)
+                        Text(languageName(code), modifier = Modifier.padding(start = 12.dp))
                     }
                 }
             }
@@ -454,6 +457,7 @@ fun LibraryContent(
     onDismissVocabCheck: () -> Unit = {},
     onDismissSetup: () -> Unit = {},
     onDownloadDictionary: () -> Unit = {},
+    onCancelFetch: () -> Unit = {},
 ) {
     val view = state.view
     // Most people read in one language; only books in another say theirs.
@@ -470,6 +474,15 @@ fun LibraryContent(
         AlertDialog(
             onDismissRequest = {},
             title = { Text(stringResource(R.string.fetching_the_article)) },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = onCancelFetch) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+    state.importing?.let { title ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.importing_book, title)) },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
             confirmButton = {},
         )
@@ -514,7 +527,12 @@ fun LibraryContent(
             }
         },
     ) { padding ->
-        if (state.books.isEmpty() && !state.loading) {
+        if (state.books.isEmpty() && state.loading) {
+            // A moment at the start: nothing yet, rather than "no books match".
+            Box(Modifier.fillMaxSize().padding(padding))
+            return@Scaffold
+        }
+        if (state.books.isEmpty()) {
             FirstSteps(
                 onImport = onImport,
                 onPaste = { askFor = ImportKind.Text },

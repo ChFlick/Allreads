@@ -95,6 +95,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,7 +111,9 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -164,12 +167,17 @@ fun ReaderScreen(
     // Speech stops when the reader closes.
     DisposableEffect(Unit) {
         onDispose {
+            viewModel.saveEdits()
             viewModel.stopListening()
             viewModel.stopSpeaking()
         }
     }
-    // Listening needs the screen: it pauses when the app goes to the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.pauseListening() }
+    // Listening needs the screen: it pauses when the app goes to the background. The app
+    // may not come back from there, so a word being edited is saved too.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.pauseListening()
+        viewModel.saveEdits()
+    }
     // Headphones unplugged, a call, another app playing: listening pauses, and goes on after a short interruption.
     ListeningAudioFocus(
         active = listening?.playing == true,
@@ -187,7 +195,12 @@ fun ReaderScreen(
     val listState = remember(state.chapterIndex, state.rows.isEmpty()) {
         LazyListState(firstVisibleItemIndex = state.rows.firstRowOf(state.startBlock))
     }
-    BackHandler(onBack = onBack)
+    // Leaving the book closes the word, so its edits are saved.
+    val leave = {
+        viewModel.closeWord()
+        onBack()
+    }
+    BackHandler(onBack = leave)
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -243,19 +256,11 @@ fun ReaderScreen(
     val scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheetState)
     val peek = minOf(260.dp, (LocalConfiguration.current.screenHeightDp * 0.45f).dp)
     val peekPx = with(LocalDensity.current) { peek.toPx() }
-    val draft = remember(selected?.text) { selected?.let { WordDraft(it) } }
     // The last word stays in the sheet while it slides away after closing.
     val held = remember { arrayOfNulls<Pair<SelectedWord, WordDraft>>(1) }
+    val draft = state.draft
     val shownWord = if (selected != null && draft != null) (selected to draft).also { held[0] = it } else held[0]
-    // Edits are saved when the drawer closes, or before another word replaces it.
-    fun flushOpenWord() {
-        draft?.toSaveOnClose()?.let { viewModel.saveWord(it, false) }
-    }
-    fun closeWord() {
-        draft?.toSaveOnClose()?.let { viewModel.saveWord(it, true) } ?: viewModel.dismissWord()
-    }
-    val closeOpenWord by rememberUpdatedState(::closeWord)
-    LaunchedEffect(selected?.text) {
+    LaunchedEffect(selected?.id) {
         if (selected == null) {
             sheetState.hide()
             return@LaunchedEffect
@@ -270,17 +275,18 @@ fun ReaderScreen(
     // Swiped away: close the word as a tap outside the old drawer did.
     LaunchedEffect(sheetState) {
         snapshotFlow { sheetState.currentValue }.collect { value ->
-            if (value == SheetValue.Hidden && viewModel.state.value.selected != null) closeOpenWord()
+            if (value == SheetValue.Hidden && viewModel.state.value.selected != null) viewModel.closeWord()
         }
     }
-    BackHandler(enabled = selected != null) { closeWord() }
+    BackHandler(enabled = selected != null) { viewModel.closeWord() }
 
     BottomSheetScaffold(
         scaffoldState = scaffoldState,
         sheetPeekHeight = peek,
         sheetContent = {
             // A standard sheet, unlike a modal one, leaves the navigation bar to its content.
-            shownWord?.let { (word, wordDraft) -> Box(Modifier.navigationBarsPadding()) {
+            // Keyed by the opening, so the next word starts at the top with nothing left from this one.
+            shownWord?.let { (word, wordDraft) -> key(word.id) { Box(Modifier.navigationBarsPadding()) {
                 WordSheetContent(
                     word = word,
                     onTranslate = viewModel::translateSelected,
@@ -289,7 +295,7 @@ fun ReaderScreen(
                     onDownloadDictionary = viewModel::downloadDictionary,
                     dictionaryDownload = word.dictionaryOffer?.let { downloads[it.pair] },
                     onChoosePhrase = viewModel::choosePhrase,
-                    onSave = { viewModel.saveWord(it, false) },
+                    onSave = viewModel::saveWord,
                     draft = wordDraft,
                     hideTranslations = settings.hideTranslations,
                     showPhraseHint = !settings.phraseHintSeen && !word.isPhrase,
@@ -301,7 +307,7 @@ fun ReaderScreen(
                     onSaveFamily = viewModel::saveFamilyLevel,
                     onSaveCardNotes = viewModel::saveCardNotes,
                 )
-            } }
+            } } }
         },
     ) {
         ReaderContent(
@@ -314,13 +320,13 @@ fun ReaderScreen(
             explainAvailable = explainAvailable,
             bottomInset = if (selected != null) peek else 0.dp,
             actions = ReaderActions(
-                onBack = onBack,
+                onBack = leave,
                 onMarkRestKnown = viewModel::markRestKnown,
                 onTextSettings = if (textSettings != null) { { showTextSettings = true } } else null,
                 onContents = { showContents = true },
-                onWord = { row, index -> flushOpenWord(); viewModel.select(row, index) },
-                onRaise = { row, index -> flushOpenWord(); viewModel.raiseLevel(row, index) },
-                onSelectRange = { row, range -> flushOpenWord(); viewModel.selectRange(row, range) },
+                onWord = viewModel::select,
+                onRaise = viewModel::raiseLevel,
+                onSelectRange = viewModel::selectRange,
                 onTranslate = viewModel::toggleTranslation,
                 onRetryTranslation = viewModel::retryTranslation,
                 onExplainSentence = viewModel::explainSentence,
@@ -402,9 +408,9 @@ private fun SentenceRow(
     onExplain: (fresh: Boolean) -> Unit,
     playing: Boolean,
     onWord: (Int) -> Unit,
-    /** Said together with the sentence above / below: the tint joins theirs instead of overlapping. */
     /** For the sentence being listened to: true while it plays, false while paused; null otherwise. */
     listenPlaying: Boolean? = null,
+    /** Said together with the sentence above / below: the tint joins theirs instead of overlapping. */
     joinedAbove: Boolean = false,
     joinedBelow: Boolean = false,
     onRaise: (Int) -> Unit,
@@ -426,6 +432,10 @@ private fun SentenceRow(
     // The words being selected by a long-press and drag, as token indexes.
     var selection by remember(row) { mutableStateOf<IntRange?>(null) }
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+    // The gesture loops below outlive recompositions, so they call the newest callbacks.
+    val openWord by rememberUpdatedState(onWord)
+    val raiseWord by rememberUpdatedState(onRaise)
+    val selectWords by rememberUpdatedState(onSelectRange)
     // A tapped word flashes briefly, so the tap shows before the drawer opens.
     var flashed by remember(row) { mutableStateOf<Int?>(null) }
     val flash = remember(row) { Animatable(0f) }
@@ -472,6 +482,15 @@ private fun SentenceRow(
                 style = rowStyle,
                 onTextLayout = { layout = it },
                 modifier = Modifier
+                    // The words are places in one text, which a screen reader cannot tap: they are actions there.
+                    .semantics {
+                        customActions = row.content.wordIndexes.distinctBy { row.content.tokens[it].termKey }.map { index ->
+                            CustomAccessibilityAction(AppText.get(R.string.look_up_word, row.content.tokens[index].text)) {
+                                openWord(index)
+                                true
+                            }
+                        }
+                    }
                     // Drawn outside the text's bounds, so the highlight has room without moving it.
                     .drawBehind {
                         if (shown == 0f) return@drawBehind
@@ -518,7 +537,7 @@ private fun SentenceRow(
                             layout?.getOffsetForPosition(position)?.let { row.content.wordAt(it) }
                         fun open(word: Int) {
                             flashWord(word)
-                            onWord(word)
+                            openWord(word)
                         }
                         // A tap opens the word at once, unless a double tap would raise it: then
                         // it waits a moment for a possible second tap.
@@ -547,7 +566,7 @@ private fun SentenceRow(
                                     secondUp.consume()
                                     flashWord(word)
                                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    onRaise(word)
+                                    raiseWord(word)
                                 }
                                 // A quick tap on another word opens that one.
                                 else -> {
@@ -576,7 +595,7 @@ private fun SentenceRow(
                                 }
                             },
                             onDragEnd = {
-                                selection?.let(onSelectRange)
+                                selection?.let { selectWords(it) }
                                 selection = null
                                 anchor = null
                             },
@@ -977,7 +996,8 @@ fun ReaderContent(
                 )
             }
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        // Above the word drawer, so its Undo can be read and tapped.
+        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = bottomInset)) },
         bottomBar = {
             // Which way the voice is from the page, for the arrow on "Back to the voice".
             val voiceAbove by remember(state.rows, listeningKey) {

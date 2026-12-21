@@ -34,7 +34,7 @@ class CloudSpeech(
     private val generation = java.util.concurrent.atomic.AtomicLong(0)
 
     /** Voice lists already fetched, by service and language, so the voice picker does not ask each time. */
-    private val voiceLists = mutableMapOf<String, List<SpeechVoice>>()
+    private val voiceLists = java.util.concurrent.ConcurrentHashMap<String, List<SpeechVoice>>()
 
     /** The core's service for an engine; null for the phone's voices. */
     fun service(engine: SpeechEngine, settings: AppSettings): VoiceService? = serviceFor(engine, settings.localSpeechUrl)
@@ -72,7 +72,7 @@ class CloudSpeech(
         if (engine == SpeechEngine.OpenRouter) return emptyList()
         val diskKey = "voices:$cacheKey"
         if (!fresh) {
-            lists?.read(diskKey, SpeechLists.DAY_MILLIS)?.let { rows ->
+            withContext(Dispatchers.IO) { lists?.read(diskKey, SpeechLists.DAY_MILLIS) }?.let { rows ->
                 val stored = rows.filter { it.size >= 3 }.map { SpeechVoice(it[0], it[1], offline = false, label = it[2]) }
                 voiceLists[cacheKey] = stored
                 return stored
@@ -82,7 +82,7 @@ class CloudSpeech(
             SpeechVoice(voice.id, voice.language ?: localeTag, offline = false, label = voice.name.ifBlank { voice.id })
         }
         voiceLists[cacheKey] = voices
-        lists?.write(diskKey, voices.map { listOf(it.name, it.localeTag, it.label) })
+        withContext(Dispatchers.IO) { lists?.write(diskKey, voices.map { listOf(it.name, it.localeTag, it.label) }) }
         return voices
     }
 

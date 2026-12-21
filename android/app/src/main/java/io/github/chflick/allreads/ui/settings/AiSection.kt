@@ -53,7 +53,8 @@ internal fun AiSettings(services: Services) {
     val hints by services.apiKeys.aiKeyHints.collectAsStateWithLifecycle()
     val hint = hints[settings.aiProvider]
     val hasKey = hint != null
-    var input by rememberSaveable { mutableStateOf("") }
+    // Not saveable: Android writes saved state to disk, where a key does not belong.
+    var input by remember { mutableStateOf("") }
     var models by remember { mutableStateOf<ModelList?>(null) }
     var showPaid by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -91,8 +92,9 @@ internal fun AiSettings(services: Services) {
             val checked = accepted.fold({ load(newKey) }, { ModelList.Failed(describe(it)) })
             models = checked
             if (checked is ModelList.Loaded) {
-                withContext(Dispatchers.IO) { services.apiKeys.saveAiKey(provider, newKey) }
-                input = ""
+                runCatching { withContext(Dispatchers.IO) { services.apiKeys.saveAiKey(provider, newKey) } }
+                    .onSuccess { input = "" }
+                    .onFailure { models = ModelList.Failed(AppText.get(R.string.key_not_saved)) }
             }
         }
     }

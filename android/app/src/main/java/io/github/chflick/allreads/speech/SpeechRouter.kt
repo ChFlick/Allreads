@@ -24,6 +24,9 @@ class SpeechRouter(
     override val speaking: StateFlow<String?> = _speaking.asStateFlow()
     private var notice: String? = null
 
+    /** Counts requests and stops, so a slow failure does not speak after a newer request or a stop. */
+    @Volatile private var requests = 0
+
     private val engine get() = settings.settings.value.speechEngine
 
     override suspend fun voices(localeTag: String): List<SpeechVoice> {
@@ -34,6 +37,7 @@ class SpeechRouter(
 
     override suspend fun speak(text: String, localeTag: String, voiceName: String?, rate: Float, id: String, context: String): SpeakResult {
         val current = settings.settings.value
+        val request = ++requests
         if (current.speechEngine == SpeechEngine.Phone) return phone.speak(text, localeTag, voiceName, rate, id)
         phone.stop()
         return try {
@@ -43,6 +47,7 @@ class SpeechRouter(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (request != requests) return SpeakResult.Started
             val why = if (error is VoiceNotReady) error.message.orEmpty() else describe(error)
             notice = AppText.get(R.string.voice_fell_back, current.speechEngine.label, why)
             phone.speak(text, localeTag, voiceName, rate, id)
@@ -51,6 +56,7 @@ class SpeechRouter(
 
     override suspend fun speakForListening(text: String, localeTag: String, voiceName: String?, rate: Float, id: String): SpeakResult {
         if (settings.settings.value.listenWithPhone) {
+            requests++
             cloud.stop()
             return phone.speak(text, localeTag, voiceName, rate, id)
         }
@@ -65,6 +71,7 @@ class SpeechRouter(
     }
 
     override fun stop() {
+        requests++
         cloud.stop()
         phone.stop()
         _speaking.value = null

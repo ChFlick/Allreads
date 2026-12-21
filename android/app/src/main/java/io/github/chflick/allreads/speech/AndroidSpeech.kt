@@ -49,24 +49,26 @@ class AndroidSpeech(
         val created = if (wanted.isBlank()) TextToSpeech(context, listener) else TextToSpeech(context, listener, wanted)
         created.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String) {
-                _speaking.value = utteranceId
+                // A recording for a card makes no sound, so nothing is being read.
+                if (!recordings.containsKey(utteranceId)) _speaking.value = utteranceId
             }
 
-            override fun onDone(utteranceId: String) = finished(utteranceId)
+            override fun onDone(utteranceId: String) = finished(utteranceId, whole = true)
 
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String) = finished(utteranceId)
+            override fun onError(utteranceId: String) = finished(utteranceId, whole = false)
 
-            override fun onError(utteranceId: String, errorCode: Int) = finished(utteranceId)
+            override fun onError(utteranceId: String, errorCode: Int) = finished(utteranceId, whole = false)
 
-            override fun onStop(utteranceId: String, interrupted: Boolean) = finished(utteranceId)
+            override fun onStop(utteranceId: String, interrupted: Boolean) = finished(utteranceId, whole = false)
         })
         tts = created
         return created
     }
 
-    private fun finished(id: String) {
-        recordings.remove(id)?.complete(true)
+    /** [whole] is false when it was cut off or failed: such a recording must not go on a card. */
+    private fun finished(id: String, whole: Boolean) {
+        recordings.remove(id)?.complete(whole)
         _speaking.update { if (it == id) null else it }
     }
 
@@ -96,13 +98,21 @@ class AndroidSpeech(
             recordings.remove(id)
             return false
         }
-        return kotlinx.coroutines.withTimeoutOrNull(60_000) { done.await() } == true && file.length() > 0
+        val whole = kotlinx.coroutines.withTimeoutOrNull(60_000) { done.await() } == true
+        recordings.remove(id)
+        return whole && file.length() > 0
     }
 
     /** The chosen engine, once it has started; null if it failed to. */
     private suspend fun started(): TextToSpeech? {
         val engine = current()
-        return engine.takeIf { ready.await() }
+        if (ready.await()) return engine
+        // It failed to start (the phone's engine may be updating): start it anew the next time.
+        if (tts === engine) {
+            engine.shutdown()
+            tts = null
+        }
+        return null
     }
 
     override suspend fun phoneEngines(): List<PhoneEngine> {

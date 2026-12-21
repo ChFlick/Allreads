@@ -134,6 +134,8 @@ dependencies {
     }
     testImplementation(libs.jna)
     testImplementation(libs.junit)
+    // A main dispatcher for the view models under test.
+    testImplementation(libs.kotlinx.coroutines.test)
 }
 
 // --- Rust --------------------------------------------------------------

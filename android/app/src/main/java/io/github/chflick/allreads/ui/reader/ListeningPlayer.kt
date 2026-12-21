@@ -75,6 +75,8 @@ internal fun guillemets(languageCode: String): Pair<Char, Char> =
 private fun utterances(items: List<ListenItem>, languageCode: String): List<Utterance> {
     val joined = mutableListOf<Utterance>()
     for (item in items) {
+        // "* * *" between scenes: many voices would read the stars out.
+        if (item.text.none { it.isLetterOrDigit() }) continue
         val last = joined.lastOrNull()
         val join = last != null && !last.heading && !item.heading &&
             last.text.length + item.text.length < MAX_JOINED &&
@@ -155,7 +157,14 @@ class ListeningPlayer(
 
     /** Starts reading at the row [key] (or the first sentence when it is not in the chapter). */
     fun play(key: String) {
-        val index = chapter().indexOfFirst { key in it.keys }.coerceAtLeast(0)
+        val items = chapter()
+        var index = items.indexOfFirst { key in it.keys }
+        if (index < 0) {
+            // A row that is not read out ("* * *"): go on with the first one after it.
+            val rows = source.sentences().map { it.key }
+            val after = rows.drop(rows.indexOf(key).coerceAtLeast(0)).toSet()
+            index = items.indexOfFirst { it.keys.first() in after }.takeIf { it >= 0 } ?: if (key in rows) items.size else 0
+        }
         start(index)
     }
 
@@ -184,6 +193,13 @@ class ListeningPlayer(
             _state.value = current.copy(key = item.keys.first(), keys = item.keys)
             source.reached(item.keys.first())
         }
+    }
+
+    /** Moves a paused place to the row [key], e.g. when another chapter was opened by hand. */
+    fun moveTo(key: String) {
+        val current = _state.value?.takeIf { !it.playing } ?: return
+        val keys = chapter().firstOrNull { key in it.keys }?.keys ?: listOf(key)
+        _state.value = current.copy(key = keys.first(), keys = keys)
     }
 
     /** Says the current sentence again from its start, and goes on from there. */

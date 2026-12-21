@@ -81,7 +81,8 @@ class FindBooksViewModel(
         this.session = session
         searchJob?.cancel()
         loadJob?.cancel()
-        _state.value = FindBooksState()
+        // Books still coming in from the last opening keep their spinner, so none is fetched twice.
+        _state.update { FindBooksState(getting = it.getting) }
         return true
     }
 

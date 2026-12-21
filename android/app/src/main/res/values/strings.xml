@@ -67,6 +67,9 @@
     <string name="import_label">Import</string>
     <string name="continue_label">Continue</string>
     <string name="language_of">Language of “%1$s”</string>
+    <string name="importing_book">Importing %1$s…</string>
+    <string name="look_up_word">Look up %1$s</string>
+    <string name="key_not_saved">The key could not be saved on this phone. Try again.</string>
     <string name="fetching_the_article">Fetching the article…</string>
     <string name="book_file_epub_or_txt">Book file (EPUB or TXT)</string>
     <string name="web_article">Web article</string>

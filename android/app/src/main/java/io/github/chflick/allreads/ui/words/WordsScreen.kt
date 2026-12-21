@@ -1,5 +1,6 @@
 package io.github.chflick.allreads.ui.words
 
+import io.github.chflick.allreads.speech.SpeakResult
 import kotlinx.coroutines.Job
 import io.github.chflick.allreads.ui.describe
 import io.github.chflick.allreads.ui.reader.ExplainState
@@ -207,11 +208,8 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
         LaunchedEffect(term.id) {
             lookup = services?.let { runCatching { it.repository.lookupWord(term.languageCode, term.termKey) }.getOrNull() }
         }
-        // The word's cards: the drawer shows the first card's sentence and notes.
-        var cards by remember(term.id) { mutableStateOf<List<SavedCard>>(emptyList()) }
-        LaunchedEffect(term.id) {
-            cards = services?.let { runCatching { it.repository.cardsForTerm(term.id) }.getOrNull() }.orEmpty()
-        }
+        // The word's cards: the drawer shows the first card's sentence.
+        val cards = state.cards
         val sentence = cards.firstOrNull()?.sentence.orEmpty()
         val scope = rememberCoroutineScope()
         // "Explain" with the sentence the word was saved from.
@@ -233,26 +231,8 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
             explainAvailable = explainAvailable,
             editCards = true,
             cardLayout = services?.settings?.settings?.collectAsStateWithLifecycle()?.value?.cardLayout ?: CardLayout.Regular,
-            onUpdateCard = { card, meaning, notes ->
-                val services = services ?: return@WordSheet
-                scope.launch {
-                    runCatching {
-                        services.repository.updateCard(card.id, with(services.repository) { card.asInput(meaning = meaning, notes = notes) })
-                    }
-                    cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards)
-                    viewModel.refresh()
-                    services.syncAnki { cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards) }
-                }
-            },
-            onDeleteCard = { card ->
-                val services = services ?: return@WordSheet
-                scope.launch {
-                    runCatching { services.repository.deleteCard(card.id) }
-                    cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards)
-                    viewModel.refresh()
-                    services.syncAnki { cards = runCatching { services.repository.cardsForTerm(term.id) }.getOrDefault(cards) }
-                }
-            },
+            onUpdateCard = { card, meaning, notes -> viewModel.updateCard(term, card, meaning, notes) },
+            onDeleteCard = { card -> viewModel.deleteCard(term, card) },
             onExplain = { fresh ->
                 val services = services ?: return@WordSheet
                 explanation = ExplainState.Loading
@@ -273,14 +253,20 @@ fun WordsScreen(viewModel: WordsViewModel, services: Services? = null) {
                 scope.launch {
                     val language = runCatching { services.repository.languageInfo(term.languageCode) }.getOrNull()
                     val settings = services.settings.settings.value
-                    services.speech.speak(
+                    val result = services.speech.speak(
                         text = term.displayText,
                         localeTag = language?.ttsLocale?.ifBlank { null } ?: term.languageCode,
                         voiceName = settings.voices[term.languageCode],
                         rate = settings.speechRate,
                         id = "words-${term.id}",
-                        context = cards.firstOrNull()?.sentence.orEmpty(),
+                        context = sentence,
                     )
+                    // Why it stayed quiet, or why another voice spoke.
+                    when (result) {
+                        SpeakResult.Started -> services.speech.takeNotice()
+                        SpeakResult.NoVoice -> AppText.get(R.string.no_voice_for_this_language)
+                        SpeakResult.Unavailable -> AppText.get(R.string.text_to_speech_is_not)
+                    }?.let(viewModel::say)
                 }
             },
             onDownloadDictionary = {},
@@ -465,8 +451,6 @@ private fun SwipeableTermRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-
 /** The ⋮ menu next to the search: import, and taking an import back. */
 @Composable
 private fun WordsMenu(onImport: () -> Unit, onRemoveImported: () -> Unit) {
@@ -636,7 +620,10 @@ fun WordsContent(
         // The status tabs are not a narrowing: each tab keeps the chart.
         val showProgress = state.query.isBlank() && !state.waitingOnly && !state.inAnkiOnly && state.source == WordSource.All &&
             !state.checkingForms && state.progress.days.isNotEmpty()
-        if (visible.isEmpty()) {
+        if (state.loading) {
+            // A moment on the first look: nothing yet, rather than "no saved words".
+            Box(Modifier.fillMaxSize().padding(padding))
+        } else if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text(
                     if (state.terms.isEmpty()) AppText.get(R.string.no_saved_words_yet_tap)

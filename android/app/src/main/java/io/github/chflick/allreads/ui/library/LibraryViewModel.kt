@@ -1,5 +1,7 @@
 package io.github.chflick.allreads.ui.library
 
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.NonCancellable
 import io.github.chflick.allreads.data.Dictionaries
 import io.github.chflick.allreads.R
 import io.github.chflick.allreads.ui.AppText
@@ -54,6 +56,8 @@ data class LibraryState(
     val difficulty: Map<Long, BookDifficulty> = emptyMap(),
     /** True while a web article is being fetched. */
     val fetching: Boolean = false,
+    /** The title of the book being imported, which takes a moment for a long one. */
+    val importing: String? = null,
     /** A language to offer the vocabulary check for, or null. */
     val vocabCheckOffer: String? = null,
     /** The getting-started steps once books are in, or null when they are all done or hidden. */
@@ -288,14 +292,28 @@ class LibraryViewModel(
         is SharedImport.Text -> importText(shared.title, shared.text)
     }
 
+    private var fetchJob: Job? = null
+
+    /** Gives up on a page that takes too long. */
+    fun cancelFetch() {
+        fetchJob?.cancel()
+        _state.update { it.copy(fetching = false) }
+    }
+
     /** Fetches a web page and offers its article for import, like a picked TXT file. */
     fun importArticle(address: String) {
         val url = address.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
         _state.update { it.copy(fetching = true) }
-        viewModelScope.launch {
+        fetchJob?.cancel()
+        fetchJob = viewModelScope.launch {
             val result = runCatching {
                 val page = withContext(Dispatchers.IO) { fetcher.page(url) }
                 pending(repository.prepareArticle(page.bytes, page.contentType))
+            }
+            // Cancelled: a page that still arrived is not wanted any more.
+            if (!isActive) {
+                result.getOrNull()?.let { withContext(NonCancellable + Dispatchers.IO) { it.file.delete() } }
+                return@launch
             }
             _state.update {
                 it.copy(
@@ -329,11 +347,11 @@ class LibraryViewModel(
     /** Step 2 of an import: store it in the chosen language. */
     fun confirmImport(languageCode: String) {
         val pending = _state.value.pending ?: return
-        _state.update { it.copy(pending = null) }
+        _state.update { it.copy(pending = null, importing = pending.title) }
         viewModelScope.launch {
             val result = runCatching { repository.importBook(pending.file.absolutePath, languageCode) }
             if (result.isFailure) withContext(Dispatchers.IO) { pending.file.delete() }
-            _state.update { it.copy(message = result.exceptionOrNull()?.let(::describe)) }
+            _state.update { it.copy(importing = null, message = result.exceptionOrNull()?.let(::describe)) }
             refresh()
         }
     }

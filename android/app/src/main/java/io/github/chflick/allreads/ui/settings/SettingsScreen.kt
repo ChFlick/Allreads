@@ -20,7 +20,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import io.github.chflick.allreads.anki.AnkiAccess
 import io.github.chflick.allreads.ui.theme.Literata
@@ -67,7 +66,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -487,12 +485,6 @@ internal fun calmSliderColors() = SliderDefaults.colors(
     inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
-@Suppress("unused")
-@Composable
-private fun Section(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-}
-
 /**
  * A key-check failure as shown on this page. Unlike the reader's messages, it
  * never says "check Settings": the user is already here.
@@ -516,7 +508,8 @@ private sealed interface KeyCheck {
  */
 @Composable
 private fun DeeplKeyField(services: Services, hasKey: Boolean) {
-    var input by rememberSaveable { mutableStateOf("") }
+    // Not saveable: Android writes saved state to disk, where a key does not belong.
+    var input by remember { mutableStateOf("") }
     val hint by services.apiKeys.deeplKeyHint.collectAsStateWithLifecycle()
     var check by remember { mutableStateOf<KeyCheck?>(null) }
     val scope = rememberCoroutineScope()
@@ -525,9 +518,16 @@ private fun DeeplKeyField(services: Services, hasKey: Boolean) {
         check = KeyCheck.Checking
         scope.launch {
             // Keystore work and the network call both stay off the main thread.
-            val key = withContext(Dispatchers.IO) {
-                newKey?.also { services.apiKeys.saveDeeplKey(it) } ?: services.apiKeys.deeplKey()
+            val read = runCatching {
+                withContext(Dispatchers.IO) {
+                    newKey?.also { services.apiKeys.saveDeeplKey(it) } ?: services.apiKeys.deeplKey()
+                }
             }
+            if (read.isFailure) {
+                check = KeyCheck.Failed(AppText.get(R.string.key_not_saved))
+                return@launch
+            }
+            val key = read.getOrNull()
             check = if (key == null) {
                 KeyCheck.Failed(NO_DEEPL_KEY)
             } else {

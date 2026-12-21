@@ -101,13 +101,13 @@ import uniffi.allreads_ffi.WordStatus
 /** What the drawer would save: the status and the three text fields. */
 data class WordFields(val status: WordStatus, val translation: String, val notes: String, val lemma: String)
 
+/** The notes of the card the drawer shows: the one the core picked for this sentence. */
+private fun notesShown(word: SelectedWord): String = word.cards.firstOrNull { it.notesHere }?.notes.orEmpty()
+
 /**
  * The drawer's editable state. A status chip saves at once; text typed after
  * that is saved when the drawer closes, so nothing typed is lost.
  */
-/** The notes of the card the drawer shows: the one the core picked for this sentence. */
-private fun notesShown(word: SelectedWord): String = word.cards.firstOrNull { it.notesHere }?.notes.orEmpty()
-
 class WordDraft(word: SelectedWord) {
     // A first tap on a new word suggests level 1, the usual choice.
     var status by mutableStateOf(if (word.status == WordStatus.New) WordStatus.Learning(1u) else word.status)
@@ -115,7 +115,7 @@ class WordDraft(word: SelectedWord) {
     var notes by mutableStateOf(notesShown(word))
     var lemma by mutableStateOf(word.saved?.lemma ?: "")
     /** What was last saved, or null while the word is unsaved. */
-    var lastSaved: WordFields? = word.saved?.let { WordFields(word.status, it.translation, notesShown(word), it.lemma ?: "") }
+    var lastSaved: WordFields? by mutableStateOf(word.saved?.let { WordFields(word.status, it.translation, notesShown(word), it.lemma ?: "") })
     /** True once the user has typed in a field (not when DeepL or the dictionary filled it). */
     var typed by mutableStateOf(false)
     /**
@@ -135,6 +135,18 @@ class WordDraft(word: SelectedWord) {
             typed -> fields.takeIf { it.status != WordStatus.New }
             else -> null
         }
+    }
+
+    /** Notes that [fields] were saved, so they are not saved again. */
+    fun saved(fields: WordFields) {
+        lastSaved = fields.takeIf { it.status != WordStatus.New }
+        typed = false
+    }
+
+    /** The word's level was changed on the page: a double tap, or its undo. */
+    fun levelChanged(to: WordStatus) {
+        status = to
+        lastSaved = lastSaved?.copy(status = to)
     }
 }
 
@@ -351,7 +363,7 @@ fun WordSheetContent(
             if (choice != WordStatus.New || draft.lastSaved != null) {
                 justSaved = choice
                 onSave(draft.fields)
-                draft.lastSaved = draft.fields.takeIf { choice != WordStatus.New }
+                draft.saved(draft.fields)
             }
         }
         // Marked known by the vocabulary check, yet looked up: maybe the mark was
@@ -453,7 +465,12 @@ fun WordSheetContent(
                 state = word.explanation,
                 onExplain = onExplain,
                 onSaveToNotes = familyNotesTarget(word, familyMode).let { target ->
+                    // In Words the cards are edited one by one: the notes go to the first.
+                    val listed = word.cards.firstOrNull().takeIf { editCards }
                     when {
+                        listed != null -> { text: String ->
+                            onUpdateCard(listed, listed.meaning, if (listed.notes.isBlank()) text else listed.notes.trimEnd() + "\n\n" + text)
+                        }
                         // A form in its family: the notes go to the family's card for this
                         // sentence, else its first card; with no card there is nowhere to put them.
                         familyMode && target == null -> null

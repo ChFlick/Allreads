@@ -43,6 +43,8 @@ data class CatalogList(
     /** `null` while loading or when the list could not be fetched. */
     val available: List<AvailableCatalog>? = null,
     val installed: List<InstalledCatalog> = emptyList(),
+    /** True when the published list could not be fetched and none is known. */
+    val failed: Boolean = false,
 )
 
 /**
@@ -70,11 +72,14 @@ class Catalogs(
     /** Re-reads the installed catalogs and the published list. */
     suspend fun refresh() {
         val installed = runCatching { files.installedCatalogs() }.getOrDefault(emptyList())
-        _list.update { it.copy(installed = installed) }
+        _list.update { it.copy(installed = installed, failed = false) }
         val available = runCatching {
             withContext(Dispatchers.IO) { files.parseCatalogManifest(fetcher.text(DICTIONARY_MANIFEST_URL)) }
         }
-        _list.update { it.copy(available = available.getOrNull() ?: it.available) }
+        _list.update {
+            val known = available.getOrNull() ?: it.available
+            it.copy(available = known, failed = known == null)
+        }
     }
 
     /**
