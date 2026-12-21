@@ -285,14 +285,12 @@ impl App {
     }
 
     /// The tokenizing rules of a stored language.
-    pub(crate) fn rules(&self, language_code: &str) -> Result<LanguageRules, AllreadsError> {
-        let language =
-            self.db()?
-                .language(language_code)?
-                .ok_or_else(|| AllreadsError::Missing {
-                    what: format!("language {language_code}"),
-                })?;
-        LanguageRules::new(&language).map_err(|reason| AllreadsError::Database { reason })
+    pub(crate) fn rules(&self, language_code: &str) -> Result<Arc<LanguageRules>, AllreadsError> {
+        self.db()?
+            .rules(language_code)?
+            .ok_or_else(|| AllreadsError::Missing {
+                what: format!("language {language_code}"),
+            })
     }
 
     /// Today's counting stamp for a language: the counting rules and the
@@ -956,12 +954,6 @@ impl App {
         let row = self.book_row(book_id)?;
         let parsed = self.parsed_chapter(&row, index)?;
         let statuses = self.db()?.term_statuses(&row.language_code)?;
-        // Levels that forms take from their word ("lisait" from "lire"), if switched on.
-        let followed = if self.db()?.forms_follow_word()? {
-            self.db()?.followed_statuses(&row.language_code)?
-        } else {
-            HashMap::new()
-        };
         // From the book's counted words (empty until its difficulty was asked for).
         // Only from a count that is still current: after a dictionary change,
         // names and forms wait for the new count (the reader asks for one).
@@ -973,6 +965,14 @@ impl App {
             } else {
                 Default::default()
             }
+        };
+        // Levels that forms take from their word ("lisait" from "lire"), if switched on.
+        // Without counted forms there is nothing to pass them on to, and reading
+        // every saved word once more takes as long as reading their levels.
+        let followed = if !lemmas.is_empty() && self.db()?.forms_follow_word()? {
+            self.db()?.followed_statuses(&row.language_code)?
+        } else {
+            HashMap::new()
         };
         let status_of = |key: &str| {
             statuses
@@ -1134,14 +1134,7 @@ impl App {
         words: Vec<String>,
         index: u32,
     ) -> Result<Vec<PhraseSuggestion>, AllreadsError> {
-        let language =
-            self.db()?
-                .language(&language_code)?
-                .ok_or_else(|| AllreadsError::Missing {
-                    what: format!("language {language_code}"),
-                })?;
-        let rules = LanguageRules::new(&language)
-            .map_err(|reason| AllreadsError::InvalidInput { reason })?;
+        let rules = self.rules(&language_code)?;
         let keys: Vec<String> = words.iter().map(|w| rules.key(w)).collect();
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         let index = usize::try_from(index).unwrap_or(usize::MAX);

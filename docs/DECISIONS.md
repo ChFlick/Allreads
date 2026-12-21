@@ -240,3 +240,7 @@ German and Spanish were ranked by film subtitles only (FrequencyWords), which pu
 ## 2026-12-15: Auto Backup off; API keys kept on passing Keystore errors
 
 The manifest had `allowBackup="true"`, contrary to the backup decision above, so Android copied the database, books and encrypted API keys to the cloud and to new phones. It is now off; the in-app backup is the way to move. A saved key is now only removed when it can never be decrypted (bad tag, invalidated key, corrupt value); a passing Keystore error keeps it. The voice-list cache is keyed by the key's hint, not a hash of the key. Only saving creates the Keystore's AES key, and only when its alias is absent; reading never does, so a glitch can't replace the key. An absent alias means the saved keys are lost; an alias that can't be read this time keeps them.
+
+## 2026-12-21: the database writes ahead to a log
+
+The database now uses SQLite's write-ahead log with `synchronous = NORMAL`, instead of the default rollback journal. The reader saves often (every level, every scroll position), and the log needs far fewer waits for the phone's storage. The price: a power cut can lose the last save, though never damage the file. Backups are not affected: they are written with `VACUUM INTO`, and a closed database is one file again.

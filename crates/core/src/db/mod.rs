@@ -79,6 +79,10 @@ impl Database {
     }
 
     fn from_connection(mut conn: Connection) -> Result<Self, DbError> {
+        // Writing ahead to a log makes a save several times faster on a phone's
+        // storage. A power cut can lose the last save but not damage the file.
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
         migrations::migrations::runner().run(&mut conn)?;
         Ok(Self {
@@ -89,8 +93,11 @@ impl Database {
     }
 
     /// The compiled rules for a language, or `None` if it is not stored or its
-    /// rules do not compile.
-    pub(crate) fn rules(&self, language_code: &str) -> Result<Option<Arc<LanguageRules>>, DbError> {
+    /// rules do not compile. Compiling takes a while, so they are kept.
+    ///
+    /// # Errors
+    /// Returns a database error if the language cannot be read.
+    pub fn rules(&self, language_code: &str) -> Result<Option<Arc<LanguageRules>>, DbError> {
         if let Some(rules) = self.rules.borrow().get(language_code) {
             return Ok(Some(Arc::clone(rules)));
         }
@@ -222,6 +229,21 @@ pub(crate) mod tests_support {
 mod tests {
     use super::tests_support::test_database;
     use super::*;
+
+    #[test]
+    fn a_file_is_written_ahead_and_leaves_one_file_when_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("allreads.db");
+        let db = Database::open(&path).unwrap();
+        let mode: String = db
+            .conn()
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+        drop(db);
+        // Restoring a backup moves this one file.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn migrations_apply_to_a_new_database() {
