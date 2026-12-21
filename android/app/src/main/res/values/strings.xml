@@ -68,6 +68,7 @@
     <string name="continue_label">Continue</string>
     <string name="language_of">Language of “%1$s”</string>
     <string name="importing_book">Importing %1$s…</string>
+    <string name="page_too_large">This page is too large to be an article.</string>
     <string name="look_up_word">Look up %1$s</string>
     <string name="key_not_saved">The key could not be saved on this phone. Try again.</string>
     <string name="fetching_the_article">Fetching the article…</string>

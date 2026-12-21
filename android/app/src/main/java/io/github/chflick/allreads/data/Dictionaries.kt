@@ -251,6 +251,9 @@ class Dictionaries(
         _downloads.update { if (state == null) it - pair else it + (pair to state) }
 }
 
+/** The largest web page fetched as an article. */
+private const val MAX_PAGE_BYTES = 20L * 1024 * 1024
+
 /**
  * [Fetcher] with OkHttp. Android's own `HttpURLConnection` tries a server's
  * addresses one after another, so a broken IPv6 route on a phone's network
@@ -262,7 +265,10 @@ class HttpFetcher : Fetcher {
     override fun text(url: String): String = call(url).use { it.body.string() }
 
     override fun page(url: String): FetchedPage = call(url).use { response ->
-        FetchedPage(response.body.bytes(), response.header("Content-Type"))
+        // An article is far smaller; a link to a video or an archive must not fill the memory.
+        val source = response.body.source()
+        if (source.request(MAX_PAGE_BYTES + 1)) error(AppText.get(R.string.page_too_large))
+        FetchedPage(source.readByteArray(), response.header("Content-Type"))
     }
 
     override fun download(url: String, target: File, progress: (Long) -> Unit) {

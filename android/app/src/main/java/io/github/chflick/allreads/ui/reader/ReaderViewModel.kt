@@ -34,6 +34,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import uniffi.allreads_ffi.BookSummary
 import uniffi.allreads_ffi.SavedTerm
 import uniffi.allreads_ffi.TermInput
@@ -161,6 +162,9 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
 
     /** The chapter being opened by a button or the table of contents; a newer choice replaces it. */
     private var chapterJob: Job? = null
+
+    /** Whether the voice goes on once [chapterJob] is done. */
+    private var resumeListening = false
 
     /** The word being looked up for the drawer. */
     private var selectJob: Job? = null
@@ -317,8 +321,10 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
     private suspend fun load(index: UInt, startBlock: Int): Boolean {
         // The drawer's word belongs to the page that is going away.
         closeWord()
+        // Its last edit goes first, so the new page already has that word's level.
+        yield()
         val result = runCatching {
-            val chapter = repository.openChapter(bookId, index)
+            val chapter = writes.withLock { repository.openChapter(bookId, index) }
             // A long chapter has thousands of words: keep that off the main thread.
             chapter to withContext(Dispatchers.Default) { readerRows(chapter.blocks) }
         }
@@ -359,6 +365,9 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         if (index >= count) return
         // The voice goes along to the new chapter's start, playing or paused as it was.
         val listening = listener.state.value
+        // Paused by the last chapter button, whose chapter is still opening: that counts as playing.
+        val playing = listening?.playing == true || (resumeListening && chapterJob?.isActive == true)
+        resumeListening = playing
         listener.pause()
         chapterJob?.cancel()
         chapterJob = viewModelScope.launch {
@@ -366,7 +375,7 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
             if (opened) savePosition(0)
             if (listening == null) return@launch
             if (opened) _state.value.rows.firstOrNull { it.sentence.isNotBlank() }?.let { listener.moveTo(it.key) }
-            if (listening.playing) listener.resume()
+            if (playing) listener.resume()
         }
     }
 
@@ -735,11 +744,11 @@ class ReaderViewModel(private val services: Services) : ViewModel() {
         val family = selected.family ?: return
         val language = _state.value.book?.languageCode ?: return
         viewModelScope.launch {
-            write { repository.setTermStatus(language, family.termKey, status) }
-                .onSuccess { updateSelected(selected.id) { it.copy(status = status, family = family.copy(status = status)) } }
+            val result = write { repository.setTermStatus(language, family.termKey, status) }
+            result.onSuccess { updateSelected(selected.id) { it.copy(status = status, family = family.copy(status = status)) } }
                 .onFailure { e -> _state.update { it.copy(message = describe(e)) } }
             reloadStatuses()
-            services.syncAnki { reloadCards() }
+            if (result.isSuccess) services.syncAnki { reloadCards() }
         }
     }
 

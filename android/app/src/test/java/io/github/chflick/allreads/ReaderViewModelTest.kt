@@ -262,6 +262,31 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun twoQuickChapterButtonsKeepTheVoiceGoing() {
+        onMain { reader.listenFrom(reader.state.value.rows.first { it.sentence.isNotBlank() }) }
+        await("listening") { reader.listening.value?.playing == true }
+        onMain {
+            reader.openChapter(1u)
+            reader.openChapter(0u)
+        }
+        await("the voice") { it.chapterIndex == 0u && reader.listening.value?.playing == true }
+        onMain { reader.stopListening() }
+    }
+
+    @Test
+    fun aPageOpenedRightAfterAnEditHasTheNewLevel() {
+        val (first, _) = twoWords()
+        tap(first)
+        type("typed")
+        val old = reader.state.value.rows
+        // The same chapter again: its page must be read after the edit is saved.
+        onMain { reader.openChapter(0u) }
+        val state = await("the page again") { it.rows !== old && it.rows.isNotEmpty() }
+        val token = state.rows.flatMap { it.content.tokens }.first { it.text == first }
+        assertEquals(WordStatus.Learning(1u), token.status)
+    }
+
+    @Test
     fun aBookThatIsGoneSaysSo() {
         onMain { reader.open(bookId + 1, 2) }
         val state = onMain { reader.state.value }
