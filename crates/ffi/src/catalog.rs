@@ -1,7 +1,7 @@
 //! "Find a book": the calls for downloaded book catalogs.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use allreads_core::catalog::{self, Catalog, SavedLevels};
 
@@ -10,6 +10,10 @@ use crate::error::{lock, AllreadsError};
 use crate::records::{AvailableCatalog, CatalogBook, CatalogWord, InstalledCatalog};
 
 impl App {
+    pub(crate) fn catalogs_dir(&self) -> PathBuf {
+        self.data_dir.join("catalogs")
+    }
+
     /// Runs `f` on the language's installed catalog, opening it on first use.
     fn with_catalog<T>(
         &self,

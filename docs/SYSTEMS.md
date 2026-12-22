@@ -18,7 +18,7 @@ Dictionaries ───► dictionaries release ─► Rust core (crates/core)
 ```
 
 - **`crates/core`**: all logic and storage: books, text, words, counting, dictionaries, book lists, the vocabulary check, DeepL, Anki note building.
-- **`crates/ffi`**: thin UniFFI wrappers. Calls are coarse (a whole chapter, a whole book list, one band of check answers), never one per word.
+- **`crates/ffi`**: thin UniFFI wrappers. Calls are coarse (a whole chapter, a whole book list, one band of check answers), never one per word. `App` is one object, but its calls are split by feature, one `impl App` per module (`books`, `chapters`, `words`, `dictionaries`, …); `src/lib.rs` lists them. What they share is in `app.rs`.
 - **`crates/dictgen`**: the offline builders, run by GitHub Actions: `allreads-dictgen` (dictionaries, word frequencies) and `catalog` (book lists).
 - **`android/app`**: the Compose UI, text-to-speech, the AnkiDroid bridge, downloads and settings.
 

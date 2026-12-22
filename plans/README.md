@@ -33,14 +33,13 @@ Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJE
 - Cancelled coroutines reported as failures (`runCatching` in ~30 coroutine sites, e.g. `VocabCheckViewModel.kt:220`, `LibraryViewModel.kt:274`). M effort; best after ViewModel tests exist.
 - No tests for most Kotlin ViewModels (`ReaderViewModelTest` and `WordsViewModelTest` exist since 2026-12-21). M.
 - `open_chapter` reads every saved word's status per chapter. Measured 2026-12-21 with 20,000 saved words (release build, on a computer): 22 ms for a 4,800-word chapter, 7 ms of it the levels and 9 ms the levels passed on to forms. Left as it is.
-- `crates/ffi/src/app.rs` is 3.7k lines; split by feature. L.
 
 - `ApiKeyStore.secretKey()` generates a new Keystore key whenever `getEntry` returns null; a passing Keystore glitch there would make every saved key unreadable. Found while reviewing 001. S. **Fixed directly on main, 2026-12-15** (`existingKey()` never creates a key; `newKey()` only when saving).
 
 ## Findings considered and rejected
 
 - Book deletion without a transaction: `foreign_keys` is on (`crates/core/src/db/mod.rs:82`), so cascades clean up.
-- Restored backups pointing book paths anywhere: deletion only removes files inside the data folder (`remove_owned_file`, `crates/ffi/src/app.rs:384`), and the backup is the user's own file.
+- Restored backups pointing book paths anywhere: deletion only removes files inside the data folder (`remove_owned_file`, `crates/ffi/src/books.rs`), and the backup is the user's own file.
 - Shared links fetched without confirmation: sharing to the app is the user's own action.
 - Phrase spans indexing out of range in `open_chapter`: `slots` is built 1:1 from `block.tokens`.
 - Dependency lag: uniffi 0.32, rusqlite 0.39, zip 9, ureq 3.5 are current; one HTTP client.
